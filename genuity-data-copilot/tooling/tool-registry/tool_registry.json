@@ -1,0 +1,17 @@
+[
+  {
+    "name": "profile_dataset",
+    "description": "Profiles a dataset and returns statistical summary.",
+    "service": "profile-service",
+    "endpoint": "/v1/profile",
+    "method": "POST",
+    "inputs": { "dataset_id": "string" },
+    "outputs": {
+      "report_id": "string",
+      "summary": "object"
+    },
+    "modalities": ["TABULAR"],
+    "timeout": 60,
+    "version": "1.0.0"
+  }
+]

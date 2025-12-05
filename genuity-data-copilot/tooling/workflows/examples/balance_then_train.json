@@ -1,0 +1,21 @@
+{
+  "name": "balance_then_train",
+  "steps": [
+    {
+      "id": "s1",
+      "tool": "profile_dataset",
+      "args": {"dataset_id": "{{input.dataset_id}}"}
+    },
+    {
+      "id": "s2",
+      "tool": "balance_dataset",
+      "args": {"dataset_id": "{{input.dataset_id}}", "method": "smote"}
+    },
+    {
+      "id": "s3",
+      "tool": "train_generator",
+      "args": {"dataset_id": "{{s2.output.dataset_id}}"}
+    }
+  ],
+  "outputs": ["s3.output.generator_id"]
+}

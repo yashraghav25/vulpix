@@ -1,0 +1,26 @@
+{
+  "name": "create_custom_diabetic_dataset",
+  "steps": [
+    {
+      "id": "s1",
+      "tool": "discovery_agent",
+      "args": {"query": "diabetic smokers under 60"}
+    },
+    {
+      "id": "s2",
+      "tool": "compose_dataset",
+      "args": {"source_datasets": "{{s1.output.dataset_ids}}"}
+    },
+    {
+      "id": "s3",
+      "tool": "train_generator",
+      "args": {"dataset_id": "{{s2.output.dataset_id}}"}
+    },
+    {
+      "id": "s4",
+      "tool": "sample_generator",
+      "args": {"generator_id": "{{s3.output.generator_id}}", "n_rows": 1000}
+    }
+  ],
+  "outputs": ["s4.output.dataset_id"]
+}
