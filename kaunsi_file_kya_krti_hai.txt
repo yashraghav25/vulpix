@@ -1,0 +1,205 @@
+What each top-level item is (short, actionable descriptions)
+Root files
+
+README.md — project overview + how to run local dev. Start here.
+
+ARCHITECTURE.md — diagram + textual description of agentic flow: LLM → Planner → Orchestrator → Tools. Include sequence diagrams.
+
+ROADMAP.md — prioritized features and milestones (useful for sprint planning).
+
+CONTRIBUTING.md — coding standards, how to add a new microservice using the template.
+
+.env.example — environment keys used by services (LLM keys, storage buckets, broker URLs).
+
+docker-compose.yml — local dev composition (broker, postgres, minio, redis, and all local services you want to run together).
+
+services/ — each service is a microservice
+
+Use the service-template to create every microservice (standardized layout):
+
+canonical service-template/ content
+service-name/
+├── README.md                      # purpose, API spec, sample requests
+├── Dockerfile
+├── docker-compose.service.yml
+├── start.sh
+├── pyproject.toml or requirements.txt
+├── src/
+│   └── app/
+│       ├── main.py                # FastAPI entry
+│       ├── api/
+│       │   ├── routes.py
+│       │   └── openapi.yaml
+│       ├── core/
+│       │   ├── service.py         # business logic entrypoints
+│       │   └── tasks.py           # background tasks
+│       ├── infra/                 # db, queue clients, connectors
+│       │   └── storage.py
+│       └── models/
+│           └── schemas.py
+├── tests/
+│   └── unit/
+└── helm/                           # optional per-service helm chart
+
+
+Implement these services (one directory per service):
+
+ingestion/ — upload connectors: local CSV, S3, DBs; returns dataset_id. Endpoints: POST /upload, GET /datasets/:id.
+
+catalog/ — metadata store; search datasets; returns dataset descriptors, column types; also store dataset provenance.
+
+schema-adapter/ — canonicalize column names, units, categories; converters for different public datasets.
+
+profile-service/ — dataset profiling (distributions, missingness, cardinality).
+
+generator/ — train generator models (CTGAN/TVAE hooks) and sample; endpoints: POST /train, POST /sample.
+
+row-extension/ — simple statistical resampling/bootstrapping and noise injection.
+
+balancing/ — class balancing: SMOTE, synth-based oversampling wrappers.
+
+column-llm-adder/ — LLM-driven column generator: given prompt + columns, return new column values; includes safety checks and schema validation.
+
+imputer/ — impute missing values and return a cell mask.
+
+outlier-detector/ — detect row-level and cell-level anomalies; LLM-validator for logical contradictions.
+
+composer/ — the “crazy feature”: discovers candidate datasets, aligns schemas, and merges/join/concat per join rules; heavy use of schema-adapter.
+
+discovery-agent/ — internal/public dataset search agent (catalog + optional web-download module if you enable web crawlers).
+
+privacy-evaluator/ — privacy risk metrics for synthetic data (re-identification risk, nearest-neighbor membership risk).
+
+modeling/ — Auto-ML style wrapper: train model, evaluate, store pickles; POST /train_model.
+
+achilles-chatbot/ — index datasets into vector db, provide a chat endpoint that answers dataset-specific queries, and can act as a tool for column-llm-adder.
+
+orchestrator/ — workflow executor; accepts planner output, calls tools synchronously/asynchronously, handles data ids, retries, logging. This is the runtime.
+
+planner/ — LLM + rules that maps user prompt → workflow (list of tools with args). Stores plan drafts and suggested templates. Important: store tool spec JSON.
+
+visualization-service/ — produce “smart plots” (chart spec or images) from intent.
+
+Each service should include:
+
+openapi.yaml for auto-generated API docs.
+
+README.md with example requests and sample responses.
+
+Unit tests and small integration tests.
+
+libs/ — shared libraries
+
+Create reusable python packages you can pip-install into services:
+
+common:
+
+dataset_descriptor.py — canonical DatasetDescriptor class (fields: dataset_id, modality, schema, row_count, provenance, fingerprint).
+
+storage.py — abstraction over object stores (local fs, S3, MinIO).
+
+logging.py — standard structured logging.
+
+sdk:
+
+client.py — Python client to call microservices (helper functions for common flows).
+
+tool_spec.py — schema for tool_spec objects (used by Planner).
+
+llm:
+
+abstraction for LLM calls, caching, rate-limits, and safe wrappers for sensitive prompts.
+
+ml:
+
+helpers for model training, serializing, metrics, and evaluation utilities.
+
+Pattern: publish these packages to a private index or load via a development path (pip install -e libs/common).
+
+tooling/tool-registry/ and tool_spec_templates/
+
+tool_registry.json — machine-readable list of tools available to the planner. Example entry:
+
+{
+  "tools": [
+    {
+      "name": "profile_dataset",
+      "service": "profile-service",
+      "endpoint": "/v1/profile",
+      "method": "POST",
+      "inputs": { "dataset_id": "string" },
+      "outputs": { "report_id": "string", "summary": "object" },
+      "modalities": ["TABULAR", "TIME_SERIES"]
+    }
+  ]
+}
+
+
+tool_spec_templates/ — YAML templates for new tools (copy and edit).
+
+tooling/workflows/ — workflow specs and examples
+
+Store canonical workflow JSON specs your orchestrator can run. Example balance_then_train.json:
+
+{
+  "name": "balance_then_train",
+  "steps": [
+    { "tool": "profile_dataset", "args": { "dataset_id": "{{dataset_id}}" } },
+    { "tool": "balance_dataset", "args": { "dataset_id": "{{dataset_id}}", "target_column": "label" } },
+    { "tool": "train_model", "args": { "dataset_id": "{{previous_step.dataset_id}}", "target_column": "label" } }
+  ]
+}
+
+orchestrator/ specifics
+
+Important files you should create under services/orchestrator/:
+
+src/app/main.py — execute workflows, store job metadata.
+
+src/app/executor.py — service caller wrapper: handles async calls, retries, and mounts intermediate results to catalog.
+
+src/app/job_store.py — keep job status, logs, step outputs.
+
+src/app/tool_router.py — resolve tool_name to service + endpoint via tool_registry.
+
+src/app/worker/ — background worker that executes long-running tasks via a message queue.
+
+webapp/ (UI)
+
+webui/ (React/Next.js):
+
+/pages chat interface; dataset manager; job viewer.
+
+/components ChatInput, ResultsPanel, DatasetUploader, Visualizer.
+
+src/api client wrapper (talks to orchestrator and ingestion).
+
+Integration:
+
+Provide sample OAuth or API-key based auth for users.
+
+Provide streaming responses for long jobs.
+
+infra/ (k8s, helm, terraform)
+
+k8s/base/ — service manifests, configmaps, secrets templates.
+
+helm-charts/ — one chart per major component (orchestrator, achilles, generator).
+
+terraform/ — main.tf examples for infra resources (db, object store, message broker).
+
+CI / CD, Tests, and Monitoring
+
+.github/workflows/ci.yml — run unit tests and static checks.
+
+monitoring/ (optional) — Prometheus metrics and Grafana dashboards definitions.
+
+tests/integration/ — orchestrator + a couple of fake/mock services to validate end-to-end flows.
+
+Developer scripts
+
+scripts/dev_setup.sh — install deps, create python virtualenvs, optionally seed sample data.
+
+scripts/start_local.sh — bring up docker-compose with required services for local dev (postgres, minio, redis, orchestrator, a few tools).
+
+scripts/build_images.sh — build and tag docker images for each service.

@@ -1,0 +1,359 @@
+1. Big picture: what your platform is
+
+You’re basically building a “Data Copilot”:
+
+One chat interface where a user types:
+“Give me a balanced synthetic dataset of Indian ICU patients, add a smoking-history column, train a mortality model, and explain which features matter.”
+
+The system should:
+
+Understand the request.
+
+Find or ingest data (uploaded / catalog / web).
+
+Plan a workflow (profile → synthesize → balance → column-add → train → explain).
+
+Run the corresponding microservices.
+
+Stream back results (datasets, plots, models, reports, chatbot on top of the data).
+
+This screams agentic architecture: LLM does planning & routing, microservices do heavy lifting on data.
+
+2. Microservices (grouped) – including your ideas + extra ones
+
+Think of each bullet as one microservice behind a clean API. Because you already “have a library”, assume each microservice is mostly a thin FastAPI/Flask wrapper around library calls.
+
+A. Foundation & Data Management
+
+Data Ingestion & Registry Service
+
+Upload CSV/Parquet/JSON, connect DBs, S3, etc.
+
+Infer schema (types, categorical vs numeric, time index).
+
+Assign dataset IDs, store metadata (columns, types, size, modality).
+
+This is the “library” the agent uses when the user says “use my last dataset”.
+
+Metadata & Catalog Service
+
+Stores info about:
+
+User datasets.
+
+Internal “source datasets” (public health data, finance, etc.).
+
+Enable queries like:
+“Find datasets with columns [age, diabetes_flag, smoker_status] and at least 10k rows.”
+
+Schema & Modality Service
+
+Knows how to represent:
+
+Tabular numeric + categorical.
+
+Time series.
+
+Sensor/signal.
+
+Text.
+
+Provides a unified “DatasetDescriptor” object so tools don’t care where data came from.
+
+B. Generation & Manipulation Services
+
+Synthetic Generator Service
+
+Your “train a generator on a dataset and sample from it”.
+
+API: train_generator(dataset_id, config) → generator_id
+sample(generator_id, n_rows) → dataset_id.
+
+Supports tabular, time-series, text (later).
+
+Row Extension / Random Expansion Service
+
+Simple row-wise sampling / bootstrapping / noise-based augmentation.
+
+Useful for quick “give me 50k rows” without full GAN overhead.
+
+Class Balancing & Reweighting Service
+
+Given target_column, generates extra rows for minority classes (SMOTE-like, GAN-based, your own method).
+
+Also can downsample majority classes.
+
+Knowledge/LLM-based Column Adder Service
+
+Given dataset + description of new column (e.g. “risk_score based on age, BMI, smoker_status”), uses LLM/knowledge rules to generate values.
+
+Can also:
+
+Add text columns (“summary of patient profile”).
+
+Add categorical features derived from external medical guidelines.
+
+Custom Dataset Composer (your “crazy feature”)
+
+Input: natural language spec (via agent) → formal spec:
+
+Population filter: “diabetics under 60, smokers”.
+
+Required columns.
+
+Source list (public datasets or internal).
+
+Service responsibilities:
+
+Query catalog for relevant source datasets.
+
+Normalize schemas (rename/align genders, units, etc.).
+
+Join/union them with join rules (e.g. on patient_id or approximate matching).
+
+Output a single clean dataset.
+
+What-if & Counterfactual Generator Service
+
+Input: base dataset + “what-if” spec (e.g. “same patients but assume all are non-smokers”).
+
+Generates counterfactual rows or modifies columns to simulate scenarios.
+
+This leans heavily on LLM/causal rules + simple models.
+
+Rare Edge Event & Outlier Generator Service
+
+Uses:
+
+Your outlier marker.
+
+Maybe parametric tail models or LLM instructions.
+
+To produce stress-test datasets focused on rare combinations (“ICU + multi-organ failure + weird lab values”).
+
+C. Data Quality, Outliers & Imputation
+
+Missing Value Imputation Service
+
+Numeric: model-based / KNN / simple stats.
+
+Categorical: mode / model-based.
+
+Returns imputed dataset and a mask of “which cells were imputed”.
+
+Outlier Detection Service (Rows + Cells)
+
+Numeric outliers: traditional + model-based.
+
+Cell-level: e.g. age = 900, negative lab values.
+
+Row-level: improbable combinations.
+
+LLM logical fallacies check:
+
+Convert row to textual description, ask LLM: “Is this logically impossible/inconsistent?”
+
+Mark with explanations.
+
+Dataset Similarity & Evaluation Service
+
+“Evaluate similarity scores of two datasets.”
+
+Measures: distribution distance per column, correlations, PCA distances, etc.
+
+Also used to compare real vs synthetic.
+
+D. Analytics, Visualization & Reporting
+
+Data Profiling & Insights Service
+
+Descriptive stats, correlations, feature importance baselines.
+
+Handles multimodal: time-series stats (seasonality, trends), text stats, etc.
+
+Visualization Service (Smart Plots)
+
+Given dataset + “intent” (from agent), chooses:
+
+Histograms / KDE.
+
+Boxplots for outliers.
+
+Time-series line plots.
+
+Correlation heatmaps.
+
+Returns JSON spec or rendered images.
+
+Semantic Report & Hypothesis Generator Service
+
+Uses outputs from profiling + visualizations.
+
+LLM drafts:
+
+“Key findings, anomalies, possible hypotheses, next experiments.”
+
+This is your “report on semantic meaning of data” feature.
+
+E. Modeling & Chatbots
+
+Predictive Modeling Service
+
+“Build predictive models on each column and give as pickle.”
+
+API:
+
+train_auto_ml(dataset_id, target_column, task_type) → model_id, metrics.
+
+Exposes model serialization and inference endpoints.
+
+Achilles – Dataset Chatbot Service
+
+User uploads a dataset (or directory of datasets).
+
+Service:
+
+Profiles schema.
+
+Builds vector index from rows/aggregates if needed.
+
+Exposes a chat endpoint: “Answer questions using these datasets.”
+
+Also used internally for:
+
+LLM-based column creation.
+
+Natural-language queries in Analyze mode.
+
+F. Extra microservices I recommend
+
+Privacy & Risk Evaluation Service
+
+For synthetic data: measures re-identification risk, membership risk, etc.
+
+This is a big moat for a synthetic data platform.
+
+Data Lineage & Versioning Service
+
+Tracks:
+
+Which dataset came from which source.
+
+Which tools were run, with parameters.
+
+Enables “reproduce this result” and audit trails.
+
+Workflow Templates Service
+
+Pre-defined workflows:
+
+“Quick synthetic test dataset.”
+
+“Balance → synthesize → train model.”
+
+“Ingest → clean → impute → report.”
+
+Agent can call these directly instead of planning from scratch.
+
+Feature Store Service (optional but powerful)
+
+Stores reusable engineered features across projects.
+
+Great for predictive models and “shareable” synthetic feature sets.
+
+3. Agentic architecture: how the prompt → tools flow works
+3.1 Key components
+
+Chat Frontend
+
+Web UI like the screenshot.
+
+Lets user:
+
+Upload data.
+
+Reference past datasets.
+
+See running jobs, results, plots, download links.
+
+Conversation Orchestrator (LLM-based)
+
+Receives user message + context (datasets, previous steps).
+
+Performs:
+
+Intent detection (“balance dataset”, “train model”, etc.).
+
+Slot filling (which dataset? which target column?).
+
+Delegates to Planner.
+
+Planner Agent
+
+Has access to a registry of tools with machine-readable specs:
+
+{
+  "name": "balance_dataset",
+  "description": "Balance classes by oversampling minority or generating synthetic rows.",
+  "modalities": ["tabular"],
+  "inputs": {
+    "dataset_id": "string",
+    "target_column": "string",
+    "strategy": "string"
+  },
+  "outputs": {
+    "dataset_id": "string"
+  }
+}
+
+
+Given the prompt, it outputs a workflow plan, e.g.:
+
+{
+  "steps": [
+    {"tool": "ensure_dataset_loaded", "args": {...}},
+    {"tool": "profile_dataset", "args": {"dataset_id": "D1"}},
+    {"tool": "balance_dataset", "args": {"dataset_id": "D1", "target_column": "label"}},
+    {"tool": "train_model", "args": {"dataset_id": "D_bal", "target_column": "label"}},
+    {"tool": "generate_report", "args": {"dataset_id": "D_bal", "model_id": "M1"}}
+  ]
+}
+
+
+Tool Executor / Workflow Engine
+
+Reads the plan, calls the microservices over HTTP/gRPC.
+
+Manages:
+
+Dataset IDs & locations.
+
+Intermediate results stored in the Data Registry.
+
+Retries, error handling.
+
+Data Discovery Agent
+
+Used when user has not provided data.
+
+Steps:
+
+Parse user’s need → attributes/population.
+
+Query internal catalog.
+
+If allowed, trigger web search downloader for open datasets.
+
+Hand off discovered datasets to the Custom Dataset Composer service.
+
+From user’s POV: “Find or build me a dataset of X” just works.
+
+Memory & Context Store
+
+Stores:
+
+User’s previous steps.
+
+Named datasets (“ICU_synth_v2”).
+
+Useful to allow prompts like: “Now train a model on the dataset you just created.”
