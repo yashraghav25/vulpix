@@ -1,8 +1,5 @@
 ## Description
-[Describe the changes]
-
-## Related Issue
-[Link to issue]
+<!-- Provide a brief description of the changes in this PR -->
 
 ## Type of Change
 - [ ] Bug fix
@@ -10,7 +7,13 @@
 - [ ] Breaking change
 - [ ] Documentation update
 
+## Testing
+<!-- Describe the tests you ran and their results -->
+
 ## Checklist
-- [ ] Tests added/updated
+- [ ] Code follows the project's style guidelines
+- [ ] Self-review completed
+- [ ] Comments added for complex code
 - [ ] Documentation updated
-- [ ] Linting passed
+- [ ] Tests added/updated
+- [ ] No new warnings generated
