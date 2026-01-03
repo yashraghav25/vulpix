@@ -1,0 +1,10 @@
+langchain
+langgraph
+langchain-google-genai
+fastapi
+uvicorn
+pydantic
+requests
+psycopg2-binary
+sqlalchemy
+asyncpg
