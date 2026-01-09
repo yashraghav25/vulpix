@@ -12,25 +12,27 @@ class PlanStep(TypedDict):
 
 class AgentState(TypedDict):
     # Inputs
-    input: str # User query
-    chat_history: List[Dict[str, str]] # Context
-    
+    input: str  # User query
+    thread_id: Optional[str]  # Conversation thread ID
+    chat_history: List[Dict[str, str]]  # Context from previous messages
+    uploaded_dataset_ids: List[str]  # Dataset IDs from frontend (can be empty)
+
     # Planning
     plan: List[PlanStep]
     current_step_index: int
-    
+
     # Execution Memory
     # specific logical pointers for datasets, e.g. "source_data" -> "uuid-123"
-    dataset_map: Dict[str, str] 
-    
+    dataset_map: Dict[str, str]
+
     # Global Configuration (Model params, preferences)
     run_config: Dict[str, Any]
-    
+
     # Scratchpad for tool outputs/thoughts
     scratchpad: Annotated[List[str], operator.add]
-    
+
     # Final Output
     response: Optional[str]
-    
+
     # Error tracking
     error: Optional[str]

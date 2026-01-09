@@ -1,7 +1,7 @@
 """FastAPI routes for Catalog Service"""
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Query
 from sqlalchemy.orm import Session
-from typing import List
+from typing import List, Optional
 
 from ..core.database import get_db, engine
 from ..models import models, schemas
@@ -36,10 +36,13 @@ def get_dataset(
 
 @router.get("/datasets", response_model=List[schemas.DatasetResponse])
 def list_datasets(
+    user_id: Optional[str] = Query(None, description="Filter datasets by user_id"),
     limit: int = 100,
     service: CatalogService = Depends(get_service)
 ):
-    """List all datasets"""
+    """List datasets, optionally filtered by user_id"""
+    if user_id:
+        return service.get_user_datasets(user_id, limit)
     return service.list_datasets(limit)
 
 @router.post("/search", response_model=List[schemas.DatasetResponse])

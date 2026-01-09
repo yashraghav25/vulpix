@@ -23,46 +23,48 @@ def get_service() -> IngestionService:
 @router.post("/upload", response_model=UploadResponse)
 async def upload_dataset(
     file: UploadFile = File(...),
-    name: Optional[str] = Form(None)
+    name: Optional[str] = Form(None),
+    user_id: Optional[str] = Form(None)  # User identifier for dataset ownership
 ):
     """
     Upload a dataset file (CSV, Parquet, or Excel)
-    
+
     Args:
         file: Dataset file to upload
         name: Optional dataset name (defaults to filename)
-    
+
     Returns:
         Dataset metadata including ID, schema, and storage location
     """
     try:
         svc = get_service()
-        
+
         # Validate file extension
         allowed_extensions = {'.csv', '.parquet', '.xlsx', '.xls'}
         file_ext = os.path.splitext(file.filename)[1].lower()
-        
+
         if file_ext not in allowed_extensions:
             raise HTTPException(
                 status_code=400,
                 detail=f"Unsupported file format: {file_ext}. Allowed: {allowed_extensions}"
             )
-        
+
         # Save uploaded file to temporary location
         with tempfile.NamedTemporaryFile(delete=False, suffix=file_ext) as tmp:
             content = await file.read()
             tmp.write(content)
             tmp.flush()
             tmp_path = tmp.name
-        
+
         try:
             # Process upload
             metadata = svc.process_upload(
                 file_path=tmp_path,
                 filename=file.filename,
-                dataset_name=name
+                dataset_name=name,
+                user_id=user_id  # Pass user_id to service
             )
-            
+
             return UploadResponse(
                 dataset_id=metadata.dataset_id,
                 name=metadata.name,
@@ -72,12 +74,12 @@ async def upload_dataset(
                 storage_path=metadata.storage_path,
                 message=f"Dataset '{metadata.name}' uploaded successfully"
             )
-        
+
         finally:
             # Clean up temp file
             if os.path.exists(tmp_path):
                 os.unlink(tmp_path)
-    
+
     except HTTPException:
         raise
     except Exception as e:
@@ -96,19 +98,19 @@ async def ingest_from_url(request: IngestUrlRequest):
         # Download file
         resp = requests.get(request.url, stream=True)
         resp.raise_for_status()
-        
+
         # Guess extension from URL or header
         filename = request.url.split("/")[-1]
         if "." not in filename:
             filename += ".csv" # Default fallback
-            
+
         file_ext = os.path.splitext(filename)[1].lower()
-        
+
         with tempfile.NamedTemporaryFile(delete=False, suffix=file_ext) as tmp:
             for chunk in resp.iter_content(chunk_size=8192):
                 tmp.write(chunk)
             tmp_path = tmp.name
-            
+
         try:
              svc = get_service()
              metadata = svc.process_upload(
@@ -128,7 +130,7 @@ async def ingest_from_url(request: IngestUrlRequest):
         finally:
             if os.path.exists(tmp_path):
                 os.unlink(tmp_path)
-                
+
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to ingest from URL: {e}")
 
@@ -137,23 +139,23 @@ async def ingest_from_url(request: IngestUrlRequest):
 async def get_dataset_metadata(dataset_id: str):
     """
     Get metadata for a specific dataset
-    
+
     Args:
         dataset_id: UUID of the dataset
-    
+
     Returns:
         Dataset metadata
     """
     try:
         svc = get_service()
-        
+
         # For now, this would need to query the catalog service
         # Simplified implementation - would need database integration
         raise HTTPException(
             status_code=501,
             detail="Catalog integration pending. Use catalog service to query metadata."
         )
-    
+
     except HTTPException:
         raise
     except Exception as e:
@@ -170,7 +172,7 @@ async def health_check():
         # Check Genuity activation
         import genuity
         is_activated = genuity.check_activation()
-        
+
         return {
             "status": "healthy",
             "service": "ingestion",

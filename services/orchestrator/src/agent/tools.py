@@ -139,7 +139,7 @@ def compose_datasets(operation: str, dataset_ids: list, join_config: dict = None
     return f"Composition successful. New Dataset ID: {resp}"
 
 def train_generator(dataset_id: str, model_type: str = "ctgan", epochs: int = 10, batch_size: int = 300) -> str:
-    """Train a synthetic data generator. model_type: 'ctgan' or 'copula'."""
+    """Train a synthetic data generator. model_type: 'ctgan', 'copula', 'tvae', 'tabudiff', 'masked_predictor'."""
     payload = {
         "dataset_id": dataset_id,
         "model_type": model_type,
@@ -219,6 +219,16 @@ def visualize_dataset(dataset_id: str, chart_type: str = "auto", columns: list =
         return f"Error visualizing: {resp['error']}"
     return f"Visualization created. Type: {resp['chart_type']}. Path: {resp['storage_path']}"
 
+def generate_dataset_report(dataset_id: str) -> str:
+    """
+    Generate a comprehensive AI report for the dataset with multiple graphs.
+    Returns the report path and summary.
+    """
+    resp = _post(f"{VISUALIZATION_URL}/report", {"dataset_id": dataset_id})
+    if "error" in resp:
+        return f"Error generating report: {resp['error']}"
+    return f"Report Generated. ID: {resp['report_id']}. Charts: {resp.get('charts_generated')}. Analysis: {resp.get('analysis_preview')}"
+
 def train_prediction_model(dataset_id: str, target_column: str, task_type: str = "classification", model_type: str = "xgboost") -> str:
     """
     Train a predictive model (AutoML).
@@ -254,8 +264,8 @@ def predict_with_model(model_id: str, data: list) -> str:
 
 def extend_dataset(dataset_id: str, target_size: int, method: str = "bootstrap") -> str:
     """
-    Extend dataset size using bootstrapping or noise.
-    method: 'bootstrap', 'noise'.
+    Extend dataset size using bootstrapping, noise, or generative models.
+    method: 'bootstrap', 'noise', 'hybrid', 'generator'.
     """
     payload = {
         "dataset_id": dataset_id,
@@ -362,6 +372,11 @@ TOOL_REGISTRY = [
         "name": "visualize_dataset",
         "description": "Generate charts. Args: dataset_id, chart_type (auto/histogram/scatter/bar/correlation).",
         "func": visualize_dataset
+    },
+    {
+        "name": "generate_dataset_report",
+        "description": "Generate comprehensive report (AI analysis + graphs). Args: dataset_id.",
+        "func": generate_dataset_report
     },
     {
         "name": "train_prediction_model",

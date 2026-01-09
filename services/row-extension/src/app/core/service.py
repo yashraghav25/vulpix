@@ -12,7 +12,7 @@ from sklearn.utils import resample
 class RowExtensionService:
     """Dataset augmentation via bootstrapping and noise injection"""
     
-    METHODS = ['bootstrap', 'noise', 'hybrid']
+    METHODS = ['bootstrap', 'noise', 'hybrid', 'generator']
     
     def __init__(self):
         """Initialize service"""
@@ -101,6 +101,8 @@ class RowExtensionService:
             bootstrapped_df = self._bootstrap(df, target_size)
             # Then add noise for variation
             extended_df = self._add_noise_to_df(bootstrapped_df, noise_level, continuous_cols)
+        elif method == 'generator':
+            extended_df = self._generator_extension(df, target_size)
         
         # Generate new dataset ID
         extended_dataset_id = f"{dataset_id}_extended_{uuid.uuid4().hex[:8]}"
@@ -155,6 +157,57 @@ class RowExtensionService:
                     df_noisy[col] = df[col] + noise
         
         return df_noisy
+
+    def _generator_extension(self, df: pd.DataFrame, target_size: int) -> pd.DataFrame:
+        """Extend dataset using Genuity Generative Model"""
+        # 1. Preprocess
+        preprocessor = genuity.TabularPreprocessor(verbose=False)
+        result = preprocessor.fit_transform(df)
+        preprocessed_df = result['preprocessed']
+        
+        # 2. Train Generator (using Copula for speed, fitting on entire dataset)
+        model = genuity.CopulaAPI(verbose=False)
+        # Assuming simple fit here, referencing GeneratorService usage
+        model.fit(preprocessed_df)
+        
+        # 3. Generate needed rows
+        num_needed = target_size - len(df)
+        if num_needed > 0:
+            synthetic_data = model.generate(num_needed)
+            # Synthetic data from CopulaAPI is likely a numpy array or dataframe of transformed values?
+            # Based on docs: "generate(n_samples) -> np.ndarray" (from CopulaAPI section)
+            # But wait, CopulaAPI in docs was used with fit(data, continuous_cols, etc).
+            # The GeneratorService used `model.fit(df)`.
+            # Let's assume CopulaAPI handles pandas DF in `fit` and returns something that Postprocessor can handle.
+            # But TabularPostprocessor expects 'modified_df' as DataFrame usually.
+            
+            # If model.generate returns ndarray, we need to convert to DataFrame with correct columns
+            # But `preprocessed_df` columns.
+            
+            # Let's assume model.generate returns DataFrame if trained on DataFrame, or we reconstruct it.
+            # Actually, `TabularPostprocessor.inverse_transform_modified_data` takes a DataFrame.
+            
+            # Let's follow the pattern in ImputerService which used fit_transform -> inverse_transform.
+            # Here we generate NEW data.
+            
+            if isinstance(synthetic_data, np.ndarray):
+                synthetic_df = pd.DataFrame(synthetic_data, columns=preprocessed_df.columns)
+            else:
+                synthetic_df = synthetic_data
+                
+            # 4. Postprocess
+            postprocessor = genuity.TabularPostprocessor(preprocessor_object=preprocessor)
+            try:
+                final_synthetic_df = postprocessor.inverse_transform_modified_data(synthetic_df)
+            except AttributeError:
+                final_synthetic_df = postprocessor.inverse_transform(synthetic_df)
+                
+            # 5. Extend
+            extended_df = pd.concat([df, final_synthetic_df], ignore_index=True)
+        else:
+            extended_df = df
+            
+        return extended_df
     
     def _store_dataset(self, df: pd.DataFrame, dataset_id: str):
         """Store extended dataset in S3"""

@@ -14,6 +14,13 @@ import plotly.express as px
 import plotly.graph_objects as go
 from scipy import stats
 import io
+import json
+
+try:
+    import google.generativeai as genai
+    HAS_GENAI = True
+except ImportError:
+    HAS_GENAI = False
 
 
 class VisualizationService:
@@ -302,6 +309,79 @@ class VisualizationService:
         )
         
         return f"s3://{self.bucket_name}/{viz_key}"
+
+    def generate_report(self, dataset_id: str) -> Dict[str, Any]:
+        """
+        Generate a comprehensive report with multiple graphs and LLM analysis.
+        """
+        df = self.load_dataset(dataset_id)
+        
+        # 1. Compute summary stats
+        desc = df.describe(include='all').to_dict()
+        # Convert to string for prompt, truncating if too large
+        desc_str = json.dumps(desc, default=str)[:10000]
+        
+        # 2. Get LLM Analysis
+        analysis = "LLM Analysis unavailable (Gemini API key missing or library not installed)."
+        if HAS_GENAI:
+            api_key = os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY")
+            if api_key:
+                try:
+                    genai.configure(api_key=api_key)
+                    model = genai.GenerativeModel('gemini-pro')
+                    prompt = f"Analyze the following dataset statistics and provide a comprehensive data quality and insights report. Identify potential issues, outliers, and patterns.\n\nStats:\n{desc_str}"
+                    response = model.generate_content(prompt)
+                    analysis = response.text
+                except Exception as e:
+                    analysis = f"LLM Generation failed: {e}"
+        
+        # 3. Generate "many graphs"
+        # We'll generate a few standard ones
+        charts = []
+        
+        # A. Histograms for top 3 numeric
+        numeric_cols = df.select_dtypes(include=[np.number]).columns[:3]
+        for col in numeric_cols:
+            meta = self.create_visualization(dataset_id, 'histogram', [col], {'title': f'Distribution of {col}'})
+            charts.append(meta)
+            
+        # B. Bar charts for top 3 categorical
+        cat_cols = df.select_dtypes(include=['object', 'category']).columns[:3]
+        for col in cat_cols:
+            if df[col].nunique() < 50: # Only if feasible
+                meta = self.create_visualization(dataset_id, 'bar', [col], {'title': f'Counts of {col}'})
+                charts.append(meta)
+                
+        # C. Correlation if enough numeric
+        if len(numeric_cols) > 1:
+            meta = self.create_visualization(dataset_id, 'correlation', None, {'title': 'Correlation Matrix'})
+            charts.append(meta)
+
+        # 4. Save Report (JSON for now, or Markdown)
+        report_content = {
+            "dataset_id": dataset_id,
+            "analysis": analysis,
+            "charts": charts,
+            "generated_at": str(pd.Timestamp.now())
+        }
+        
+        # Upload report
+        report_id = f"report_{dataset_id[:8]}_{uuid.uuid4().hex[:8]}"
+        report_key = f"reports/{report_id}.json"
+        
+        self.s3_client.put_object(
+            Bucket=self.bucket_name,
+            Key=report_key,
+            Body=json.dumps(report_content).encode('utf-8'),
+            ContentType='application/json'
+        )
+        
+        return {
+            "report_id": report_id,
+            "report_path": f"s3://{self.bucket_name}/{report_key}",
+            "analysis_preview": analysis[:200] + "...",
+            "charts_generated": len(charts)
+        }
     
     def _get_content_type(self, output_format: str) -> str:
         """Get MIME type for output format"""

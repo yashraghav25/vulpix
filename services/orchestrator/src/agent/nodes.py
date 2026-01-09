@@ -25,17 +25,26 @@ Available Tools:
 
 Current System State:
 - Known Datasets (Metadata): {dataset_map}
+- Available Dataset IDs: {uploaded_dataset_ids}
 - Execution History: {scratchpad}
+
+IMPORTANT: NEW ARCHITECTURE RULES
+1. Do NOT specify hyperparameters (epochs, batch_size, model_type) in tool_args.
+2. Instead, provide ONLY:
+   - dataset_id: The dataset to operate on
+   - user_specification: Natural language description of what user wants
+   Example: {{"dataset_id": "ds-123", "user_specification": "Generate 10k synthetic rows using best model"}}
+3. Tool agents will automatically analyze datasets and decide optimal hyperparameters.
 
 Rules:
 1. Break down the request into logical steps.
 2. Use ONLY the available tools.
 3. ARGUMENT SELECTION:
-   - If the user specifies a value (e.g. "batch size 50"), use it.
-   - If the user does NOT specify a value and you are unsure, OMIT the argument entirely from 'tool_args'. Do NOT invent values. Do NOT set "NaN". Just omit the key so the system uses the default.
-   - You MUST provide required arguments (like 'dataset_id'). Look at 'Known Datasets' to find IDs.
+   - Provide dataset_id from available datasets or dataset_map
+   - Provide user_specification: Natural language description extracted from user request
+   - DO NOT include: epochs, batch_size, model_type, strategy (tool agents decide these)
 4. Output strict JSON format with a 'steps' list.
-5. Each step matches the 'PlanStep' structure: {{ "step_id": 1, "tool_name": "...", "tool_args": {{...}}, "description": "..." }}
+5. Each step matches the 'PlanStep' structure: {{ "step_id": 1, "tool_name": "...", "tool_args": {{"dataset_id": "...", "user_specification": "..."}}, "description": "..." }}
 
 Current User Request: {input}
 Context/Chat History: {chat_history}
@@ -52,31 +61,32 @@ def planner_node(state: AgentState) -> Dict[str, Any]:
     Refines or Generates a plan.
     """
     logger.info("--- Planner Node ---")
-    
+
     # Format tool descriptions
     tool_desc_str = ""
     for tool in TOOL_REGISTRY:
         tool_desc_str += f"- {tool['name']}: {tool['description']}\n"
-    
+
     prompt = ChatPromptTemplate.from_messages([
         ("system", PLANNER_SYSTEM_PROMPT),
         ("human", "{input}")
     ])
-    
+
     chain = prompt | get_llm() | JsonOutputParser()
-    
+
     try:
         response = chain.invoke({
             "tool_descriptions": tool_desc_str,
             "input": state["input"],
-            "chat_history": state.get("chat_history", []),
+            "chat_history": str(state.get("chat_history", [])),
             "dataset_map": str(state.get("dataset_map", {})),
+            "uploaded_dataset_ids": str(state.get("uploaded_dataset_ids", [])),
             "scratchpad": str(state.get("scratchpad", []))
         })
-        
+
         # Validating response structure (basic)
         steps = response.get("steps", [])
-        
+
         # Normalize steps
         final_steps = []
         for i, s in enumerate(steps):
@@ -88,9 +98,9 @@ def planner_node(state: AgentState) -> Dict[str, Any]:
                 "status": "pending",
                 "result": None
             })
-            
+
         return {"plan": final_steps, "current_step_index": 0, "error": None}
-        
+
     except Exception as e:
         logger.error(f"Planning failed: {e}")
         return {"error": f"Planning failed: {str(e)}", "response": "Sorry, I couldn't create a plan for that request."}
@@ -103,36 +113,36 @@ def tool_executor_node(state: AgentState) -> Dict[str, Any]:
     """
     idx = state["current_step_index"]
     plan = state["plan"]
-    
+
     if idx >= len(plan):
         return {} # Done
-        
+
     step = plan[idx]
     logger.info(f"--- Executing Step {idx+1}: {step['tool_name']} ---")
-    
+
     tool_name = step["tool_name"]
     tool_args = step["tool_args"]
-    
+
     # Resolve logical dataset references in args
     # e.g. if arg is "PREVIOUS_RESULT", replace with actual ID from dataset_map or scratchpad
     # This is a simplified resolution strategy
     for k, v in tool_args.items():
         if isinstance(v, str) and v in state.get("dataset_map", {}):
             tool_args[k] = state["dataset_map"][v]
-            
+
     # Find tool function
     tool_func = None
     for tool in TOOL_REGISTRY:
         if tool["name"] == tool_name:
             tool_func = tool["func"]
             break
-            
+
     if not tool_func:
         logger.error(f"Tool {tool_name} not found")
         step["status"] = "failed"
         step["result"] = f"Tool {tool_name} not found"
         return {"plan": plan, "error": f"Tool {tool_name} not found"}
-        
+
     # Merge Global Configs (run_config) into tool_args if keys missing
     # This allows the user to set "epochs=50" once and have it apply to all training steps
     run_config = state.get("run_config", {})
@@ -143,22 +153,22 @@ def tool_executor_node(state: AgentState) -> Dict[str, Any]:
                 # For now, we apply if the key is a known config param
                 if k in ["epochs", "batch_size", "model_type", "strategy"]:
                     tool_args[k] = v
-                    
+
     # Execute
     try:
         # Inspect tool signature to filter args
         import inspect
         sig = inspect.signature(tool_func)
         valid_params = set(sig.parameters.keys())
-        
+
         # Filter tool_args to only include valid parameters
         filtered_args = {k: v for k, v in tool_args.items() if k in valid_params}
-        
+
         # If the tool accepts **kwargs, pass everything
         has_kwargs = any(p.kind == p.VAR_KEYWORD for p in sig.parameters.values())
         if has_kwargs:
             filtered_args = tool_args
-            
+
         # Clean tool_args: Remove keys where value is None or "NaN" strings
         # This allows defaults to kick in
         cleaned_args = {}
@@ -168,15 +178,15 @@ def tool_executor_node(state: AgentState) -> Dict[str, Any]:
             if isinstance(v, str) and v.lower() == "nan":
                 continue
             cleaned_args[k] = v
-            
+
         result = tool_func(**cleaned_args)
         step["status"] = "success"
         step["result"] = str(result)
-        
+
         # Parse Result to update dataset_map with relevant info (IDs)
         import re
         new_dataset_map = state.get("dataset_map", {}).copy()
-        
+
         # Regex to find "ID: <something>" or "Dataset ID: <something>"
         # Most tools return "ID: <uuid>"
         id_match = re.search(r"(?:ID|Dataset ID):?\s*([a-zA-Z0-9_\-]+)", str(result))
@@ -186,7 +196,7 @@ def tool_executor_node(state: AgentState) -> Dict[str, Any]:
             # e.g. "step1_ingest_output" -> "123..."
             key_name = f"step_{idx+1}_{tool_name}_output"
             new_dataset_map[key_name] = found_id
-            
+
         # Also append to scratchpad (Execution History)
         new_scratchpad = state.get("scratchpad", []) + [f"Step {idx+1} ({tool_name}): {result}"]
 
@@ -196,14 +206,14 @@ def tool_executor_node(state: AgentState) -> Dict[str, Any]:
             "scratchpad": new_scratchpad,
             "dataset_map": new_dataset_map
         }
-        
+
     except TypeError as e:
          # Handle arg mismatch
         logger.error(f"Tool Argument Mismatch: {e}")
         step["status"] = "failed"
         step["result"] = f"Argument Error: {str(e)}"
         return {"plan": plan, "error": f"Argument Error: {str(e)}"}
-        
+
     except Exception as e:
         logger.error(f"Tool execution failed: {e}")
         step["status"] = "failed"
@@ -217,17 +227,17 @@ def responder_node(state: AgentState) -> Dict[str, Any]:
     Generates final response based on execution history.
     """
     logger.info("--- Responder Node ---")
-    
+
     prompt_text = f"""
     User Request: {state['input']}
-    
+
     Execution History:
     {state['scratchpad']}
-    
+
     Please provide a helpful summary of what was done and any results.
     """
-    
+
     llm = get_llm()
     resp = llm.invoke(prompt_text)
-    
+
     return {"response": resp.content}

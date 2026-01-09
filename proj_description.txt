@@ -1,9 +1,9 @@
 1. Big picture: what your platform is
 
-You’re basically building a “Data Copilot”:
+You're basically building a "Data Copilot":
 
 One chat interface where a user types:
-“Give me a balanced synthetic dataset of Indian ICU patients, add a smoking-history column, train a mortality model, and explain which features matter.”
+"Give me a balanced synthetic dataset of Indian ICU patients, add a smoking-history column, train a mortality model, and explain which features matter."
 
 The system should:
 
@@ -13,347 +13,307 @@ Find or ingest data (uploaded / catalog / web).
 
 Plan a workflow (profile → synthesize → balance → column-add → train → explain).
 
-Run the corresponding microservices.
+Run the corresponding microservices with intelligent tool-level agents that automatically optimize hyperparameters.
 
 Stream back results (datasets, plots, models, reports, chatbot on top of the data).
 
-This screams agentic architecture: LLM does planning & routing, microservices do heavy lifting on data.
+This screams agentic architecture: LLM does planning & routing, tool-level agents do hyperparameter optimization, microservices do heavy lifting on data.
 
-2. Microservices (grouped) – including your ideas + extra ones
+2. NEW ARCHITECTURE: Tool-Level Intelligent Agents
 
-Think of each bullet as one microservice behind a clean API. Because you already “have a library”, assume each microservice is mostly a thin FastAPI/Flask wrapper around library calls.
+Key Change: Planner provides intent, Tools decide implementation.
+
+OLD WAY (removed):
+- Planner specifies: epochs=100, batch_size=300, model_type="ctgan"
+- Tools just execute with hardcoded values
+
+NEW WAY (current):
+- Planner provides: user_specification="Generate 10k synthetic rows using best model"
+- Tool agent analyzes dataset and automatically decides:
+  * Model type (CTGAN for mixed types, TVAE for numeric, etc.)
+  * Epochs (calculated based on dataset size: 1000 rows → 150 epochs)
+  * Batch size (optimized based on column count)
+  * Other hyperparameters
+
+Benefits:
+- Simpler planner (only needs to understand intent)
+- Better defaults (optimized per dataset)
+- User-friendly (say "best model" instead of technical params)
+- Maintainable (tool logic stays in each service)
+
+3. Frontend Storage & Database Schema
+
+Frontend Storage:
+- Uploaded dataset IDs stored in React component state or localStorage
+- NOT stored in database
+- Passed in each API request as uploaded_dataset_ids array
+- Can be empty array [] if no datasets uploaded
+
+Database Schema (Postgres):
+1. conversations table:
+   - thread_id (PK)
+   - user_id
+   - chat_messages (JSONB) - Array of {role, content, timestamp}
+   - state_snapshot (JSONB) - Full AgentState
+   - dataset_map (JSONB) - Logical name -> dataset ID mapping
+   - preferences (JSONB) - User preferences
+   - created_at, updated_at
+
+2. datasets table (from Catalog service):
+   - id (PK)
+   - name, description
+   - modality, row_count, column_count
+   - provenance (JSONB)
+   - created_at
+
+3. columns table:
+   - id (PK)
+   - dataset_id (FK)
+   - name, dtype
+   - is_pii, stats (JSONB)
+
+4. tags table:
+   - id (PK)
+   - dataset_id (FK)
+   - key, value
+
+Total: 4 main tables
+
+4. Microservices (grouped) – including your ideas + extra ones
+
+Think of each bullet as one microservice behind a clean API. Because you already "have a library", assume each microservice is mostly a thin FastAPI/Flask wrapper around library calls.
 
 A. Foundation & Data Management
 
 Data Ingestion & Registry Service
-
-Upload CSV/Parquet/JSON, connect DBs, S3, etc.
-
-Infer schema (types, categorical vs numeric, time index).
-
-Assign dataset IDs, store metadata (columns, types, size, modality).
-
-This is the “library” the agent uses when the user says “use my last dataset”.
+- Upload CSV/Parquet/JSON, connect DBs, S3, etc.
+- Infer schema (types, categorical vs numeric, time index).
+- Assign dataset IDs, store metadata (columns, types, size, modality).
+- Returns dataset_id to frontend, which stores it in component state.
 
 Metadata & Catalog Service
-
-Stores info about:
-
-User datasets.
-
-Internal “source datasets” (public health data, finance, etc.).
-
-Enable queries like:
-“Find datasets with columns [age, diabetes_flag, smoker_status] and at least 10k rows.”
-
-Schema & Modality Service
-
-Knows how to represent:
-
-Tabular numeric + categorical.
-
-Time series.
-
-Sensor/signal.
-
-Text.
-
-Provides a unified “DatasetDescriptor” object so tools don’t care where data came from.
+- Stores info about:
+  * User datasets.
+  * Internal "source datasets" (public health data, finance, etc.).
+- Enable queries like:
+  "Find datasets with columns [age, diabetes_flag, smoker_status] and at least 10k rows."
 
 B. Generation & Manipulation Services
 
-Synthetic Generator Service
+Synthetic Generator Service (with Tool Agent)
+- Tool agent analyzes dataset and decides: model_type, epochs, batch_size
+- API: train_generator(dataset_id, user_specification) → generator_id
+- sample(generator_id, user_specification) → dataset_id.
+- Supports tabular, time-series, text (later).
 
-Your “train a generator on a dataset and sample from it”.
+Row Extension / Random Expansion Service (with Tool Agent)
+- Tool agent decides: method (bootstrap, noise, hybrid), augmentation ratio
+- Simple row-wise sampling / bootstrapping / noise-based augmentation.
+- Useful for quick "give me 50k rows" without full GAN overhead.
 
-API: train_generator(dataset_id, config) → generator_id
-sample(generator_id, n_rows) → dataset_id.
+Class Balancing & Reweighting Service (with Tool Agent)
+- Tool agent decides: strategy (SMOTE, CTGAN, simple_oversample), target ratio
+- Given target_column, generates extra rows for minority classes.
+- Also can downsample majority classes.
 
-Supports tabular, time-series, text (later).
+Knowledge/LLM-based Column Adder Service (with Tool Agent)
+- Tool agent decides: column_type, generation method, validation rules
+- Given dataset + description of new column (e.g. "risk_score based on age, BMI, smoker_status"), uses LLM/knowledge rules to generate values.
 
-Row Extension / Random Expansion Service
-
-Simple row-wise sampling / bootstrapping / noise-based augmentation.
-
-Useful for quick “give me 50k rows” without full GAN overhead.
-
-Class Balancing & Reweighting Service
-
-Given target_column, generates extra rows for minority classes (SMOTE-like, GAN-based, your own method).
-
-Also can downsample majority classes.
-
-Knowledge/LLM-based Column Adder Service
-
-Given dataset + description of new column (e.g. “risk_score based on age, BMI, smoker_status”), uses LLM/knowledge rules to generate values.
-
-Can also:
-
-Add text columns (“summary of patient profile”).
-
-Add categorical features derived from external medical guidelines.
-
-Custom Dataset Composer (your “crazy feature”)
-
-Input: natural language spec (via agent) → formal spec:
-
-Population filter: “diabetics under 60, smokers”.
-
-Required columns.
-
-Source list (public datasets or internal).
-
-Service responsibilities:
-
-Query catalog for relevant source datasets.
-
-Normalize schemas (rename/align genders, units, etc.).
-
-Join/union them with join rules (e.g. on patient_id or approximate matching).
-
-Output a single clean dataset.
-
-What-if & Counterfactual Generator Service
-
-Input: base dataset + “what-if” spec (e.g. “same patients but assume all are non-smokers”).
-
-Generates counterfactual rows or modifies columns to simulate scenarios.
-
-This leans heavily on LLM/causal rules + simple models.
-
-Rare Edge Event & Outlier Generator Service
-
-Uses:
-
-Your outlier marker.
-
-Maybe parametric tail models or LLM instructions.
-
-To produce stress-test datasets focused on rare combinations (“ICU + multi-organ failure + weird lab values”).
+Custom Dataset Composer (with Tool Agent)
+- Tool agent decides: join strategy, schema alignment method, filter criteria
+- Input: natural language spec (via agent) → formal spec:
+  * Population filter: "diabetics under 60, smokers".
+  * Required columns.
+  * Source list (public datasets or internal).
+- Service responsibilities:
+  * Query catalog for relevant source datasets.
+  * Normalize schemas (rename/align genders, units, etc.).
+  * Join/union them with join rules.
+  * Output a single clean dataset.
 
 C. Data Quality, Outliers & Imputation
 
-Missing Value Imputation Service
+Missing Value Imputation Service (with Tool Agent)
+- Tool agent decides: strategy (auto, mean, median, mode, ml) based on data characteristics
+- Numeric: model-based / KNN / simple stats.
+- Categorical: mode / model-based.
+- Returns imputed dataset and a mask of "which cells were imputed".
 
-Numeric: model-based / KNN / simple stats.
-
-Categorical: mode / model-based.
-
-Returns imputed dataset and a mask of “which cells were imputed”.
-
-Outlier Detection Service (Rows + Cells)
-
-Numeric outliers: traditional + model-based.
-
-Cell-level: e.g. age = 900, negative lab values.
-
-Row-level: improbable combinations.
-
-LLM logical fallacies check:
-
-Convert row to textual description, ask LLM: “Is this logically impossible/inconsistent?”
-
-Mark with explanations.
-
-Dataset Similarity & Evaluation Service
-
-“Evaluate similarity scores of two datasets.”
-
-Measures: distribution distance per column, correlations, PCA distances, etc.
-
-Also used to compare real vs synthetic.
+Outlier Detection Service (with Tool Agent)
+- Tool agent decides: method (iqr, zscore, isolation_forest) based on data distribution
+- Numeric outliers: traditional + model-based.
+- Cell-level: e.g. age = 900, negative lab values.
+- Row-level: improbable combinations.
+- LLM logical fallacies check:
+  * Convert row to textual description, ask LLM: "Is this logically impossible/inconsistent?"
+  * Mark with explanations.
 
 D. Analytics, Visualization & Reporting
 
 Data Profiling & Insights Service
+- Descriptive stats, correlations, feature importance baselines.
+- Handles multimodal: time-series stats (seasonality, trends), text stats, etc.
 
-Descriptive stats, correlations, feature importance baselines.
-
-Handles multimodal: time-series stats (seasonality, trends), text stats, etc.
-
-Visualization Service (Smart Plots)
-
-Given dataset + “intent” (from agent), chooses:
-
-Histograms / KDE.
-
-Boxplots for outliers.
-
-Time-series line plots.
-
-Correlation heatmaps.
-
-Returns JSON spec or rendered images.
-
-Semantic Report & Hypothesis Generator Service
-
-Uses outputs from profiling + visualizations.
-
-LLM drafts:
-
-“Key findings, anomalies, possible hypotheses, next experiments.”
-
-This is your “report on semantic meaning of data” feature.
+Visualization Service (Smart Plots) (with Tool Agent)
+- Tool agent decides: chart_type (histogram, scatter, correlation) based on data and user intent
+- Given dataset + "intent" (from agent), chooses appropriate visualizations.
 
 E. Modeling & Chatbots
 
-Predictive Modeling Service
+Predictive Modeling Service (with Tool Agent)
+- Tool agent decides: model_type (xgboost, lightgbm, catboost), hyperparameters
+- API: train_auto_ml(dataset_id, target_column, user_specification) → model_id, metrics.
 
-“Build predictive models on each column and give as pickle.”
+Discovery Agent (NEW - with Serp API)
+- Only called when planner determines dataset discovery is needed
+- Uses Serp API to search for datasets on the web
+- Stores discovered datasets in master CSV
+- Returns dataset IDs to orchestrator
+- Location: services/discovery-agent/
 
-API:
+F. Extra microservices
 
-train_auto_ml(dataset_id, target_column, task_type) → model_id, metrics.
+Privacy & Risk Evaluation Service (with Tool Agent)
+- Tool agent decides: evaluation method, risk threshold
+- For synthetic data: measures re-identification risk, membership risk, etc.
 
-Exposes model serialization and inference endpoints.
+5. Agentic architecture: how the prompt → tools flow works
 
-Achilles – Dataset Chatbot Service
-
-User uploads a dataset (or directory of datasets).
-
-Service:
-
-Profiles schema.
-
-Builds vector index from rows/aggregates if needed.
-
-Exposes a chat endpoint: “Answer questions using these datasets.”
-
-Also used internally for:
-
-LLM-based column creation.
-
-Natural-language queries in Analyze mode.
-
-F. Extra microservices I recommend
-
-Privacy & Risk Evaluation Service
-
-For synthetic data: measures re-identification risk, membership risk, etc.
-
-This is a big moat for a synthetic data platform.
-
-Data Lineage & Versioning Service
-
-Tracks:
-
-Which dataset came from which source.
-
-Which tools were run, with parameters.
-
-Enables “reproduce this result” and audit trails.
-
-Workflow Templates Service
-
-Pre-defined workflows:
-
-“Quick synthetic test dataset.”
-
-“Balance → synthesize → train model.”
-
-“Ingest → clean → impute → report.”
-
-Agent can call these directly instead of planning from scratch.
-
-Feature Store Service (optional but powerful)
-
-Stores reusable engineered features across projects.
-
-Great for predictive models and “shareable” synthetic feature sets.
-
-3. Agentic architecture: how the prompt → tools flow works
-3.1 Key components
+5.1 Key components
 
 Chat Frontend
-
-Web UI like the screenshot.
-
-Lets user:
-
-Upload data.
-
-Reference past datasets.
-
-See running jobs, results, plots, download links.
+- Web UI (React/Next.js)
+- Lets user:
+  * Upload data (stores dataset IDs in component state)
+  * Reference past datasets (from conversation history)
+  * See running jobs, results, plots, download links
+- Stores uploaded_dataset_ids in React state/localStorage
+- Passes uploaded_dataset_ids in each API request (can be empty array)
 
 Conversation Orchestrator (LLM-based)
+- Receives user message + uploaded_dataset_ids + thread_id
+- Loads conversation history from Postgres using thread_id
+- Performs:
+  * Intent detection ("balance dataset", "train model", etc.).
+  * Delegates to Planner.
+- Saves conversation history to Postgres after each interaction
 
-Receives user message + context (datasets, previous steps).
-
-Performs:
-
-Intent detection (“balance dataset”, “train model”, etc.).
-
-Slot filling (which dataset? which target column?).
-
-Delegates to Planner.
-
-Planner Agent
-
-Has access to a registry of tools with machine-readable specs:
-
-{
-  "name": "balance_dataset",
-  "description": "Balance classes by oversampling minority or generating synthetic rows.",
-  "modalities": ["tabular"],
-  "inputs": {
-    "dataset_id": "string",
-    "target_column": "string",
-    "strategy": "string"
-  },
-  "outputs": {
-    "dataset_id": "string"
+Planner Agent (Simplified)
+- Has access to a registry of tools with machine-readable specs
+- Given the prompt, it outputs a simplified workflow plan:
+  {
+    "steps": [
+      {
+        "tool": "train_generator",
+        "args": {
+          "dataset_id": "D1",
+          "user_specification": "Generate 10k synthetic rows using best model"
+        }
+      }
+    ]
   }
-}
-
-
-Given the prompt, it outputs a workflow plan, e.g.:
-
-{
-  "steps": [
-    {"tool": "ensure_dataset_loaded", "args": {...}},
-    {"tool": "profile_dataset", "args": {"dataset_id": "D1"}},
-    {"tool": "balance_dataset", "args": {"dataset_id": "D1", "target_column": "label"}},
-    {"tool": "train_model", "args": {"dataset_id": "D_bal", "target_column": "label"}},
-    {"tool": "generate_report", "args": {"dataset_id": "D_bal", "model_id": "M1"}}
-  ]
-}
-
+- NO hyperparameters (epochs, batch_size, model_type) in plan!
+- Only user_specification and dataset_id
 
 Tool Executor / Workflow Engine
+- Reads the plan, calls the microservices over HTTP
+- Each tool receives: dataset_id + user_specification
+- Tool agent analyzes dataset and decides hyperparameters
+- Tool agent calls actual ML function with optimized params
+- Manages:
+  * Dataset IDs & locations
+  * Intermediate results stored in the Data Registry
+  * Retries, error handling
 
-Reads the plan, calls the microservices over HTTP/gRPC.
-
-Manages:
-
-Dataset IDs & locations.
-
-Intermediate results stored in the Data Registry.
-
-Retries, error handling.
+Tool-Level Agents (NEW)
+- Each ML service has an intelligent agent
+- Agent responsibilities:
+  1. Load dataset
+  2. Analyze characteristics (row count, column count, data types, distributions)
+  3. Parse user_specification with LLM
+  4. Decide optimal hyperparameters
+  5. Execute ML operation
+- Example: GeneratorToolAgent decides model_type, epochs, batch_size based on dataset analysis
 
 Data Discovery Agent
+- Used when user has not provided data AND planner determines discovery is needed
+- Steps:
+  * Parse user's need → attributes/population
+  * Query internal catalog first
+  * If not found, trigger Serp API for web search
+  * Store discovered datasets in master CSV
+  * Return dataset IDs to orchestrator
+- From user's POV: "Find or build me a dataset of X" just works
+- Only called when needed (not in every request)
 
-Used when user has not provided data.
+Memory & Context Store (Postgres)
+- Stores:
+  * User's previous steps (chat_messages JSONB)
+  * Named datasets ("ICU_synth_v2") in dataset_map JSONB
+  * Full state snapshot (state_snapshot JSONB)
+- Useful to allow prompts like: "Now train a model on the dataset you just created."
+- Loaded by thread_id on each request
+- Saved after each response
 
-Steps:
+6. Complete Flow Example
 
-Parse user’s need → attributes/population.
+User uploads dataset:
+1. Frontend calls: POST /ingestion/v1/upload
+2. Receives: {dataset_id: "ds-123"}
+3. Frontend stores: uploadedDatasetIds = ["ds-123"] (in React state)
 
-Query internal catalog.
+User sends message:
+1. Frontend sends: POST /orchestrator/v1/chat
+   {
+     input: "Generate 10k synthetic rows",
+     uploaded_dataset_ids: ["ds-123"],
+     thread_id: "thread-abc"
+   }
 
-If allowed, trigger web search downloader for open datasets.
+Orchestrator:
+1. Loads conversation history from Postgres (thread_id="thread-abc")
+2. Builds AgentState with uploaded_dataset_ids
+3. Calls Planner
 
-Hand off discovered datasets to the Custom Dataset Composer service.
+Planner:
+1. Creates plan:
+   {
+     steps: [{
+       tool_name: "train_generator",
+       tool_args: {
+         dataset_id: "ds-123",
+         user_specification: "Generate 10k synthetic rows using best model"
+       }
+     }]
+   }
 
-From user’s POV: “Find or build me a dataset of X” just works.
+Tool Executor:
+1. Calls train_generator tool with dataset_id + user_specification
 
-Memory & Context Store
+Generator Tool Agent:
+1. Loads dataset ds-123
+2. Analyzes: 1000 rows, 10 columns, mixed types
+3. Decides: model_type="ctgan", epochs=150, batch_size=200
+4. Calls GeneratorService.train_model_task() with optimized params
 
-Stores:
+Generator Service:
+1. Trains model with CTGAN (150 epochs, batch_size=200)
+2. Returns generator_id
 
-User’s previous steps.
+Orchestrator:
+1. Saves conversation to Postgres
+2. Returns response to frontend
 
-Named datasets (“ICU_synth_v2”).
+Frontend:
+1. Displays response
+2. Updates conversation history UI
 
-Useful to allow prompts like: “Now train a model on the dataset you just created.”
+7. Important Notes
+
+- Frontend stores uploaded_dataset_ids in component state, NOT database
+- uploaded_dataset_ids can be empty array [] if no datasets uploaded
+- Conversation history stored in Postgres conversations table
+- Tool agents automatically optimize hyperparameters - no need for user to specify
+- Discovery agent (Serp API) only called when planner determines it's needed
+- Each tool has its own agent that analyzes datasets and decides optimal parameters

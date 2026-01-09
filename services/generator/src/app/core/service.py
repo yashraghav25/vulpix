@@ -72,6 +72,22 @@ class GeneratorService:
                 )
             elif request.model_type.lower() == "copula":
                 model = genuity.CopulaAPI()
+            elif request.model_type.lower() == "tvae":
+                model = genuity.TVAE(
+                    epochs=request.epochs,
+                    batch_size=request.batch_size,
+                    verbose=True
+                )
+            elif request.model_type.lower() == "tabudiff":
+                model = genuity.TabuDiff(
+                    epochs=request.epochs,
+                    verbose=True
+                )
+            elif request.model_type.lower() == "masked_predictor":
+                model = genuity.MaskedPredictor(
+                    epochs=request.epochs,
+                    verbose=True
+                )
             else:
                 raise ValueError(f"Unknown model type: {request.model_type}")
             

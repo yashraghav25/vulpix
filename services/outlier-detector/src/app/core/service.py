@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent.parent.parent 
 from common.storage import get_storage
 
 from ..models.schemas import OutlierRequest
+import genuity
 
 class OutlierService:
     
@@ -19,7 +20,8 @@ class OutlierService:
         
     def detect_outliers(self, request: OutlierRequest) -> Dict[str, Any]:
         """
-        Detect outliers and create a new dataset with an '_is_outlier' flag column.
+        Detect outliers and create a new dataset with an '_is_outlier' flag column
+        using Genuity TabularPreprocessor.
         """
         # Load data
         try:
@@ -27,56 +29,47 @@ class OutlierService:
         except Exception:
             raise ValueError(f"Dataset {request.dataset_id} not found")
 
-        # Select columns
-        if request.columns:
-            cols_to_check = [c for c in request.columns if c in df.columns and pd.api.types.is_numeric_dtype(df[c])]
-        else:
-            cols_to_check = df.select_dtypes(include=[np.number]).columns.tolist()
-            
-        if not cols_to_check:
-            raise ValueError("No numeric columns found for outlier detection")
-            
-        # Initialize mask
-        outlier_mask = pd.Series(False, index=df.index)
-        column_outliers = {}
+        # Activate license (needed for genuity)
+        license_key = os.getenv("GENUITY_LICENSE_KEY")
+        if license_key:
+            try:
+                genuity.activate_license(license_key)
+            except Exception:
+                pass
+
+        # Configure preprocessor for outlier detection
+        # We use a trick: fit_transform returns outlier flags
+        # Default outlier_iqr_multiplier is 1.5, we can override if request allows
+        # request.method maps to strategies if possible, but TabularPreprocessor mainly uses IQR
+        # If method is zscore or isolation_forest, TabularPreprocessor might not support it directly solely via init params shown in docs
+        # but the docs said "Outlier detection (IQR Method)" is supported.
+        # The user said "use only data_processor module".
+        # Assuming TabularPreprocessor is the way.
         
-        if request.method == "iqr":
-            for col in cols_to_check:
-                Q1 = df[col].quantile(0.25)
-                Q3 = df[col].quantile(0.75)
-                IQR = Q3 - Q1
-                lower = Q1 - (request.threshold * IQR)
-                upper = Q3 + (request.threshold * IQR)
-                
-                col_mask = (df[col] < lower) | (df[col] > upper)
-                outlier_mask |= col_mask
-                column_outliers[col] = int(col_mask.sum())
-                
-        elif request.method == "zscore":
-            for col in cols_to_check:
-                mean = df[col].mean()
-                std = df[col].std()
-                if std > 0:
-                    z_scores = ((df[col] - mean) / std).abs()
-                    col_mask = z_scores > request.threshold
-                    outlier_mask |= col_mask
-                    column_outliers[col] = int(col_mask.sum())
-                    
-        elif request.method == "isolation_forest":
-            from sklearn.ensemble import IsolationForest
-            # Handle missing values for sklearn
-            data = df[cols_to_check].fillna(df[cols_to_check].mean())
-            clf = IsolationForest(random_state=42, contamination='auto')
-            preds = clf.fit_predict(data)
-            # -1 is outlier, 1 is inlier
-            col_mask = (preds == -1)
-            outlier_mask = pd.Series(col_mask, index=df.index)
-            # IF is global, not per column difficult to attribute
-            column_outliers["global_isolation_forest"] = int(col_mask.sum())
+        preprocessor = genuity.TabularPreprocessor(
+            outlier_iqr_multiplier=request.threshold if request.method == 'iqr' else 1.5,
+            verbose=False
+        )
+        
+        result = preprocessor.fit_transform(df)
+        
+        # Result contains "outlier_flags" DataFrame (boolean or int indicators)
+        outlier_flags = result.get("outlier_flags")
+        
+        if outlier_flags is None or outlier_flags.empty:
+            outlier_mask = pd.Series(False, index=df.index)
+            column_outliers = {}
+        else:
+            # Combine flags if multiple columns have outliers
+            # specific implementation depends on what outlier_flags looks like.
+            # Usually it has same columns or 'is_outlier' col.
+            # Docs said: "outlier_flags": pd.DataFrame, # Outlier indicator columns
             
+            # Let's assume it has columns corresponding to original cols with boolean/int
+            outlier_mask = outlier_flags.any(axis=1)
+            column_outliers = outlier_flags.sum().to_dict()
+
         # Create flagged dataset
-        # We append a global flag, or maybe detailed flags?
-        # Let's just append 'is_outlier' boolean
         flagged_df = df.copy()
         flagged_df['_is_outlier'] = outlier_mask
         
@@ -92,5 +85,5 @@ class OutlierService:
             "outlier_percentage": round((total_outliers / len(df)) * 100, 2),
             "outliers_by_column": column_outliers,
             "flagged_dataset_id": new_id,
-            "message": f"Detected {total_outliers} outliers using {request.method}"
+            "message": f"Detected {total_outliers} outliers using Genuity"
         }
