@@ -4,8 +4,9 @@ from typing import List, Optional, Dict, Any
 class TrainRequest(BaseModel):
     dataset_id: str
     target_column: str
-    task_type: str = "classification"  # classification, regression
-    model_type: str = "xgboost"
+    user_specification: str
+    task_type: Optional[str] = None
+    model_type: Optional[str] = None
     config: Optional[Dict[str, Any]] = None
 
 class TrainResponse(BaseModel):

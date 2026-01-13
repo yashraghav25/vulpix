@@ -6,8 +6,8 @@ class BalanceRequest(BaseModel):
     """Request to balance a dataset"""
     dataset_id: str
     target_column: str
-    strategy: Literal["simple_oversample", "simple_undersample", "smote", "ctgan"] = "smote"
-    # Optional: ratio, etc.
+    user_specification: str
+    strategy: Optional[str] = None
     
 class BalanceResponse(BaseModel):
     """Response"""

@@ -3,6 +3,8 @@ from ..models.schemas import TrainRequest, TrainResponse, PredictRequest, Predic
 from ..core.service import ModelingService
 import pandas as pd
 
+from ..core.tool_agent import ModelingToolAgent
+
 router = APIRouter(prefix="/v1", tags=["modeling"])
 
 def get_service():
@@ -13,8 +15,19 @@ async def train_model(
     request: TrainRequest,
     service: ModelingService = Depends(get_service)
 ):
-    """Train a predictive model"""
+    """Train a predictive model with intelligent parameter selection"""
     try:
+        # Tool agent decides parameters
+        agent = ModelingToolAgent()
+        decision = agent.analyze_and_decide(
+            request.dataset_id,
+            request.target_column,
+            request.user_specification
+        )
+        
+        request.task_type = request.task_type or decision.get("task_type", "classification")
+        request.model_type = request.model_type or decision.get("model_type", "xgboost")
+        
         result = service.train_model(
             dataset_id=request.dataset_id,
             target_column=request.target_column,

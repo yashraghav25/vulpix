@@ -3,6 +3,8 @@ from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks
 from ..models.schemas import TrainRequest, TrainResponse, SampleRequest, SampleResponse, GeneratorMetadata
 from ..core.service import GeneratorService
 
+from ..core.tool_agent import GeneratorToolAgent
+
 router = APIRouter(prefix="/v1", tags=["generator"])
 
 def get_service():
@@ -14,8 +16,20 @@ async def train_generator(
     background_tasks: BackgroundTasks,
     service: GeneratorService = Depends(get_service)
 ):
-    """Start a generator training job"""
+    """Start a generator training job with intelligent parameter selection"""
     try:
+        # Tool agent analyzes and decides
+        agent = GeneratorToolAgent()
+        decision = agent.analyze_and_decide(
+            request.dataset_id,
+            request.user_specification
+        )
+
+        # Merge decision with request (request can override)
+        request.model_type = request.model_type or decision["model_type"]
+        request.epochs = request.epochs or decision["epochs"]
+        request.batch_size = request.batch_size or decision["batch_size"]
+
         gen_id = service.start_training(request)
         # Launch background task
         background_tasks.add_task(service.train_model_task, request, gen_id)
@@ -23,7 +37,7 @@ async def train_generator(
         return TrainResponse(
             generator_id=gen_id,
             status="pending",
-            message="Training started in background"
+            message=f"Training started with {request.model_type} ({request.epochs} epochs)"
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -33,12 +47,25 @@ async def sample_generator(
     request: SampleRequest,
     service: GeneratorService = Depends(get_service)
 ):
-    """Sample from a trained generator"""
+    """Sample from a trained generator with intelligent row count"""
     try:
-        dataset_id = service.sample(request.generator_id, request.num_rows)
+        # For sampling, we use the agent but it's simpler (mostly just parsing num_rows)
+        # We can repurpose analyze_and_decide or just parse here if simple enough.
+        # But let's use the agent's decision logic for consistency.
+        agent = GeneratorToolAgent()
+        # We need a dummy dataset id here or update analyze_and_decide to be more flexible.
+        # Actually, let's just parse num_rows if missing.
+        num_rows = request.num_rows
+        if not num_rows:
+             # Just use a very basic prompt for sampling
+             prompt = f"Extract the number of rows to generate from this request: '{request.user_specification}'. Return JSON: {{'num_rows': int}}. Default if not found: 1000."
+             decision = agent.get_decision(prompt)
+             num_rows = decision.get("num_rows", 1000)
+
+        dataset_id = service.sample(request.generator_id, num_rows)
         return SampleResponse(
             dataset_id=dataset_id,
-            message=f"Generated {request.num_rows} rows successfully"
+            message=f"Generated {num_rows} rows successfully"
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))

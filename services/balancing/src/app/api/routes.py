@@ -3,6 +3,8 @@ from fastapi import APIRouter, HTTPException, Depends
 from ..models.schemas import BalanceRequest, BalanceResponse
 from ..core.service import BalancingService
 
+from ..core.tool_agent import BalancingToolAgent
+
 router = APIRouter(prefix="/v1", tags=["balancing"])
 
 def get_service():
@@ -13,8 +15,18 @@ async def balance_dataset(
     request: BalanceRequest,
     service: BalancingService = Depends(get_service)
 ):
-    """Balance a dataset"""
+    """Balance a dataset with intelligent strategy selection"""
     try:
+        # Tool agent decides strategy
+        agent = BalancingToolAgent()
+        decision = agent.analyze_and_decide(
+            request.dataset_id,
+            request.target_column,
+            request.user_specification
+        )
+        
+        request.strategy = request.strategy or decision.get("strategy", "simple_oversample")
+        
         new_id, orig_counts, new_counts = service.balance_dataset(request)
         return BalanceResponse(
             dataset_id=new_id,

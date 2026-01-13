@@ -5,8 +5,9 @@ from pydantic import BaseModel
 class OutlierRequest(BaseModel):
     """Request to detect outliers"""
     dataset_id: str
-    method: Literal["iqr", "zscore", "isolation_forest"] = "iqr"
-    threshold: float = 1.5 # For IQR multiplier or Z-score threshold
+    user_specification: str
+    method: Optional[str] = None
+    threshold: float = 1.5 
     columns: Optional[List[str]] = None # If None, analyze all numeric columns
 
 class OutlierResponse(BaseModel):

@@ -3,6 +3,8 @@ from fastapi import APIRouter, HTTPException, Depends
 from ..models.schemas import OutlierRequest, OutlierResponse
 from ..core.service import OutlierService
 
+from ..core.tool_agent import OutlierDetectorToolAgent
+
 router = APIRouter(prefix="/v1", tags=["outlier"])
 
 def get_service():
@@ -13,8 +15,18 @@ async def detect_outliers(
     request: OutlierRequest,
     service: OutlierService = Depends(get_service)
 ):
-    """Detect outliers in dataset"""
+    """Detect outliers with intelligent method selection"""
     try:
+        # Tool agent decides method
+        agent = OutlierDetectorToolAgent()
+        decision = agent.analyze_and_decide(
+            request.dataset_id,
+            request.user_specification
+        )
+        
+        request.method = request.method or decision.get("method", "zscore")
+        request.threshold = decision.get("threshold", request.threshold)
+        
         result = service.detect_outliers(request)
         return OutlierResponse(**result)
     except ValueError as e:

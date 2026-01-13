@@ -3,8 +3,9 @@ from typing import Optional
 
 class ExtendRequest(BaseModel):
     dataset_id: str
-    target_size: int
-    method: str = "bootstrap"  # bootstrap, noise
+    user_specification: str
+    target_size: Optional[int] = None
+    method: Optional[str] = None
     noise_level: float = 0.1
 
 class ExtendResponse(BaseModel):

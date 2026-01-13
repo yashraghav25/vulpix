@@ -3,22 +3,29 @@ from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks
 from ..models.schemas import AddColumnRequest, AddColumnResponse
 from ..core.service import ColumnLLMService
 
+from ..core.tool_agent import ColumnLLMToolAgent
+
 router = APIRouter(prefix="/v1", tags=["column-llm"])
 
 def get_service():
     return ColumnLLMService()
 
-@router.post("/add_column", response_model=AddColumnResponse)
+@router.post("/columns", response_model=AddColumnResponse)
 async def add_column_endpoint(
     request: AddColumnRequest,
     service: ColumnLLMService = Depends(get_service)
 ):
-    """Generate a new column based on LLM inference"""
+    """Generate a new column with intelligent parameter selection"""
     try:
-        # Note: This is synchronous/blocking for MVP simplicity. 
-        # For large datasets, this MUST be async (BackgroundTasks).
-        # We'll calculate 'small' datasets inline, reject large ones? 
-        # For now, just run it. 
+        # Tool agent decides parameters
+        agent = ColumnLLMToolAgent()
+        decision = agent.analyze_and_decide(
+            request.dataset_id,
+            request.new_column_name,
+            request.user_specification
+        )
+        
+        request.column_type = request.column_type or decision.get("column_type", "text")
         
         new_id = service.add_column(request)
         return AddColumnResponse(

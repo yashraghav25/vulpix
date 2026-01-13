@@ -9,6 +9,7 @@ class Dataset(Base):
 
     id = Column(String, primary_key=True, index=True)
     name = Column(String, index=True)
+    user_id = Column(String, index=True, nullable=True)
     description = Column(String, nullable=True)
     modality = Column(String) # TABULAR, IMAGE, etc.
     row_count = Column(Integer)

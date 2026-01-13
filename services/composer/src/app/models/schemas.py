@@ -19,7 +19,9 @@ class ConcatOperation(BaseModel):
 
 class ComposeRequest(BaseModel):
     """Request to compose a new dataset"""
-    operation_type: Literal["join", "concat"]
+    dataset_ids: List[str]
+    user_specification: str
+    operation_type: Optional[str] = None
     join_config: Optional[JoinOperation] = None
     concat_config: Optional[ConcatOperation] = None
     output_name: Optional[str] = None

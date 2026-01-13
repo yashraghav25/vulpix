@@ -6,9 +6,9 @@ class AddColumnRequest(BaseModel):
     """Request to generate a new column via LLM"""
     dataset_id: str
     new_column_name: str
-    new_column_description: str # "Risk score 1-10" or "Summary of bio"
-    column_type: str = "text" # text, numeric, categorical
-    context_columns: Optional[List[str]] = None # Columns to use as input
+    user_specification: str
+    column_type: Optional[str] = None
+    context_columns: Optional[List[str]] = None 
     batch_size: int = 10
 
 class AddColumnResponse(BaseModel):

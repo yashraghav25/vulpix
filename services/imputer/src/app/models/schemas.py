@@ -5,7 +5,8 @@ from pydantic import BaseModel
 class ImputeRequest(BaseModel):
     """Request to impute missing values"""
     dataset_id: str
-    strategy: Literal['auto', 'mean', 'median', 'mode', 'ml'] = 'auto'
+    user_specification: str
+    strategy: Optional[str] = None
     
 class ImputeResponse(BaseModel):
     """Response"""

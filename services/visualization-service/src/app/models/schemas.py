@@ -3,7 +3,8 @@ from typing import List, Optional, Dict, Any
 
 class VisualizationRequest(BaseModel):
     dataset_id: str
-    chart_type: str = "auto"
+    user_specification: str
+    chart_type: Optional[str] = None
     columns: Optional[List[str]] = None
     config: Optional[Dict[str, Any]] = None
 
