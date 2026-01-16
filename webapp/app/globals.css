@@ -1,0 +1,20 @@
+@import "tailwindcss";
+
+/* 
+ * Removed custom color theme system.
+ * Vulpix UI uses Tailwind utility classes directly for all colors.
+ * No CSS variables, no dark mode overrides, no custom palette.
+ */
+
+body {
+  font-family: var(--font-manrope), system-ui, -apple-system, sans-serif;
+}
+
+/* Utility classes for typography */
+.font-heading {
+  font-family: var(--font-syne), system-ui, -apple-system, sans-serif;
+}
+
+.font-body {
+  font-family: var(--font-manrope), system-ui, -apple-system, sans-serif;
+}
