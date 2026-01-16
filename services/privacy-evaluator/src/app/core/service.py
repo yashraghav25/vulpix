@@ -33,7 +33,7 @@ class PrivacyEvaluatorService:
     def load_dataset(self, dataset_id: str) -> pd.DataFrame:
         """Load dataset from S3"""
         import io
-        parquet_key = f"datasets/{dataset_id}/data.parquet"
+        parquet_key = f"datasets/{dataset_id}/data.csv"
         buffer = io.BytesIO()
         self.s3_client.download_fileobj(self.bucket_name, parquet_key, buffer)
         buffer.seek(0)

@@ -64,7 +64,7 @@ class ColumnLLMService:
         
         # 1. Load Dataset
         try:
-            df = self.storage.load_dataframe(f"datasets/{request.dataset_id}/data.parquet")
+            df = self.storage.load_dataframe(f"datasets/{request.dataset_id}/data.csv")
         except Exception:
             raise ValueError(f"Dataset {request.dataset_id} not found")
             
@@ -127,6 +127,6 @@ class ColumnLLMService:
 
         # 3. Save new dataset
         new_dataset_id = str(uuid.uuid4())
-        self.storage.save_dataframe(df, f"datasets/{new_dataset_id}/data.parquet")
+        self.storage.save_dataframe(df, f"datasets/{new_dataset_id}/data.csv")
         
         return new_dataset_id

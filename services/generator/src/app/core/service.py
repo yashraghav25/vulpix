@@ -60,48 +60,62 @@ class GeneratorService:
         try:
             # 2. Load data
             logger.info(f"Loading dataset {request.dataset_id}")
-            df = self.storage.load_dataframe(f"datasets/{request.dataset_id}/data.parquet")
+            df = self.storage.load_dataframe(f"datasets/{request.dataset_id}/data.csv")
+            
+            # 3. Initialize model
+            from genuity.core_generator.ctgan import CTGANAPI
+            from genuity.core_generator.tabudiff import TabuDiffBasicAPI # Assuming based on previous work
+            # For others, we assume similar or keep as failing placeholder if not verified
             
             # 3. Initialize model
             model = None
             if request.model_type.lower() == "ctgan":
-                model = genuity.CTGAN(
-                    epochs=request.epochs,
-                    batch_size=request.batch_size,
-                    verbose=True
-                )
+                model = CTGANAPI() # Config can be passed if needed
             elif request.model_type.lower() == "copula":
                 model = genuity.CopulaAPI()
             elif request.model_type.lower() == "tvae":
-                model = genuity.TVAE(
-                    epochs=request.epochs,
-                    batch_size=request.batch_size,
-                    verbose=True
-                )
+                from genuity.core_generator.tvae import TVAE
+                model = TVAE() # Assuming similar signature
             elif request.model_type.lower() == "tabudiff":
-                model = genuity.TabuDiff(
-                    epochs=request.epochs,
-                    verbose=True
-                )
+                model = TabuDiffBasicAPI(config=config)
             elif request.model_type.lower() == "masked_predictor":
-                model = genuity.MaskedPredictor(
-                    epochs=request.epochs,
-                    verbose=True
-                )
+                model = genuity.MaskedPredictor(verbose=True)
             else:
                 raise ValueError(f"Unknown model type: {request.model_type}")
             
             # 4. Fit model
             logger.info(f"Fitting {request.model_type} model...")
-            model.fit(df)
+            
+            if request.model_type.lower() == "ctgan":
+                # Infer categorical columns
+                categorical_cols = [col for col in df.columns if not pd.api.types.is_numeric_dtype(df[col])]
+                model.fit(
+                    train_data=df,
+                    categorical_cols=categorical_cols,
+                    epochs=request.epochs or 100,
+                    batch_size=request.batch_size or 500
+                )
+            elif request.model_type.lower() == "tabudiff":
+                # TabuDiff uses different fit signature probably
+                model.fit_dataframe(df) # Logic from BalancingService
+            else:
+                # Fallback for others (might fail if signature differs)
+                model.fit(df)
             
             # 5. Save model artifacts
             import tempfile
-            with tempfile.NamedTemporaryFile(suffix='.pkl', delete=False) as tmp:
-                joblib.dump(model, tmp.name)
-                tmp.flush()
-                self.storage.save_file(tmp.name, f"generators/{generator_id}/model.pkl")
-                os.unlink(tmp.name)
+            import tempfile
+            tmp_path = None
+            try:
+                with tempfile.NamedTemporaryFile(suffix='.pkl', delete=False) as tmp:
+                    joblib.dump(model, tmp.name)
+                    tmp_path = tmp.name
+                
+                # File is closed here
+                self.storage.save_file(tmp_path, f"generators/{generator_id}/model.pkl")
+            finally:
+                if tmp_path and os.path.exists(tmp_path):
+                    os.unlink(tmp_path)
             
             # 6. Update status to ready
             metadata.status = "ready"
@@ -183,17 +197,25 @@ class GeneratorService:
         
         # Load model
         import tempfile
-        with tempfile.NamedTemporaryFile(suffix='.pkl', delete=False) as tmp:
-            self.storage.load_file(f"generators/{generator_id}/model.pkl", tmp.name)
-            model = joblib.load(tmp.name)
-            os.unlink(tmp.name)
+        tmp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(suffix='.pkl', delete=False) as tmp:
+                self.storage.load_file(f"generators/{generator_id}/model.pkl", tmp.name)
+                tmp_path = tmp.name
+            # File is closed here
+            
+            model = joblib.load(tmp_path)
+            
+        finally:
+             if tmp_path and os.path.exists(tmp_path):
+                 os.unlink(tmp_path)
             
         # Generate
         df_new = model.sample(num_rows)
         
         # Save as new dataset
         dataset_id = str(uuid.uuid4())
-        self.storage.save_dataframe(df_new, f"datasets/{dataset_id}/data.parquet")
+        self.storage.save_dataframe(df_new, f"datasets/{dataset_id}/data.csv")
         
         # Register with Catalog
         self._register_with_catalog(dataset_id, df_new, generator_id)

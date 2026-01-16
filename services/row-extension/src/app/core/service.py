@@ -37,7 +37,7 @@ class RowExtensionService:
     def load_dataset(self, dataset_id: str) -> pd.DataFrame:
         """Load dataset from S3"""
         import io
-        parquet_key = f"datasets/{dataset_id}/data.parquet"
+        parquet_key = f"datasets/{dataset_id}/data.csv"
         buffer = io.BytesIO()
         self.s3_client.download_fileobj(self.bucket_name, parquet_key, buffer)
         buffer.seek(0)
@@ -212,7 +212,7 @@ class RowExtensionService:
     def _store_dataset(self, df: pd.DataFrame, dataset_id: str):
         """Store extended dataset in S3"""
         import io
-        parquet_key = f"datasets/{dataset_id}/data.parquet"
+        parquet_key = f"datasets/{dataset_id}/data.csv"
         
         buffer = io.BytesIO()
         df.to_parquet(buffer, index=False)

@@ -33,7 +33,7 @@ class ImputerService:
         """
         # Load dataset
         try:
-            df = self.storage.load_dataframe(f"datasets/{request.dataset_id}/data.parquet")
+            df = self.storage.load_dataframe(f"datasets/{request.dataset_id}/data.csv")
         except Exception:
             raise ValueError(f"Dataset {request.dataset_id} not found")
         
@@ -73,7 +73,7 @@ class ImputerService:
         imputed_dataset_id = str(uuid.uuid4())
         
         # Store imputed dataset
-        self.storage.save_dataframe(imputed_df, f"datasets/{imputed_dataset_id}/data.parquet")
+        self.storage.save_dataframe(imputed_df, f"datasets/{imputed_dataset_id}/data.csv")
         
         # Compute stats
         cells_imputed = missing_mask.sum().sum()

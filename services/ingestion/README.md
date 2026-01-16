@@ -40,7 +40,7 @@ Upload a dataset file.
       "missing_count": 0
     }
   ],
-  "storage_path": "s3://datasets/uuid/data.parquet"
+  "storage_path": "s3://datasets/uuid/data.csv"
 }
 ```
 

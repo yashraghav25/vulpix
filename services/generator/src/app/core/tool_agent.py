@@ -13,7 +13,17 @@ class GeneratorToolAgent(BaseToolAgent):
     def analyze_and_decide(self, dataset_id: str, user_specification: str) -> Dict[str, Any]:
         """Analyze dataset and decide training hyperparameters using full dataset context"""
         
+        # Read technical documentation for context
+        try:
+            doc_path = Path(r"d:\vulpix\TECHNICAL_DOCUMENTATION.md")
+            tech_doc = doc_path.read_text(encoding='utf-8')
+        except Exception:
+            tech_doc = "No technical documentation available."
+
         prompt = f"""
+Context:
+{tech_doc}
+
 Based on the dataset provided above, decide optimal synthetic data generation parameters.
 
 User Request: {user_specification}

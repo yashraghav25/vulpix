@@ -29,7 +29,7 @@ class ProfileService:
 
     def _load_dataset(self, dataset_id: str) -> pd.DataFrame:
         try:
-            return self.storage.load_dataframe(f"datasets/{dataset_id}/data.parquet")
+            return self.storage.load_dataframe(f"datasets/{dataset_id}/data.csv")
         except Exception:
             # Fallback/Retry logic could go here
             raise ValueError(f"Dataset {dataset_id} not found")

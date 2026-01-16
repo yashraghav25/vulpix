@@ -6,7 +6,8 @@ from sqlalchemy.orm import Session
 from ..models.schemas import AgentRequest, AgentResponse
 from ..core.database import get_db
 from ..core.conversation_manager import ConversationManager
-from ..models.db_models import Base, engine
+from ..models.db_models import Base
+from ..core.database import engine
 from ...agent.graph import create_agent_graph
 
 logger = logging.getLogger(__name__)

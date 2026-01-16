@@ -1,3 +1,10 @@
+import os
+from pathlib import Path
+from dotenv import load_dotenv
+
+# Load .env from project root
+env_path = Path(__file__).resolve().parents[4] / '.env'
+load_dotenv(dotenv_path=env_path)
 """FastAPI application entry point for Ingestion Service"""
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -42,7 +49,6 @@ async def startup_event():
     try:
         svc = get_service()
         logger.info("✅ Genuity license activated successfully")
-        logger.info(f"✅ S3 bucket: {svc.bucket_name}")
     except Exception as e:
         logger.error(f"❌ Failed to initialize service: {e}")
         raise
@@ -72,3 +78,4 @@ async def root():
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=8001)
+

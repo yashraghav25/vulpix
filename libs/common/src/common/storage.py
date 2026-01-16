@@ -54,15 +54,19 @@ class StorageManager:
         if self.storage_type == 'local':
             full_path = self.base_path / path
             full_path.parent.mkdir(parents=True, exist_ok=True)
-            df.to_parquet(full_path, index=False)
+            df.to_csv(full_path, index=False)
             return str(full_path)
         
         else:  # s3
             import io
-            buffer = io.BytesIO()
-            df.to_parquet(buffer, index=False)
+            buffer = io.StringIO()
+            df.to_csv(buffer, index=False)
             buffer.seek(0)
-            self.s3_client.upload_fileobj(buffer, self.bucket_name, path)
+            self.s3_client.put_object(
+                Bucket=self.bucket_name,
+                Key=path,
+                Body=buffer.getvalue().encode('utf-8')
+            )
             return f"s3://{self.bucket_name}/{path}"
     
     def load_dataframe(self, path: str) -> pd.DataFrame:
@@ -77,7 +81,7 @@ class StorageManager:
         """
         if self.storage_type == 'local':
             full_path = self.base_path / path
-            return pd.read_parquet(full_path)
+            return pd.read_csv(full_path)
         
         else:  # s3
             import io
@@ -85,10 +89,8 @@ class StorageManager:
             if path.startswith('s3://'):
                 path = path.replace(f's3://{self.bucket_name}/', '')
             
-            buffer = io.BytesIO()
-            self.s3_client.download_fileobj(self.bucket_name, path, buffer)
-            buffer.seek(0)
-            return pd.read_parquet(buffer)
+            obj = self.s3_client.get_object(Bucket=self.bucket_name, Key=path)
+            return pd.read_csv(io.BytesIO(obj['Body'].read()))
     
     def save_file(self, source_path: str, dest_path: str) -> str:
         """

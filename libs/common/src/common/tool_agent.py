@@ -1,6 +1,6 @@
 import os
 import pandas as pd
-from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_openai import ChatOpenAI
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import JsonOutputParser
 from typing import Dict, Any, List, Optional
@@ -14,10 +14,10 @@ class BaseToolAgent:
         self.llm = self._get_llm()
 
     def _get_llm(self):
-        api_key = os.getenv("GEMINI_API_KEY")
+        api_key = os.getenv("OPENAI_API_KEY")
         if not api_key:
-            raise ValueError("GEMINI_API_KEY not found in environment")
-        return ChatGoogleGenerativeAI(model="gemini-2.0-flash", google_api_key=api_key, temperature=0)
+            raise ValueError("OPENAI_API_KEY not found in environment")
+        return ChatOpenAI(model="gpt-4o", openai_api_key=api_key, temperature=0)
 
     def analyze_dataset(self, dataset_id: str) -> Dict[str, Any]:
         """Load and analyze dataset characteristics (basic stats)"""

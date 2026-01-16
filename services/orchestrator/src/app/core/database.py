@@ -1,6 +1,12 @@
 """Database configuration for Orchestrator Service"""
 import os
+from pathlib import Path
+from dotenv import load_dotenv
 from sqlalchemy import create_engine
+
+# Load .env from project root (6 levels up from database.py)
+env_path = Path(__file__).resolve().parents[5] / '.env'
+load_dotenv(dotenv_path=env_path)
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker
 

@@ -5,4 +5,5 @@ pyarrow
 pydantic
 numpy
 scikit-learn
-imblearn
+imbalanced-learn
+genuity==1.0.0

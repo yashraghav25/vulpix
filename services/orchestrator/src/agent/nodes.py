@@ -4,7 +4,7 @@ import json
 import logging
 from typing import Dict, Any, List
 
-from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_openai import ChatOpenAI
 from langchain_core.messages import SystemMessage, HumanMessage, AIMessage
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import JsonOutputParser
@@ -51,10 +51,10 @@ Context/Chat History: {chat_history}
 """
 
 def get_llm():
-    api_key = os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY")
+    api_key = os.getenv("OPENAI_API_KEY")
     if not api_key:
-        raise ValueError("API Key not found")
-    return ChatGoogleGenerativeAI(model="gemini-pro", google_api_key=api_key, temperature=0)
+        raise ValueError("OPENAI_API_KEY not found in environment")
+    return ChatOpenAI(model="gpt-4o", openai_api_key=api_key, temperature=0)
 
 def planner_node(state: AgentState) -> Dict[str, Any]:
     """

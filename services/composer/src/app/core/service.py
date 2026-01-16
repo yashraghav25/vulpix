@@ -20,7 +20,7 @@ class ComposerService:
     def _load(self, dataset_id: str) -> pd.DataFrame:
         """Helper to load dataframe"""
         try:
-            return self.storage.load_dataframe(f"datasets/{dataset_id}/data.parquet")
+            return self.storage.load_dataframe(f"datasets/{dataset_id}/data.csv")
         except Exception:
             raise ValueError(f"Dataset {dataset_id} not found")
 
@@ -61,6 +61,6 @@ class ComposerService:
             
         # Save result
         new_dataset_id = str(uuid.uuid4())
-        self.storage.save_dataframe(result_df, f"datasets/{new_dataset_id}/data.parquet")
+        self.storage.save_dataframe(result_df, f"datasets/{new_dataset_id}/data.csv")
         
         return new_dataset_id

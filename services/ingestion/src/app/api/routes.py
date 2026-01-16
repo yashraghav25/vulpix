@@ -40,7 +40,7 @@ async def upload_dataset(
         svc = get_service()
 
         # Validate file extension
-        allowed_extensions = {'.csv', '.parquet', '.xlsx', '.xls'}
+        allowed_extensions = {'.csv', '.xlsx', '.xls'}
         file_ext = os.path.splitext(file.filename)[1].lower()
 
         if file_ext not in allowed_extensions:

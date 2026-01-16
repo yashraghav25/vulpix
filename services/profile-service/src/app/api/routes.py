@@ -34,3 +34,7 @@ async def check_privacy(req: PrivacyRequest, service: ProfileService = Depends(g
         return service.assess_privacy(req.dataset_id)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+@router.get("/health")
+def health_check():
+    return {"status": "healthy", "service": "profile-service"}

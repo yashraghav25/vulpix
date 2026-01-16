@@ -1,3 +1,10 @@
+import os
+from pathlib import Path
+from dotenv import load_dotenv
+
+# Load .env from project root
+env_path = Path(__file__).resolve().parents[4] / '.env'
+load_dotenv(dotenv_path=env_path)
 """Entry point for Outlier Detector"""
 import logging
 from fastapi import FastAPI
@@ -21,3 +28,4 @@ app.include_router(router)
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=8009)
+

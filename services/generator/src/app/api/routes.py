@@ -82,3 +82,6 @@ async def get_generator_status(
         return service.get_metadata(generator_id)
     except ValueError:
         raise HTTPException(status_code=404, detail="Generator not found")
+@router.get("/health")
+def health_check():
+    return {"status": "healthy", "service": "generator"}

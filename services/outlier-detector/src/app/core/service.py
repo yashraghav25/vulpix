@@ -26,7 +26,7 @@ class OutlierService:
         """
         # Load data
         try:
-             df = self.storage.load_dataframe(f"datasets/{request.dataset_id}/data.parquet")
+             df = self.storage.load_dataframe(f"datasets/{request.dataset_id}/data.csv")
         except Exception:
             raise ValueError(f"Dataset {request.dataset_id} not found")
 
@@ -75,7 +75,7 @@ class OutlierService:
         flagged_df['_is_outlier'] = outlier_mask
         
         new_id = str(uuid.uuid4())
-        self.storage.save_dataframe(flagged_df, f"datasets/{new_id}/data.parquet")
+        self.storage.save_dataframe(flagged_df, f"datasets/{new_id}/data.csv")
         
         total_outliers = int(outlier_mask.sum())
         
