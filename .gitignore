@@ -47,3 +47,6 @@ docker-compose.override.yml
 data/
 datasets/
 artifacts/
+
+node_modules/
+

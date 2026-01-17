@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Syne, Manrope } from "next/font/google";
 import "./globals.css";
+import { AuthProvider } from "../auth/AuthProvider";
 
 const syne = Syne({
   variable: "--font-syne",
@@ -32,7 +33,9 @@ export default function RootLayout({
       <body
         className={`${syne.variable} ${manrope.variable} antialiased`}
       >
-        {children}
+        <AuthProvider>
+          {children}
+        </AuthProvider>
       </body>
     </html>
   );
