@@ -1,0 +1,39 @@
+import type { Metadata } from "next";
+import { Syne, Manrope } from "next/font/google";
+import "./globals.css";
+
+const syne = Syne({
+  variable: "--font-syne",
+  subsets: ["latin"],
+  display: "swap",
+});
+
+const manrope = Manrope({
+  variable: "--font-manrope",
+  subsets: ["latin"],
+  display: "swap",
+});
+
+export const metadata: Metadata = {
+  title: "Vulpix - Do whatever you want to with data",
+  description: "Manage the entire data lifecycle with Vulpix",
+  icons: {
+    icon: '/genuity-favicon.png',
+  },
+};
+
+export default function RootLayout({
+  children,
+}: Readonly<{
+  children: React.ReactNode;
+}>) {
+  return (
+    <html lang="en">
+      <body
+        className={`${syne.variable} ${manrope.variable} antialiased`}
+      >
+        {children}
+      </body>
+    </html>
+  );
+}
