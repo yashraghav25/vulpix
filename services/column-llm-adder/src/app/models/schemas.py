@@ -20,3 +20,5 @@ class AddColumnResponse(BaseModel):
     column_added: str  # Name of the column that was added
     rows_generated: int  # Number of rows with LLM-generated text (5 for free)
     message: str
+    summary: str
+    trace: Optional[list] = []

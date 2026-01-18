@@ -415,7 +415,8 @@ def _create_output_summary(tool_name: str, result: str) -> str:
         return "Operation encountered an error"
     
     if "balance" in tool_name:
-        return "Dataset balanced successfully"
+        summary_text = _extract(r"Summary:\s*(.*?)\.\s*Dataset ID", result)
+        return summary_text if summary_text else "Dataset balanced successfully"
     elif "impute" in tool_name:
         cells = _extract(r"Cells imputed:\s*(\d+)", result)
         return f"Imputed {cells} missing values" if cells else "Missing values handled"

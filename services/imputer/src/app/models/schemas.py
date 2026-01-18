@@ -18,3 +18,5 @@ class ImputeResponse(BaseModel):
     cells_imputed: int  # Number of cells that were imputed
     missing_before: Dict[str, int]  # Missing counts per column before imputation
     message: str
+    summary: str
+    trace: Optional[list] = []

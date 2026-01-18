@@ -65,73 +65,113 @@ class ColumnLLMService:
     ) -> Dict[str, Any]:
         """
         Add a new LLM-generated TEXT column to a dataset.
-        
-        - Downloads from GCS URL
-        - Generates text for FIRST 5 ROWS only (free tier)
-        - Remaining rows get placeholder text
-        - Uploads to Data Service
-        
-        Returns dataset_id and dataset_url for orchestrator.
+        Returns dataset_id, dataset_url, summary, trace.
         """
-        # 1. Download dataset
-        df = self._download_dataset(dataset_url)
-        logger.info(f"Loaded dataset: {len(df)} rows, {len(df.columns)} columns")
-        
-        # 2. Infer column name if not provided
-        if not new_column_name:
-            new_column_name = self._infer_column_name(user_specification)
-        
-        logger.info(f"Adding text column '{new_column_name}' (free tier: {FREE_TIER_ROW_LIMIT} rows)")
-        
-        # 3. Determine context columns
-        if not context_columns:
-            context_columns = df.columns[:5].tolist()
-        valid_context = [c for c in context_columns if c in df.columns]
-        
-        # 4. Generate text for first 5 rows using LLM
-        generated_values = self._generate_text_for_rows(
-            df.head(FREE_TIER_ROW_LIMIT),
-            user_specification,
-            valid_context
-        )
-        
-        # 5. Fill remaining rows with premium placeholder
-        all_values = []
-        for i in range(len(df)):
-            if i < FREE_TIER_ROW_LIMIT and i < len(generated_values):
-                all_values.append(generated_values[i])
-            else:
-                all_values.append(PREMIUM_PLACEHOLDER)
-        
-        df[new_column_name] = all_values
-        
-        # 6. Upload to Data Service
-        result = self._upload_result(df, user_id, new_column_name)
-        result["rows_generated"] = min(FREE_TIER_ROW_LIMIT, len(df))
-        
-        return result
+        trace = []
+        try:
+            # 1. Download dataset
+            trace.append(f"Downloading dataset from {dataset_url}")
+            df = self._download_dataset(dataset_url)
+            logger.info(f"Loaded dataset: {len(df)} rows, {len(df.columns)} columns")
+            trace.append(f"Loaded {len(df)} rows")
+            
+            # --- SANITIZATION & SAFETY ---
+            # 1. Memory Safety Check
+            MAX_ROWS = 1_000_000
+            if len(df) > MAX_ROWS:
+                # We can handle it (since we only generate 5 rows), but warn
+                logger.warning(f"Dataset large ({len(df)}). Operations might be slow.")
+                trace.append(f"Performance: Large dataset ({len(df)} rows)")
+            
+            # 2. Drop entirely empty columns
+            df.dropna(axis=1, how='all', inplace=True)
+            
+            # 2. Infer column name if not provided
+            if not new_column_name:
+                new_column_name = self._infer_column_name(user_specification)
+                trace.append(f"Inferred column name: '{new_column_name}'")
+            
+            # HARDENING: Prevent Data Loss via Overwrite
+            original_name = new_column_name
+            counter = 1
+            while new_column_name in df.columns:
+                new_column_name = f"{original_name}_{counter}"
+                counter += 1
+            
+            if new_column_name != original_name:
+                 logger.info(f"Column '{original_name}' exists. Renamed to '{new_column_name}'")
+                 trace.append(f"Renamed column to '{new_column_name}' to avoid overwrite")
+            
+            logger.info(f"Adding text column '{new_column_name}' (free tier: {FREE_TIER_ROW_LIMIT} rows)")
+            
+            # 3. Determine context columns
+            if not context_columns:
+                context_columns = df.columns[:5].tolist()
+            valid_context = [c for c in context_columns if c in df.columns]
+            trace.append(f"Using context columns: {valid_context}")
+            
+            # 4. Generate text for first 5 rows using LLM
+            generated_values = self._generate_text_for_rows(
+                df.head(FREE_TIER_ROW_LIMIT),
+                user_specification,
+                valid_context
+            )
+            trace.append(f"Generated {len(generated_values)} values using LLM")
+            
+            # 5. Fill remaining rows with premium placeholder
+            all_values = []
+            for i in range(len(df)):
+                if i < FREE_TIER_ROW_LIMIT and i < len(generated_values):
+                    all_values.append(generated_values[i])
+                else:
+                    all_values.append(PREMIUM_PLACEHOLDER)
+            
+            df[new_column_name] = all_values
+            
+            # 6. Generate Summary
+            summary = self._generate_summary(trace, new_column_name, user_specification)
+            
+            # 7. Upload to Data Service
+            result = self._upload_result(df, user_id, new_column_name)
+            result["rows_generated"] = min(FREE_TIER_ROW_LIMIT, len(df))
+            result["summary"] = summary
+            result["trace"] = trace
+            
+            return result
+
+        except Exception as e:
+            logger.error(f"Add column failed: {e}")
+            raise ValueError(f"Process failed: {e}")
+
+    def _generate_summary(self, trace: list[str], col_name: str, spec: str) -> str:
+        """Generate logical summary of the add column operation"""
+        try:
+            if self.llm:
+                prompt = f"""Summarize this operation.
+Request: Add column based on "{spec}"
+Action: Added column '{col_name}'
+Trace: {chr(10).join(trace)}
+
+Output a concise summary (1 sentence). Start with "Added column..."
+"""
+                response = self.llm.invoke(prompt)
+                return response.content.strip()
+            return f"Added column '{col_name}' based on specification."
+        except Exception:
+            return f"Added column '{col_name}'."
 
     def _infer_column_name(self, user_specification: str) -> str:
-        """Extract or generate column name from user specification"""
-        if self.llm:
-            try:
-                prompt = f"""Extract a column name from this request. Return ONLY the column name (snake_case, lowercase, max 30 chars).
-
-Request: "{user_specification}"
-
-Column name:"""
-                response = self.llm.invoke(prompt)
-                name = response.content.strip().lower().replace(" ", "_")
-                # Sanitize
-                name = ''.join(c if c.isalnum() or c == '_' else '' for c in name)
-                if name:
-                    return name[:30]
-            except Exception as e:
-                logger.warning(f"LLM column name inference failed: {e}")
-        
+        """
+        Extract column name using heuristics ONLY.
+        (LLM inference is handled by ToolAgent to match 'Double Inference' fix)
+        """
         # Fallback: generate from keywords
-        words = user_specification.lower().split()[:3]
-        name = "_".join(words) if words else "new_column"
+        words = user_specification.lower().split()
+        # Filter commonly used invalid words for column names
+        stop_words = {"add", "create", "new", "column", "the", "a", "an", "for", "generate", "with", "based", "on"}
+        name_words = [w for w in words if w not in stop_words and w.isalnum()][:3]
+        
+        name = "_".join(name_words) if name_words else "new_column"
         return name[:30]
 
     def _generate_text_for_rows(
@@ -140,14 +180,23 @@ Column name:"""
         description: str,
         context_columns: List[str]
     ) -> List[str]:
-        """Generate text values for the given rows using LLM"""
+        """Generate text values for the given rows using LLM with Robust Parsing"""
         if not self.llm:
             logger.warning("No LLM available, using placeholder")
             return [f"Generated_row_{i}" for i in range(len(df_subset))]
         
         try:
-            # Prepare context from rows
-            rows_context = df_subset[context_columns].to_dict(orient='records')
+            # Prepare context from rows with TRUNCATION
+            rows_context = []
+            for _, row in df_subset[context_columns].iterrows():
+                row_dict = {}
+                for col in context_columns:
+                    val = str(row[col])
+                    # TRUNCATE long values to 500 chars to avoid Context Window Overflow
+                    if len(val) > 500:
+                        val = val[:497] + "..."
+                    row_dict[col] = val
+                rows_context.append(row_dict)
             
             prompt = f"""Generate text content for {len(rows_context)} rows based on this description:
 "{description}"
@@ -156,36 +205,76 @@ Here is the data for each row:
 {rows_context}
 
 Rules:
-1. Generate ONE text value per row
-2. Use the row data as context
-3. Keep each value concise (1-2 sentences max)
-
-Return a JSON list of {len(rows_context)} strings. ONLY the JSON list, nothing else.
-Example: ["text for row 1", "text for row 2", "text for row 3"]
+1. Generate ONE text value per row.
+2. Return a valid JSON list of strings.
+3. Examples: ["value1", "value2"]
 
 Your response:"""
             
             response = self.llm.invoke(prompt)
             content = response.content.strip()
             
-            # Parse JSON
-            import json
-            if "```" in content:
-                content = content.split("```")[1]
-                if content.startswith("json"):
-                    content = content[4:]
-            
-            values = json.loads(content)
-            if isinstance(values, list):
-                result = [str(v) for v in values]
-                logger.info(f"LLM generated {len(result)} text values")
-                return result
+            # --- ROBUST PARSING (Fixing "JSON Lottery") ---
+            try:
+                import json
+                import re
+                
+                # 1. Try finding the first JSON-array like structure [ ... ]
+                match = re.search(r'\[.*\]', content, re.DOTALL)
+                if match:
+                    json_str = match.group(0)
+                    values = json.loads(json_str)
+                else:
+                    # 2. Fallback: Try simple splitting if no brackets (LLM forgot format)
+                    # This is risky but better than "Generated_row"
+                     values = content.split("\n")
+                     values = [v.strip('- "') for v in values if v.strip()]
+
+                if isinstance(values, list):
+                    # Ensure strict string conversion
+                    result = [str(v) for v in values]
+                    
+                    # Pad or Truncate to match rows exactly
+                    if len(result) < len(df_subset):
+                         diff = len(df_subset) - len(result)
+                         result.extend(["" for _ in range(diff)]) # Return empty string instead of garbage
+                    
+                    return result[:len(df_subset)]
+                    
+            except Exception as parse_error:
+                logger.warning(f"JSON parsing failed: {parse_error}. Content: {content[:50]}...")
+                # Last resort fallback
                 
         except Exception as e:
             logger.warning(f"Text generation failed: {e}")
         
-        # Fallback
-        return [f"Generated_row_{i}" for i in range(len(df_subset))]
+        # Fallback: Empty text suggests "Generation Failed" clearly to user
+        return ["(Generation Failed)" for i in range(len(df_subset))]
+
+    def _request_with_retry(self, method, url, **kwargs):
+        """Execute HTTP request with simple retry logic (3 retries)"""
+        import time
+        for attempt in range(3):
+            try:
+                response = requests.request(method, url, **kwargs)
+                response.raise_for_status()
+                return response
+            except requests.exceptions.RequestException as e:
+                if attempt == 2:
+                    raise e
+                logger.warning(f"Request failed (attempt {attempt+1}/3): {e}. Retrying...")
+                time.sleep(1)
+
+    def _download_dataset(self, dataset_url: str) -> pd.DataFrame:
+        """Download dataset from GCS signed URL with retries"""
+        try:
+            logger.info("Downloading dataset from GCS URL")
+            response = self._request_with_retry("GET", dataset_url, timeout=120)
+            return pd.read_csv(io.StringIO(response.text))
+        except Exception as e:
+            raise ValueError(f"Failed to download dataset: {e}")
+
+    # ... (skipping add_column implementation which is unchanged) ...
 
     def _upload_result(
         self,
@@ -193,11 +282,12 @@ Your response:"""
         user_id: str,
         column_added: str
     ) -> Dict[str, Any]:
-        """Upload result to Data Service"""
+        """Upload result to Data Service with retries"""
         csv_data = df.to_csv(index=False)
         
         try:
-            response = requests.post(
+            response = self._request_with_retry(
+                "POST",
                 f"{DATA_SERVICE_URL}/upload",
                 data={
                     "user_id": user_id,
@@ -206,7 +296,6 @@ Your response:"""
                 },
                 timeout=120
             )
-            response.raise_for_status()
             result = response.json()
             
             logger.info(f"Uploaded dataset with new column: {result['dataset_id']}")
@@ -218,6 +307,6 @@ Your response:"""
                 "message": f"Added column '{column_added}'. First {FREE_TIER_ROW_LIMIT} rows generated by AI. Upgrade to Premium for all rows."
             }
             
-        except requests.exceptions.RequestException as e:
+        except Exception as e:
             logger.error(f"Failed to upload result: {e}")
             raise ValueError(f"Failed to upload result: {e}")

@@ -35,6 +35,8 @@ class SampleResponse(BaseModel):
     dataset_url: str  # GCS signed URL for orchestrator to track
     rows_generated: int  # Matches orchestrator parsing
     message: str
+    summary: Optional[str] = None
+    trace: Optional[list] = None
 
 
 class GeneratorStatusRequest(BaseModel):
@@ -49,3 +51,5 @@ class GeneratorStatusResponse(BaseModel):
     model_type: Optional[str] = None
     error: Optional[str] = None
     created_at: Optional[str] = None
+    summary: Optional[str] = None
+    trace: Optional[list] = None

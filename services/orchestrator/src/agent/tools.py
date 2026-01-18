@@ -60,7 +60,7 @@ def balance_dataset(dataset_url: str, user_id: str, user_specification: str) -> 
     resp = _post(f"{BALANCING_URL}/balance", payload)
     if "error" in resp:
         return f"Error: {resp['error']}"
-    return f"Dataset balanced. Dataset ID: {resp.get('dataset_id')}. URL: {resp.get('dataset_url')}. New counts: {resp.get('new_counts', {})}"
+    return f"Dataset balanced. Summary: {resp.get('summary', 'No summary')}. Dataset ID: {resp.get('dataset_id')}. URL: {resp.get('dataset_url')}. New counts: {resp.get('new_counts', {})}"
 
 
 # ==============================================================================

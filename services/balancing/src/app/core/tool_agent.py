@@ -195,8 +195,8 @@ If you cannot determine, respond with "UNKNOWN".
                 columns_desc.append(desc)
             
             prompt = f"""You are a data balancing expert. Analyze the user request and dataset to decide:
-1. Which column to balance (target_column)
-2. Which strategy to use
+1. Which column to balance (target_column) - look for categorical labels/classes/outcomes.
+2. Which strategy to use - based on data size, type, and quality requirements.
 
 ## User Request
 "{user_specification}"
@@ -208,12 +208,35 @@ If you cannot determine, respond with "UNKNOWN".
 ## Column Details
 {chr(10).join(columns_desc)}
 
-## Available Strategies
-- simple_oversample: Random duplication of minority class (fast, works always)
-- simple_undersample: Random removal from majority class (fast, loses data)
-- smote: SMOTE algorithm (good for numeric data)
-- tabudiff: Deep learning synthetic generation (best quality, slow)
-- hybrid: Mix of under/oversampling (balanced approach)
+## Expert Strategy Guidelines (Follow These):
+1. **simple_oversample**:
+   - Best for **Small Data (<500 rows)** (Generative models fail to learn).
+   - Best for **Speed** or Baselines.
+   - Good for Deep Learning.
+   
+2. **smote** (Synthetic Minority Over-sampling):
+   - Best for **Numeric/Mixed Data** with **>500 rows**.
+   - Interpolates between points. Good for linear/continuous feature spaces.
+   - Robustly handled with Genuity preprocessing (never fails).
+   
+3. **tabudiff** (Diffusion Model):
+   - Best for **Complex/High-Quality** needs with **>500 rows**.
+   - Learns full distribution. Best for privacy and accuracy.
+   - Slower but premium. Use if user asks for "best", "synthetic", "generative".
+   
+4. **simple_undersample**:
+   - Best for **Massive Data (>100k rows)** where training time is key.
+   - CAUTION: Loses data. Only use if explicit or data is huge.
+   
+5. **hybrid**:
+   - Best for **Extreme Imbalance (>1:100)** or **Large Data (>50k)**.
+   - Balances size vs quality.
+
+## Decision Logic
+- If rows < 500: Use `simple_oversample` (Safety).
+- If rows > 500 AND mostly numeric: Use `smote`.
+- If rows > 500 AND complex/categorical OR user wants "best": Use `tabudiff`.
+- If precise instructions given (e.g. "use smote"), follow them.
 
 ## Output Format
 Respond with ONLY a JSON object (no markdown):
