@@ -1,7 +1,8 @@
 'use client';
 
-import { MessageSquare, Plus, Search } from 'lucide-react';
+import { MessageSquare, Plus, Search, LogOut } from 'lucide-react';
 import { Conversation, Dataset } from '@/lib/types';
+import { useAuth } from '@/auth/useAuth';
 
 interface SidebarProps {
   conversations: Conversation[];
@@ -18,6 +19,8 @@ export function Sidebar({
   onNewChat,
   onSelectConversation,
 }: SidebarProps) {
+  const { user, logout } = useAuth();
+  
   return (
     <aside className="w-64 h-screen bg-neutral-50 border-r border-neutral-200 flex flex-col">
       {/* Top Actions */}
@@ -100,14 +103,26 @@ export function Sidebar({
 
       {/* User Profile at Bottom */}
       <div className="p-4 border-t border-neutral-200">
-        <div className="flex items-center gap-3">
-          <div className="shrink-0 w-8 h-8 rounded-full bg-linear-to-br from-violet-500 to-fuchsia-500 flex items-center justify-center text-white text-sm font-semibold">
-            JD
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="shrink-0 w-8 h-8 rounded-full bg-linear-to-br from-violet-500 to-fuchsia-500 flex items-center justify-center text-white text-sm font-semibold">
+              {user?.displayName?.[0] || user?.email?.[0] || '?'}
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-medium text-neutral-900 truncate">
+                {user?.displayName || user?.email?.split('@')[0] || 'User'}
+              </p>
+              <p className="text-xs text-neutral-500 truncate">Pro Plan</p>
+            </div>
           </div>
-          <div className="flex-1 min-w-0">
-            <p className="text-sm font-medium text-neutral-900 truncate">Jane Doe</p>
-            <p className="text-xs text-neutral-500 truncate">Pro Plan</p>
-          </div>
+          
+          <button 
+            onClick={logout}
+            className="p-1.5 text-neutral-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors"
+            title="Log out"
+          >
+            <LogOut size={18} />
+          </button>
         </div>
       </div>
     </aside>

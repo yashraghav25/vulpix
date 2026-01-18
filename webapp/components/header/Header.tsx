@@ -1,11 +1,15 @@
 'use client';
 
+import { useAuth } from '@/auth/useAuth';
+
 interface HeaderProps {
   title: string;
-  userName?: string;
 }
 
-export function Header({ title, userName = 'Jane Doe' }: HeaderProps) {
+export function Header({ title }: HeaderProps) {
+  const { user } = useAuth();
+  const userName = user?.displayName || user?.email?.split('@')[0] || 'User';
+
   return (
     <header className="h-16 border-b border-neutral-200 bg-white flex items-center justify-between px-6">
       {/* Left: Title with breadcrumb style */}
