@@ -1,14 +1,22 @@
-"""FastAPI Routes for Orchestrator"""
+"""FastAPI Routes for Orchestrator - Smart Routing + Fixed Persistence"""
+import os
 import uuid
 import logging
+from datetime import datetime
 from fastapi import APIRouter, HTTPException, Depends
 from sqlalchemy.orm import Session
-from ..models.schemas import AgentRequest, AgentResponse
+from langchain_openai import ChatOpenAI
+
+from ..models.schemas import (
+    AgentRequest, AgentResponse,
+    DatasetInfo, ArtifactInfo, WorkflowStep
+)
 from ..core.database import get_db
 from ..core.conversation_manager import ConversationManager
 from ..models.db_models import Base
 from ..core.database import engine
 from ...agent.graph import create_agent_graph
+from ...agent.state import summarize_datasets_for_llm, summarize_artifacts_for_llm
 
 logger = logging.getLogger(__name__)
 
@@ -17,8 +25,139 @@ Base.metadata.create_all(bind=engine)
 
 router = APIRouter(prefix="/v1", tags=["agent"])
 
-# Initialize Graph (Singleton pattern for this simpler setup)
+# Initialize Graph (Singleton)
 agent_graph = create_agent_graph()
+
+
+def get_llm():
+    """Get LLM instance for intent detection and chat."""
+    # Try OpenAI first
+    openai_key = os.getenv("OPENAI_API_KEY")
+    if openai_key:
+        return ChatOpenAI(model="gpt-4o-mini", openai_api_key=openai_key, temperature=0.1)
+    
+    # Try Gemini
+    gemini_key = os.getenv("GEMINI_API_KEY")
+    if gemini_key:
+        try:
+            from langchain_google_genai import ChatGoogleGenerativeAI
+            return ChatGoogleGenerativeAI(model="gemini-1.5-flash", google_api_key=gemini_key, temperature=0.1)
+        except ImportError:
+            raise ValueError("langchain-google-genai not installed. Run: pip install langchain-google-genai")
+    
+    raise ValueError("OPENAI_API_KEY or GEMINI_API_KEY required")
+
+
+def detect_intent(user_input: str, has_datasets: bool, chat_history: list) -> str:
+    """
+    Use LLM to detect if user input requires tool execution or just conversation.
+    
+    Returns:
+        "tool_execution" - Needs Planner → Executor → Responder
+        "chat_only" - Just respond with LLM (no tools needed)
+    """
+    
+    # Build context
+    recent_history = ""
+    for msg in chat_history[-3:]:
+        role = msg.get("role", "user")
+        content = msg.get("content", "")[:100]
+        recent_history += f"- {role}: {content}\n"
+    
+    prompt = f"""You are an intent classifier for a Data Copilot system.
+
+## What is Data Copilot?
+A tool that helps users work with their datasets. It can:
+- Balance class distributions (oversample/undersample)
+- Impute missing values
+- Generate synthetic data
+- Train ML models for prediction
+- Detect and handle outliers
+- Create visualizations/charts
+- Profile dataset statistics
+- Extend datasets with more rows
+- Add LLM-generated columns
+- Evaluate privacy risks
+
+## Current State
+User has datasets: {has_datasets}
+
+## Recent Conversation
+{recent_history if recent_history else "No previous messages"}
+
+## User's Message
+"{user_input}"
+
+## Your Task
+Classify this message as ONE of:
+- "tool_execution" - User wants to PERFORM AN ACTION on their data (balance, train, generate, visualize, etc.)
+- "chat_only" - User is asking a QUESTION, saying thanks, greeting, asking for explanation, or just chatting
+
+Respond with ONLY "tool_execution" or "chat_only" - nothing else."""
+
+    try:
+        llm = get_llm()
+        response = llm.invoke(prompt)
+        result = response.content.strip().lower()
+        
+        # Validate response
+        if "tool_execution" in result:
+            return "tool_execution"
+        elif "chat_only" in result:
+            return "chat_only"
+        else:
+            # Default: if they have data and unclear, assume action
+            return "tool_execution" if has_datasets else "chat_only"
+            
+    except Exception as e:
+        logger.warning(f"Intent detection failed: {e}, defaulting based on context")
+        # Fallback: simple heuristic
+        action_words = ["balance", "train", "generate", "impute", "detect", "visualize", "extend"]
+        if any(w in user_input.lower() for w in action_words):
+            return "tool_execution"
+        return "chat_only"
+
+
+async def handle_chat_only(
+    user_input: str,
+    chat_history: list,
+    datasets: dict,
+    artifacts: dict
+) -> str:
+    """Handle chat-only requests without tool execution."""
+    
+    # Build context
+    datasets_summary = summarize_datasets_for_llm(datasets)
+    artifacts_summary = summarize_artifacts_for_llm(artifacts)
+    
+    # Format chat history
+    history_text = ""
+    for msg in chat_history[-5:]:
+        role = msg.get("role", "user")
+        content = msg.get("content", "")[:200]  # Truncate long messages
+        history_text += f"{role.title()}: {content}\n"
+    
+    prompt = f"""You are a helpful Data Copilot assistant. You help users work with their data.
+
+## Conversation History
+{history_text if history_text else "No previous messages."}
+
+## User's Current Data
+{datasets_summary}
+
+## Artifacts Created
+{artifacts_summary}
+
+## User's Message
+{user_input}
+
+Respond helpfully. If the user seems to want to perform an action on their data (like balancing, generating synthetic data, etc.), suggest what they can ask you to do. Keep your response concise and friendly.
+"""
+    
+    llm = get_llm()
+    response = llm.invoke(prompt)
+    return response.content
+
 
 @router.post("/chat", response_model=AgentResponse)
 async def chat_endpoint(
@@ -27,44 +166,100 @@ async def chat_endpoint(
 ):
     """
     Interact with the Data Copilot Agent.
+    
+    Smart Routing:
+    - Chat-only: Questions, greetings, explanations → Direct LLM response
+    - Tool execution: Action requests → Full Planner → Executor → Responder
     """
     logger.info(f"Received request: {request.input}")
 
-    # Initialize conversation manager
     conv_manager = ConversationManager(db)
 
-    # Generate or use provided thread_id
     thread_id = request.thread_id or str(uuid.uuid4())
     config = {"configurable": {"thread_id": thread_id}}
 
     try:
-        # Load conversation history from database
+        # Load previous state
         chat_history = conv_manager.get_chat_history(thread_id, limit=10)
-        dataset_map = conv_manager.get_dataset_map(thread_id)
+        persistent_state = conv_manager.get_persistent_state(thread_id)
+        
+        # Initialize datasets from previous state
+        datasets = persistent_state.get("datasets", {})
+        artifacts = persistent_state.get("artifacts", {})
+        workflow_steps = persistent_state.get("workflow_steps", [])
+        scratchpad = persistent_state.get("scratchpad", [])
 
-        # Build initial state
+        # If frontend sent a new dataset, add it
+        if request.dataset_url:
+            # Generate ID if frontend didn't provide one
+            dataset_id = request.dataset_id or f"input_{str(uuid.uuid4())[:8]}"
+            datasets["input"] = {
+                "id": dataset_id,
+                "url": request.dataset_url,
+                "name": request.dataset_name or "Uploaded Dataset",
+                "description": "Original dataset uploaded by user",
+                "source_tool": "upload",
+                "row_count": None,
+                "column_count": None,
+                "created_at": datetime.utcnow().isoformat()
+            }
+
+        # === SMART ROUTING ===
+        intent = detect_intent(request.input, bool(datasets), chat_history)
+        logger.info(f"Detected intent: {intent}")
+
+        if intent == "chat_only":
+            # Direct LLM response without tool execution
+            response_text = await handle_chat_only(
+                request.input, chat_history, datasets, artifacts
+            )
+            
+            # Save conversation (chat-only mode)
+            try:
+                conv_manager.save_conversation(
+                    thread_id=thread_id,
+                    user_id=request.user_id,
+                    user_message=request.input,
+                    assistant_response=response_text,
+                    state_snapshot={"datasets": datasets, "artifacts": artifacts},
+                    is_chat_only=True
+                )
+            except Exception as e:
+                logger.warning(f"Failed to save conversation: {e}")
+
+            # Return response (keep existing state)
+            return AgentResponse(
+                response=response_text,
+                thread_id=thread_id,
+                datasets=_convert_datasets(datasets),
+                artifacts=_convert_artifacts(artifacts),
+                workflow_steps=_convert_workflow_steps(workflow_steps),
+                plan=None
+            )
+
+        # === TOOL EXECUTION PATH ===
+        # Build initial state with persistent data
         initial_state = {
             "input": request.input,
             "thread_id": thread_id,
+            "user_id": request.user_id,
             "chat_history": chat_history,
-            "uploaded_dataset_ids": request.uploaded_dataset_ids,  # From frontend
+            "datasets": datasets,
+            "artifacts": artifacts,
+            "workflow_steps": [],  # Fresh for this request (will be merged on save)
             "plan": [],
             "current_step_index": 0,
-            "dataset_map": dataset_map,  # From previous conversations
             "run_config": {},
-            "scratchpad": []
+            "scratchpad": []  # Fresh for this request (will be merged on save)
         }
 
         # Run agent graph
-        # Note: 'invoke' blocks until graph ends.
-        # For long running, might want 'astream' or background tasks,
-        # but for this Phase 1 MVP we block.
         final_state = agent_graph.invoke(initial_state, config=config)
 
         response_text = final_state.get("response", "No response generated.")
         plan_snapshot = final_state.get("plan", [])
 
-        # Save conversation to database
+        # Save to database (full state merge)
         try:
             conv_manager.save_conversation(
                 thread_id=thread_id,
@@ -72,21 +267,90 @@ async def chat_endpoint(
                 user_message=request.input,
                 assistant_response=response_text,
                 state_snapshot=final_state,
-                dataset_map=final_state.get("dataset_map", {})
+                is_chat_only=False
             )
         except Exception as e:
-            logger.warning(f"Failed to save conversation history: {e}")
-            # Don't fail the request if saving history fails
+            logger.warning(f"Failed to save conversation: {e}")
+
+        # Get merged state for response
+        merged_state = conv_manager.get_persistent_state(thread_id)
 
         return AgentResponse(
             response=response_text,
             thread_id=thread_id,
+            datasets=_convert_datasets(merged_state.get("datasets", {})),
+            artifacts=_convert_artifacts(merged_state.get("artifacts", {})),
+            workflow_steps=_convert_workflow_steps(merged_state.get("workflow_steps", [])),
             plan=plan_snapshot
         )
 
     except Exception as e:
         logger.error(f"Agent execution failed: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+def _convert_datasets(datasets: dict) -> dict:
+    """Convert TypedDicts to Pydantic models."""
+    result = {}
+    for k, v in datasets.items():
+        try:
+            result[k] = DatasetInfo(
+                id=v.get("id", ""),
+                url=v.get("url", ""),
+                name=v.get("name", k),
+                description=v.get("description", ""),
+                source_tool=v.get("source_tool"),
+                row_count=v.get("row_count"),
+                column_count=v.get("column_count"),
+                created_at=v.get("created_at", datetime.utcnow().isoformat())
+            )
+        except Exception as e:
+            logger.warning(f"Failed to convert dataset {k}: {e}")
+    return result
+
+
+def _convert_artifacts(artifacts: dict) -> dict:
+    """Convert TypedDicts to Pydantic models."""
+    result = {}
+    for k, v in artifacts.items():
+        try:
+            result[k] = ArtifactInfo(
+                id=v.get("id", ""),
+                url=v.get("url", ""),
+                type=v.get("type", "unknown"),
+                filename=v.get("filename", ""),
+                name=v.get("name", k),
+                description=v.get("description", ""),
+                source_tool=v.get("source_tool", ""),
+                parameters_used=v.get("parameters_used", {}),
+                created_at=v.get("created_at", datetime.utcnow().isoformat())
+            )
+        except Exception as e:
+            logger.warning(f"Failed to convert artifact {k}: {e}")
+    return result
+
+
+def _convert_workflow_steps(steps: list) -> list:
+    """Convert TypedDicts to Pydantic models."""
+    result = []
+    for s in steps:
+        try:
+            result.append(WorkflowStep(
+                step_id=s.get("step_id", 0),
+                tool_name=s.get("tool_name", ""),
+                status=s.get("status", "unknown"),
+                title=s.get("title", s.get("tool_name", "").replace("_", " ").title()),
+                input_summary=s.get("input_summary", ""),
+                output_summary=s.get("output_summary"),
+                dataset_produced=s.get("dataset_produced"),
+                artifact_produced=s.get("artifact_produced"),
+                metrics=s.get("metrics"),
+                timestamp=s.get("timestamp", datetime.utcnow().isoformat())
+            ))
+        except Exception as e:
+            logger.warning(f"Failed to convert workflow step: {e}")
+    return result
+
 
 @router.get("/health")
 def health_check():

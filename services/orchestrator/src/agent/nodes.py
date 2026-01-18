@@ -1,136 +1,212 @@
-"""Agent Nodes: Planner, Executor, Responder"""
+"""Agent Nodes: Planner, Executor, Responder - Robust and Professional"""
 import os
-import json
+import re
 import logging
 from typing import Dict, Any, List
+from datetime import datetime
 
 from langchain_openai import ChatOpenAI
-from langchain_core.messages import SystemMessage, HumanMessage, AIMessage
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import JsonOutputParser
 
-from .state import AgentState, PlanStep
+from .state import (
+    AgentState, PlanStep,
+    summarize_datasets_for_llm,
+    summarize_artifacts_for_llm,
+    summarize_scratchpad,
+    create_workflow_step,
+    create_dataset_info,
+    create_artifact_info
+)
 from .tools import TOOL_REGISTRY
 
 logger = logging.getLogger(__name__)
 
-# --- Planner Logic ---
+
+# --- Planner System Prompt ---
 
 PLANNER_SYSTEM_PROMPT = """
-You are the Planner for a Data Copilot system.
-Your goal is to understand the user's data request and create a step-by-step Execution Plan.
+You are the Data Copilot Planner. You help users transform, analyze, and enhance their data through a series of tools.
 
-Available Tools:
+## Your Role
+Analyze the user's request and create a step-by-step execution plan using available tools.
+
+## Available Tools
 {tool_descriptions}
 
-Current System State:
-- Known Datasets (Metadata): {dataset_map}
-- Available Dataset IDs: {uploaded_dataset_ids}
-- Execution History: {scratchpad}
+## Current Context
 
-IMPORTANT: NEW ARCHITECTURE RULES
-1. Do NOT specify hyperparameters (epochs, batch_size, model_type) in tool_args.
-2. Instead, provide ONLY:
-   - dataset_id: The dataset to operate on
-   - user_specification: Natural language description of what user wants
-   Example: {{"dataset_id": "ds-123", "user_specification": "Generate 10k synthetic rows using best model"}}
-3. Tool agents will automatically analyze datasets and decide optimal hyperparameters.
+**User's Datasets:**
+{datasets_summary}
 
-Rules:
-1. Break down the request into logical steps.
-2. Use ONLY the available tools.
-3. ARGUMENT SELECTION:
-   - Provide dataset_id from available datasets or dataset_map
-   - Provide user_specification: Natural language description extracted from user request
-   - DO NOT include: epochs, batch_size, model_type, strategy (tool agents decide these)
-4. Output strict JSON format with a 'steps' list.
-5. Each step matches the 'PlanStep' structure: {{ "step_id": 1, "tool_name": "...", "tool_args": {{"dataset_id": "...", "user_specification": "..."}}, "description": "..." }}
+**Artifacts Created:**
+{artifacts_summary}
 
-Current User Request: {input}
-Context/Chat History: {chat_history}
+**User ID:** {user_id}
+
+**Recent Activity:**
+{scratchpad_summary}
+
+## Planning Guidelines
+
+1. **Understand Intent**: Determine what the user wants to achieve.
+2. **Extract Parameters**: Infer from the user's message:
+   - Target column: Look for "target", "label", "predict", or column names
+   - Strategy preferences: "quick", "best quality", "SMOTE", etc.
+   - Counts/numbers: rows to generate, sample sizes
+3. **Chain Steps**: Output of one step can feed into the next.
+4. **Be Efficient**: Include only necessary steps.
+
+## Output Format
+
+Return JSON with a "steps" array:
+```json
+{{
+  "steps": [
+    {{
+      "tool_name": "balance_dataset",
+      "tool_args": {{
+        "dataset_url": "input",
+        "user_id": "{user_id}",
+        "user_specification": "Balance the target column using appropriate strategy"
+      }},
+      "description": "Balance dataset to address class imbalance"
+    }}
+  ]
+}}
+```
+
+For `dataset_url`, use the logical key (e.g., "input", "step_1_balance_dataset"). It will be resolved to the actual URL.
+
+## User Request
+{input}
 """
 
+
 def get_llm():
-    api_key = os.getenv("OPENAI_API_KEY")
-    if not api_key:
-        raise ValueError("OPENAI_API_KEY not found in environment")
-    return ChatOpenAI(model="gpt-4o", openai_api_key=api_key, temperature=0)
+    """Get LLM instance for planning and response generation."""
+    import os
+    # Try OpenAI first
+    openai_key = os.getenv("OPENAI_API_KEY")
+    if openai_key:
+        return ChatOpenAI(model="gpt-4o", openai_api_key=openai_key, temperature=0.1)
+    
+    # Try Gemini
+    gemini_key = os.getenv("GEMINI_API_KEY")
+    if gemini_key:
+        try:
+            from langchain_google_genai import ChatGoogleGenerativeAI
+            return ChatGoogleGenerativeAI(model="gemini-1.5-pro", google_api_key=gemini_key, temperature=0.1)
+        except ImportError:
+            raise ValueError("langchain-google-genai not installed")
+    
+    raise ValueError("OPENAI_API_KEY or GEMINI_API_KEY required")
+
 
 def planner_node(state: AgentState) -> Dict[str, Any]:
     """
-    Refines or Generates a plan.
+    Generate execution plan from user input.
+    Robust: gracefully handles failures.
     """
-    logger.info("--- Planner Node ---")
-
-    # Format tool descriptions
-    tool_desc_str = ""
-    for tool in TOOL_REGISTRY:
-        tool_desc_str += f"- {tool['name']}: {tool['description']}\n"
-
-    prompt = ChatPromptTemplate.from_messages([
-        ("system", PLANNER_SYSTEM_PROMPT),
-        ("human", "{input}")
-    ])
-
-    chain = prompt | get_llm() | JsonOutputParser()
+    logger.info("Planner: Starting")
 
     try:
+        # Build tool descriptions
+        tool_lines = [f"- {t['name']}: {t['description']}" for t in TOOL_REGISTRY]
+        tool_desc_str = "\n".join(tool_lines)
+
+        # Get summaries (fail-safe functions)
+        datasets_summary = summarize_datasets_for_llm(state.get("datasets", {}))
+        artifacts_summary = summarize_artifacts_for_llm(state.get("artifacts", {}))
+        scratchpad_summary = summarize_scratchpad(state.get("scratchpad", []), limit=3)
+
+        prompt = ChatPromptTemplate.from_messages([
+            ("system", PLANNER_SYSTEM_PROMPT),
+            ("human", "Create an execution plan.")
+        ])
+
+        chain = prompt | get_llm() | JsonOutputParser()
+
         response = chain.invoke({
             "tool_descriptions": tool_desc_str,
             "input": state["input"],
-            "chat_history": str(state.get("chat_history", [])),
-            "dataset_map": str(state.get("dataset_map", {})),
-            "uploaded_dataset_ids": str(state.get("uploaded_dataset_ids", [])),
-            "scratchpad": str(state.get("scratchpad", []))
+            "datasets_summary": datasets_summary,
+            "artifacts_summary": artifacts_summary,
+            "user_id": state.get("user_id", "anonymous"),
+            "scratchpad_summary": scratchpad_summary
         })
 
-        # Validating response structure (basic)
         steps = response.get("steps", [])
+        
+        if not steps:
+            return {
+                "response": "I understand your request but couldn't determine the appropriate actions. Could you provide more details?",
+                "scratchpad": ["Planner: No actionable steps identified"],
+                "error": None
+            }
 
-        # Normalize steps
+        # Normalize to PlanStep format
         final_steps = []
         for i, s in enumerate(steps):
             final_steps.append({
                 "step_id": i + 1,
-                "tool_name": s["tool_name"],
+                "tool_name": s.get("tool_name", ""),
                 "tool_args": s.get("tool_args", {}),
                 "description": s.get("description", ""),
                 "status": "pending",
                 "result": None
             })
 
-        return {"plan": final_steps, "current_step_index": 0, "error": None}
+        step_names = " -> ".join([s["tool_name"] for s in final_steps])
+        logger.info(f"Planner: Created {len(final_steps)} steps: {step_names}")
+
+        return {
+            "plan": final_steps,
+            "current_step_index": 0,
+            "scratchpad": [f"Plan created: {step_names}"],
+            "error": None
+        }
 
     except Exception as e:
-        logger.error(f"Planning failed: {e}")
-        return {"error": f"Planning failed: {str(e)}", "response": "Sorry, I couldn't create a plan for that request."}
+        logger.error(f"Planner failed: {e}")
+        return {
+            "error": f"Planning error: {str(e)}",
+            "response": "I encountered an issue while planning. Please try rephrasing your request.",
+            "scratchpad": [f"Planner error: {str(e)[:100]}"]
+        }
 
-# --- Executor Logic ---
 
 def tool_executor_node(state: AgentState) -> Dict[str, Any]:
     """
-    Executes the current step in the plan.
+    Execute current plan step.
+    Robust: continues on failure, logs errors.
     """
     idx = state["current_step_index"]
     plan = state["plan"]
 
     if idx >= len(plan):
-        return {} # Done
+        return {}
 
     step = plan[idx]
-    logger.info(f"--- Executing Step {idx+1}: {step['tool_name']} ---")
-
     tool_name = step["tool_name"]
-    tool_args = step["tool_args"]
+    tool_args = step["tool_args"].copy()
 
-    # Resolve logical dataset references in args
-    # e.g. if arg is "PREVIOUS_RESULT", replace with actual ID from dataset_map or scratchpad
-    # This is a simplified resolution strategy
+    logger.info(f"Executor: Step {idx+1}/{len(plan)} - {tool_name}")
+
+    # Resolve logical dataset references
+    datasets = state.get("datasets", {})
     for k, v in tool_args.items():
-        if isinstance(v, str) and v in state.get("dataset_map", {}):
-            tool_args[k] = state["dataset_map"][v]
+        if isinstance(v, str) and v in datasets:
+            try:
+                tool_args[k] = datasets[v]["url"]
+            except (KeyError, TypeError):
+                logger.warning(f"Could not resolve dataset '{v}'")
 
-    # Find tool function
+    # Ensure user_id
+    if "user_id" not in tool_args:
+        tool_args["user_id"] = state.get("user_id", "anonymous")
+
+    # Find tool
     tool_func = None
     for tool in TOOL_REGISTRY:
         if tool["name"] == tool_name:
@@ -138,106 +214,228 @@ def tool_executor_node(state: AgentState) -> Dict[str, Any]:
             break
 
     if not tool_func:
-        logger.error(f"Tool {tool_name} not found")
+        error_msg = f"Tool not found: {tool_name}"
+        logger.error(error_msg)
         step["status"] = "failed"
-        step["result"] = f"Tool {tool_name} not found"
-        return {"plan": plan, "error": f"Tool {tool_name} not found"}
+        step["result"] = error_msg
+        
+        # Continue to next step despite failure
+        return {
+            "plan": plan,
+            "current_step_index": idx + 1,
+            "scratchpad": [f"Step {idx+1} ({tool_name}): FAILED - {error_msg}"],
+            "workflow_steps": state.get("workflow_steps", []) + [
+                create_workflow_step(idx+1, tool_name, "failed", step.get("description", ""), error_msg)
+            ]
+        }
 
-    # Merge Global Configs (run_config) into tool_args if keys missing
-    # This allows the user to set "epochs=50" once and have it apply to all training steps
-    run_config = state.get("run_config", {})
-    if run_config:
-        for k, v in run_config.items():
-            if k not in tool_args:
-                # Only apply if the tool actually accepts this arg (naive check via Tool Registry sig would be better)
-                # For now, we apply if the key is a known config param
-                if k in ["epochs", "batch_size", "model_type", "strategy"]:
-                    tool_args[k] = v
-
-    # Execute
+    # Execute tool
     try:
-        # Inspect tool signature to filter args
         import inspect
         sig = inspect.signature(tool_func)
         valid_params = set(sig.parameters.keys())
-
-        # Filter tool_args to only include valid parameters
-        filtered_args = {k: v for k, v in tool_args.items() if k in valid_params}
-
-        # If the tool accepts **kwargs, pass everything
-        has_kwargs = any(p.kind == p.VAR_KEYWORD for p in sig.parameters.values())
-        if has_kwargs:
-            filtered_args = tool_args
-
-        # Clean tool_args: Remove keys where value is None or "NaN" strings
-        # This allows defaults to kick in
-        cleaned_args = {}
-        for k, v in filtered_args.items():
-            if v is None:
-                continue
-            if isinstance(v, str) and v.lower() == "nan":
-                continue
-            cleaned_args[k] = v
+        cleaned_args = {k: v for k, v in tool_args.items() if k in valid_params and v is not None}
 
         result = tool_func(**cleaned_args)
+        result_str = str(result)
+        
         step["status"] = "success"
-        step["result"] = str(result)
+        step["result"] = result_str
 
-        # Parse Result to update dataset_map with relevant info (IDs)
-        import re
-        new_dataset_map = state.get("dataset_map", {}).copy()
+        # Parse result for new dataset/artifact
+        new_datasets = state.get("datasets", {}).copy()
+        new_artifacts = state.get("artifacts", {}).copy()
 
-        # Regex to find "ID: <something>" or "Dataset ID: <something>"
-        # Most tools return "ID: <uuid>"
-        id_match = re.search(r"(?:ID|Dataset ID):?\s*([a-zA-Z0-9_\-]+)", str(result))
-        if id_match:
-            found_id = id_match.group(1)
-            # Use tool name + step index as key, or try to guess a better name
-            # e.g. "step1_ingest_output" -> "123..."
-            key_name = f"step_{idx+1}_{tool_name}_output"
-            new_dataset_map[key_name] = found_id
+        dataset_key = None
+        artifact_key = None
+        metrics = {}
 
-        # Also append to scratchpad (Execution History)
-        new_scratchpad = state.get("scratchpad", []) + [f"Step {idx+1} ({tool_name}): {result}"]
+        # Extract dataset info
+        try:
+            ds_id = _extract(r"Dataset ID:\s*([a-zA-Z0-9_\-]+)", result_str)
+            ds_url = _extract(r"URL:\s*(https?://[^\s]+)", result_str)
+            if ds_id and ds_url:
+                dataset_key = f"step_{idx+1}_{tool_name}"
+                new_datasets[dataset_key] = create_dataset_info(
+                    dataset_id=ds_id,
+                    url=ds_url,
+                    tool_name=tool_name,
+                    description=step.get("description", "")
+                )
+        except Exception as e:
+            logger.debug(f"No dataset in result: {e}")
+
+        # Extract artifact info
+        try:
+            art_id = _extract(r"Artifact ID:\s*([a-zA-Z0-9_\-]+)", result_str)
+            art_url = _extract(r"Artifact URL:\s*(https?://[^\s]+)", result_str)
+            if art_id and art_url:
+                artifact_key = f"artifact_{idx+1}_{tool_name}"
+                new_artifacts[artifact_key] = create_artifact_info(
+                    artifact_id=art_id,
+                    url=art_url,
+                    tool_name=tool_name,
+                    artifact_type=tool_name.split("_")[0],
+                    filename=f"{tool_name}_output",
+                    description=step.get("description", ""),
+                    parameters=tool_args
+                )
+        except Exception as e:
+            logger.debug(f"No artifact in result: {e}")
+
+        # Extract metrics
+        try:
+            counts_str = _extract(r"Counts:\s*(\{[^}]+\})", result_str)
+            if counts_str:
+                import ast
+                metrics["counts"] = ast.literal_eval(counts_str)
+        except:
+            pass
+
+        # Create output summary
+        output_summary = _create_output_summary(tool_name, result_str)
+
+        workflow_step = create_workflow_step(
+            step_id=idx + 1,
+            tool_name=tool_name,
+            status="completed",
+            description=step.get("description", ""),
+            output_summary=output_summary,
+            dataset_key=dataset_key,
+            artifact_key=artifact_key,
+            metrics=metrics if metrics else None
+        )
+
+        logger.info(f"Executor: Step {idx+1} completed successfully")
 
         return {
             "plan": plan,
             "current_step_index": idx + 1,
-            "scratchpad": new_scratchpad,
-            "dataset_map": new_dataset_map
+            "scratchpad": [f"Step {idx+1} ({tool_name}): {output_summary}"],
+            "datasets": new_datasets,
+            "artifacts": new_artifacts,
+            "workflow_steps": state.get("workflow_steps", []) + [workflow_step]
         }
 
-    except TypeError as e:
-         # Handle arg mismatch
-        logger.error(f"Tool Argument Mismatch: {e}")
-        step["status"] = "failed"
-        step["result"] = f"Argument Error: {str(e)}"
-        return {"plan": plan, "error": f"Argument Error: {str(e)}"}
-
     except Exception as e:
-        logger.error(f"Tool execution failed: {e}")
+        error_msg = str(e)[:150]
+        logger.error(f"Executor: Step {idx+1} failed - {error_msg}")
+        
         step["status"] = "failed"
-        step["result"] = str(e)
-        return {"plan": plan, "error": str(e)}
+        step["result"] = error_msg
 
-# --- Responder Logic ---
+        # Continue to next step despite failure
+        return {
+            "plan": plan,
+            "current_step_index": idx + 1,
+            "scratchpad": [f"Step {idx+1} ({tool_name}): FAILED - {error_msg}"],
+            "workflow_steps": state.get("workflow_steps", []) + [
+                create_workflow_step(idx+1, tool_name, "failed", step.get("description", ""), error_msg)
+            ]
+        }
+
 
 def responder_node(state: AgentState) -> Dict[str, Any]:
     """
-    Generates final response based on execution history.
+    Generate final response summarizing what was done.
+    Robust: handles missing data gracefully.
     """
-    logger.info("--- Responder Node ---")
+    logger.info("Responder: Generating response")
 
-    prompt_text = f"""
-    User Request: {state['input']}
+    try:
+        scratchpad = state.get("scratchpad", [])
+        activity = summarize_scratchpad(scratchpad, limit=10)
+        datasets_summary = summarize_datasets_for_llm(state.get("datasets", {}))
+        artifacts_summary = summarize_artifacts_for_llm(state.get("artifacts", {}))
 
-    Execution History:
-    {state['scratchpad']}
+        # Check if there were failures
+        workflow_steps = state.get("workflow_steps", [])
+        failed_steps = [s for s in workflow_steps if s.get("status") == "failed"]
+        
+        error_context = ""
+        if failed_steps:
+            error_context = f"\n\nNote: {len(failed_steps)} step(s) encountered issues but were handled."
 
-    Please provide a helpful summary of what was done and any results.
-    """
+        prompt = f"""
+You are a Data Copilot assistant. Summarize what was accomplished for the user.
 
-    llm = get_llm()
-    resp = llm.invoke(prompt_text)
+**User's Request:**
+{state['input']}
 
-    return {"response": resp.content}
+**Activity Log:**
+{activity}
+
+**Datasets Available:**
+{datasets_summary}
+
+**Artifacts Created:**
+{artifacts_summary}
+{error_context}
+
+Write a concise, professional response that:
+1. Confirms what was done
+2. Highlights key results
+3. Mentions any issues if relevant
+4. Suggests next steps if appropriate
+
+Keep it brief and focused on value delivered.
+"""
+
+        llm = get_llm()
+        resp = llm.invoke(prompt)
+        
+        return {"response": resp.content}
+
+    except Exception as e:
+        logger.error(f"Responder failed: {e}")
+        
+        # Fallback response if LLM fails
+        completed = len([s for s in state.get("workflow_steps", []) if s.get("status") == "completed"])
+        total = len(state.get("plan", []))
+        
+        if completed > 0:
+            return {"response": f"Completed {completed}/{total} steps. Your data has been processed."}
+        else:
+            return {"response": "I wasn't able to complete the requested operations. Please try again."}
+
+
+def _extract(pattern: str, text: str) -> str:
+    """Extract first match of pattern from text, or return empty string."""
+    try:
+        match = re.search(pattern, text)
+        return match.group(1) if match else ""
+    except:
+        return ""
+
+
+def _create_output_summary(tool_name: str, result: str) -> str:
+    """Create a clean output summary based on tool type."""
+    
+    if "error" in result.lower():
+        return "Operation encountered an error"
+    
+    if "balance" in tool_name:
+        return "Dataset balanced successfully"
+    elif "impute" in tool_name:
+        cells = _extract(r"Cells imputed:\s*(\d+)", result)
+        return f"Imputed {cells} missing values" if cells else "Missing values handled"
+    elif "train" in tool_name:
+        return "Model training completed"
+    elif "sample" in tool_name or "generate" in tool_name:
+        rows = _extract(r"(\d+)\s*rows", result)
+        return f"Generated {rows} rows" if rows else "Data generated"
+    elif "visualize" in tool_name:
+        return "Visualization created"
+    elif "profile" in tool_name:
+        return "Dataset profiled"
+    elif "detect" in tool_name:
+        count = _extract(r"(\d+)\s*outliers", result)
+        return f"Detected {count} outliers" if count else "Outlier detection complete"
+    elif "evaluate" in tool_name:
+        score = _extract(r"Score:\s*([\d.]+)", result)
+        return f"Evaluation complete (score: {score})" if score else "Evaluation complete"
+    else:
+        # Generic: take first 100 chars if result is long
+        if len(result) > 100:
+            return result[:97] + "..."
+        return result

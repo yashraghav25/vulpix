@@ -1,38 +1,39 @@
-"""Tool Definitions wrapping Microservices"""
+"""Tool Definitions wrapping Microservices - GCS URL Pattern"""
 import os
 import requests
 import logging
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any
 
 logger = logging.getLogger(__name__)
 
 # Service URLs (configurable via env vars)
-INGESTION_URL = os.getenv("INGESTION_URL", "http://ingestion:8001/v1")
-PROFILE_URL = os.getenv("PROFILE_URL", "http://profile-service:8002/v1")
-GENERATOR_URL = os.getenv("GENERATOR_URL", "http://generator:8003/v1")
 BALANCING_URL = os.getenv("BALANCING_URL", "http://balancing:8005/v1")
 COLUMN_LLM_URL = os.getenv("COLUMN_LLM_URL", "http://column-llm-adder:8006/v1")
+GENERATOR_URL = os.getenv("GENERATOR_URL", "http://generator:8003/v1")
 IMPUTER_URL = os.getenv("IMPUTER_URL", "http://imputer:8007/v1")
-OUTLIER_URL = os.getenv("OUTLIER_URL", "http://outlier-detector:8009/v1")
-COMPOSER_URL = os.getenv("COMPOSER_URL", "http://composer:8004/v1")
-VISUALIZATION_URL = os.getenv("VISUALIZATION_URL", "http://visualization-service:8010/v1")
 MODELING_URL = os.getenv("MODELING_URL", "http://modeling:8011/v1")
-EXTENSION_URL = os.getenv("EXTENSION_URL", "http://row-extension:8012/v1")
+OUTLIER_URL = os.getenv("OUTLIER_URL", "http://outlier-detector:8008/v1")
 PRIVACY_EVAL_URL = os.getenv("PRIVACY_EVAL_URL", "http://privacy-evaluator:8013/v1")
-CATALOG_URL = os.getenv("CATALOG_URL", "http://catalog:8008/v1")
+PROFILE_URL = os.getenv("PROFILE_URL", "http://profile-service:8002/v1")
+EXTENSION_URL = os.getenv("EXTENSION_URL", "http://row-extension:8012/v1")
+VISUALIZATION_URL = os.getenv("VISUALIZATION_URL", "http://visualization-service:8010/v1")
 
 
-# --- Helper ---
+# --- HTTP Helpers ---
+
 def _post(url: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    """POST request with error handling."""
     try:
-        resp = requests.post(url, json=payload, timeout=60)
+        resp = requests.post(url, json=payload, timeout=120)
         resp.raise_for_status()
         return resp.json()
     except requests.exceptions.RequestException as e:
         logger.error(f"Request failed to {url}: {e}")
         return {"error": str(e)}
 
+
 def _get(url: str, params: Dict[str, Any] = None) -> Dict[str, Any]:
+    """GET request with error handling."""
     try:
         resp = requests.get(url, params=params, timeout=60)
         resp.raise_for_status()
@@ -41,234 +42,434 @@ def _get(url: str, params: Dict[str, Any] = None) -> Dict[str, Any]:
         logger.error(f"Request failed to {url}: {e}")
         return {"error": str(e)}
 
-# --- Tools ---
 
-def list_datasets() -> str:
-    """List all available datasets in the catalog. Returns a summary string."""
-    resp = _get(f"{CATALOG_URL}/datasets")
-    if "error" in resp:
-        return f"Error listing datasets: {resp['error']}"
-    
-    datasets = resp if isinstance(resp, list) else []
-    if not datasets:
-        return "No datasets found in catalog."
-        
-    summary = "Available Datasets:\n"
-    for ds in datasets:
-        summary += f"- ID: {ds.get('id')}, Name: {ds.get('name')}, Rows: {ds.get('row_count')}\n"
-    return summary
+# ==============================================================================
+# TOOL 1: BALANCING SERVICE
+# ==============================================================================
 
-def search_datasets(query: str = None, tags: List[str] = None) -> str:
-    """Search for datasets by name or tags."""
-    payload = {"query": query, "tags": tags}
-    resp = _post(f"{CATALOG_URL}/search", payload)
-    if "error" in resp:
-        return f"Error searching: {resp['error']}"
-    return str(resp)
-
-def get_dataset_info(dataset_id: str) -> str:
-    """Get detailed info about a specific dataset."""
-    resp = _get(f"{CATALOG_URL}/datasets/{dataset_id}")
-    if "error" in resp:
-        return f"Error details: {resp['error']}"
-    return str(resp)
-
-def ingest_from_url(url: str, name: str = None) -> str:
-    """Ingest a dataset from a public URL (CSV/Parquet)."""
-    payload = {"url": url, "name": name}
-    resp = _post(f"{INGESTION_URL}/ingest_url", payload)
-    if "error" in resp:
-        return f"Error ingestion: {resp['error']}"
-    return f"Ingested. ID: {resp['dataset_id']}, Rows: {resp['row_count']}"
-
-def balance_dataset(dataset_id: str, target_column: str, user_specification: str) -> str:
-    """Balance a dataset's target column based on user specification."""
+def balance_dataset(dataset_url: str, user_id: str, user_specification: str) -> str:
+    """
+    Balance a dataset's class distribution.
+    The service agent will infer target_column and strategy from user_specification.
+    """
     payload = {
-        "dataset_id": dataset_id,
-        "target_column": target_column,
+        "dataset_url": dataset_url,
+        "user_id": user_id,
         "user_specification": user_specification
     }
     resp = _post(f"{BALANCING_URL}/balance", payload)
     if "error" in resp:
-        return f"Error balancing: {resp['error']}"
-    return f"Success. Balanced Dataset ID: {resp['dataset_id']}. New Counts: {resp['new_counts']}"
+        return f"Error: {resp['error']}"
+    return f"Dataset balanced. Dataset ID: {resp.get('dataset_id')}. URL: {resp.get('dataset_url')}. New counts: {resp.get('new_counts', {})}"
 
-def impute_missing(dataset_id: str, user_specification: str) -> str:
-    """Impute missing values based on user specification."""
-    payload = {"dataset_id": dataset_id, "user_specification": user_specification}
-    resp = _post(f"{IMPUTER_URL}/impute", payload)
-    if "error" in resp:
-        return f"Error imputing: {resp['error']}"
-    return f"Imputation Configured. New Dataset ID: {resp.get('imputed_dataset_id', 'unknown')}. Cells imputed: {resp.get('cells_imputed')}"
 
-def add_column_with_llm(dataset_id: str, new_column_name: str, user_specification: str) -> str:
-    """Add a new column based on user specification."""
+# ==============================================================================
+# TOOL 2: COLUMN LLM ADDER
+# ==============================================================================
+
+def add_column_with_llm(dataset_url: str, user_id: str, user_specification: str) -> str:
+    """
+    Add a new column to dataset using LLM-based generation.
+    The service agent will infer column name and generation logic from user_specification.
+    """
     payload = {
-        "dataset_id": dataset_id,
-        "new_column_name": new_column_name,
+        "dataset_url": dataset_url,
+        "user_id": user_id,
         "user_specification": user_specification
     }
-    resp = _post(f"{COLUMN_LLM_URL}/columns", payload)
+    resp = _post(f"{COLUMN_LLM_URL}/add-column", payload)
     if "error" in resp:
-        return f"Error adding column: {resp['error']}"
-    return f"Success. New Column '{new_column_name}' added. New Dataset ID: {resp.get('dataset_id')}"
+        return f"Error: {resp['error']}"
+    return f"Column added. Dataset ID: {resp.get('dataset_id')}. URL: {resp.get('dataset_url')}"
 
-def detect_outliers(dataset_id: str, user_specification: str) -> str:
-    """Detect outliers based on user specification."""
-    payload = {
-        "dataset_id": dataset_id,
-        "user_specification": user_specification
-    }
-    resp = _post(f"{OUTLIER_URL}/detect", payload)
-    if "error" in resp:
-        return f"Error detecting outliers: {resp['error']}"
-    return f"Detected {resp['outlier_count']} outliers. Flagged Dataset ID: {resp['flagged_dataset_id']}"
 
-def compose_datasets(dataset_ids: List[str], user_specification: str) -> str:
-    """Join or Concat datasets based on user specification."""
-    payload = {
-        "dataset_ids": dataset_ids,
-        "user_specification": user_specification
-    }
-    resp = _post(f"{COMPOSER_URL}/compose", payload)
-    if "error" in resp:
-        return f"Error composing: {resp['error']}"
-    return f"Composition successful. New Dataset ID: {resp.get('dataset_id')}"
+# ==============================================================================
+# TOOL 3: GENERATOR SERVICE
+# ==============================================================================
 
-def train_generator(dataset_id: str, user_specification: str) -> str:
-    """Train a synthetic data generator based on user specification."""
+def train_generator(dataset_url: str, user_id: str, user_specification: str) -> str:
+    """
+    Train a synthetic data generator model.
+    The service agent will select model type (CTGAN, TVAE, TabuDiff, Copula) and hyperparameters.
+    """
     payload = {
-        "dataset_id": dataset_id,
+        "dataset_url": dataset_url,
+        "user_id": user_id,
         "user_specification": user_specification
     }
     resp = _post(f"{GENERATOR_URL}/train", payload)
     if "error" in resp:
-        return f"Error training: {resp['error']}"
-    return f"Training started. Generator ID: {resp['generator_id']}"
+        return f"Error: {resp['error']}"
+    return f"Generator training started. Generator ID: {resp.get('generator_id')}. Status: {resp.get('status')}"
 
-def check_generator_status(generator_id: str) -> str:
-    """Check if a generator model is finished training."""
-    resp = _get(f"{GENERATOR_URL}/generators/{generator_id}")
-    if "error" in resp:
-        return f"Error checking status: {resp['error']}"
-    return f"Status: {resp.get('status')}. Message: {resp.get('message', '')}"
 
-def sample_generator(generator_id: str, user_specification: str) -> str:
-    """Sample rows from a trained generator based on user specification."""
+def sample_generator(generator_id: str, user_id: str, user_specification: str) -> str:
+    """
+    Generate synthetic data from a trained generator.
+    The service agent will determine number of rows to generate.
+    """
     payload = {
         "generator_id": generator_id,
+        "user_id": user_id,
         "user_specification": user_specification
     }
     resp = _post(f"{GENERATOR_URL}/sample", payload)
     if "error" in resp:
-        return f"Error sampling: {resp['error']}"
-    return f"Sampled successfully. New Dataset ID: {resp['dataset_id']}"
+        return f"Error: {resp['error']}"
+    return f"Data generated. Dataset ID: {resp.get('dataset_id')}. URL: {resp.get('dataset_url')}. Rows: {resp.get('rows_generated')}"
 
-def profile_full_dataset(dataset_id: str) -> str:
-    """Get detailed profile statistics and PII scan for a dataset."""
-    payload = {"dataset_id": dataset_id}
-    resp = _post(f"{PROFILE_URL}/profile", payload)
+
+def check_generator_status(generator_id: str) -> str:
+    """Check if generator training is complete."""
+    resp = _get(f"{GENERATOR_URL}/generators/{generator_id}")
     if "error" in resp:
-        return f"Error profiling: {resp['error']}"
-    pii = resp.get("pii_detected", False)
-    cols = resp.get("columns", [])
-    return f"Rows: {resp.get('row_count')}. PII Detected: {pii}. Columns: {len(cols)}. Summary available."
+        return f"Error: {resp['error']}"
+    return f"Status: {resp.get('status')}. Progress: {resp.get('progress', 'N/A')}"
 
-def evaluate_datasets(real_dataset_id: str, synthetic_dataset_id: str) -> str:
-    """Compare quality of synthetic data vs real data."""
+
+# ==============================================================================
+# TOOL 4: IMPUTER SERVICE
+# ==============================================================================
+
+def impute_missing(dataset_url: str, user_id: str, user_specification: str) -> str:
+    """
+    Impute missing values in a dataset.
+    The service agent will select imputation strategy (mean, median, mode, KNN, etc).
+    """
     payload = {
-        "real_dataset_id": real_dataset_id,
-        "synthetic_dataset_id": synthetic_dataset_id
-    }
-    resp = _post(f"{PROFILE_URL}/evaluate", payload)
-    if "error" in resp:
-        return f"Error evaluating: {resp['error']}"
-    return f"Overall Quality Score: {resp.get('overall_score', 0):.4f}. Metrics: {resp.get('metrics')}"
-
-def check_privacy(dataset_id: str) -> str:
-    """Check privacy risk of a dataset (basic check)."""
-    payload = {"dataset_id": dataset_id}
-    resp = _post(f"{PROFILE_URL}/privacy_check", payload)
-    if "error" in resp:
-        return f"Error checking privacy: {resp['error']}"
-    return f"Privacy Risk Score: {resp.get('risk_score')} (0=Low, 1=High). Details: {resp.get('privacy_metrics')}"
-
-def visualize_dataset(dataset_id: str, user_specification: str) -> str:
-    """Generate a visualization (chart) based on user specification."""
-    payload = {
-        "dataset_id": dataset_id,
+        "dataset_url": dataset_url,
+        "user_id": user_id,
         "user_specification": user_specification
     }
-    resp = _post(f"{VISUALIZATION_URL}/visualize", payload)
+    resp = _post(f"{IMPUTER_URL}/impute", payload)
     if "error" in resp:
-        return f"Error visualizing: {resp['error']}"
-    return f"Visualization created. ID: {resp.get('visualization_id')}. Type: {resp.get('chart_type')}"
+        return f"Error: {resp['error']}"
+    return f"Imputation complete. Dataset ID: {resp.get('dataset_id')}. URL: {resp.get('dataset_url')}. Cells imputed: {resp.get('cells_imputed')}"
 
-def train_prediction_model(dataset_id: str, target_column: str, user_specification: str) -> str:
-    """Train a predictive model (AutoML) based on user specification."""
+
+# ==============================================================================
+# TOOL 5: MODELING SERVICE
+# ==============================================================================
+
+def train_prediction_model(dataset_url: str, user_id: str, user_specification: str) -> str:
+    """
+    Train a predictive model (classification or regression).
+    The service agent will infer target column and select model type.
+    """
     payload = {
-        "dataset_id": dataset_id,
-        "target_column": target_column,
+        "dataset_url": dataset_url,
+        "user_id": user_id,
         "user_specification": user_specification
     }
     resp = _post(f"{MODELING_URL}/train", payload)
     if "error" in resp:
-        return f"Error training model: {resp['error']}"
-    return f"Model trained. ID: {resp['model_id']}. Metrics: {resp.get('metrics')}"
+        return f"Error: {resp['error']}"
+    return f"Model trained. Artifact ID: {resp.get('model_id')}. Artifact URL: {resp.get('model_url')}. Metrics: {resp.get('metrics')}"
 
-def predict_with_model(model_id: str, data: List[Dict[str, Any]]) -> str:
-    """Make predictions using a trained model. data: list of records."""
-    payload = {"model_id": model_id, "data": data}
+
+def predict_with_model(model_id: str, dataset_url: str, user_id: str) -> str:
+    """Make predictions using a trained model on new data."""
+    payload = {
+        "model_id": model_id,
+        "dataset_url": dataset_url,
+        "user_id": user_id
+    }
     resp = _post(f"{MODELING_URL}/predict", payload)
     if "error" in resp:
-        return f"Error predicting: {resp['error']}"
-    return f"Predictions: {resp['predictions']}"
+        return f"Error: {resp['error']}"
+    return f"Predictions complete. Dataset ID: {resp.get('dataset_id')}. URL: {resp.get('dataset_url')}"
 
-def extend_dataset(dataset_id: str, user_specification: str) -> str:
-    """Extend dataset size based on user specification."""
+
+# ==============================================================================
+# TOOL 6: OUTLIER DETECTOR SERVICE
+# ==============================================================================
+
+def detect_outliers(dataset_url: str, user_id: str, user_specification: str) -> str:
+    """
+    Detect and optionally handle outliers in a dataset.
+    The service agent will select detection method (IQR, Z-score, Isolation Forest, etc).
+    """
     payload = {
-        "dataset_id": dataset_id,
+        "dataset_url": dataset_url,
+        "user_id": user_id,
         "user_specification": user_specification
     }
-    resp = _post(f"{EXTENSION_URL}/extend", payload)
+    resp = _post(f"{OUTLIER_URL}/detect", payload)
     if "error" in resp:
-        return f"Error extending: {resp['error']}"
-    return f"Dataset extended. New ID: {resp['extended_dataset_id']}. Added {resp['augmented_rows']} rows."
+        return f"Error: {resp['error']}"
+    return f"Outlier detection complete. Dataset ID: {resp.get('dataset_id')}. URL: {resp.get('dataset_url')}. Outliers found: {resp.get('outlier_count')}"
 
 
+# ==============================================================================
+# TOOL 7: PRIVACY EVALUATOR SERVICE
+# ==============================================================================
 
-def evaluate_privacy_risks(real_dataset_id: str, synthetic_dataset_id: str) -> str:
-    """Deep privacy evaluation of synthetic data."""
+def evaluate_privacy(real_dataset_url: str, synthetic_dataset_url: str, user_id: str) -> str:
+    """
+    Evaluate privacy risks of synthetic data compared to real data.
+    Checks for membership inference, attribute inference, etc.
+    """
     payload = {
-        "real_dataset_id": real_dataset_id,
-        "synthetic_dataset_id": synthetic_dataset_id
+        "real_dataset_url": real_dataset_url,
+        "synthetic_dataset_url": synthetic_dataset_url,
+        "user_id": user_id
     }
     resp = _post(f"{PRIVACY_EVAL_URL}/evaluate", payload)
     if "error" in resp:
         return f"Error: {resp['error']}"
-    return f"Privacy Assessment: Risk={resp.get('risk_level')}. Score={resp.get('privacy_score')}"
+    return f"Privacy evaluation complete. Risk level: {resp.get('risk_level')}. Score: {resp.get('privacy_score')}. Details: {resp.get('metrics')}"
 
-# Registry for the Planner
+
+# ==============================================================================
+# TOOL 8: PROFILE SERVICE
+# ==============================================================================
+
+def profile_dataset(dataset_url: str, user_id: str) -> str:
+    """
+    Generate a comprehensive profile/statistics of a dataset.
+    Includes column stats, distributions, correlations, PII detection.
+    """
+    payload = {
+        "dataset_url": dataset_url,
+        "user_id": user_id
+    }
+    resp = _post(f"{PROFILE_URL}/profile", payload)
+    if "error" in resp:
+        return f"Error: {resp['error']}"
+    return (
+        f"Profile complete. Rows: {resp.get('row_count')}. Columns: {resp.get('column_count')}. "
+        f"PII detected: {resp.get('pii_detected', False)}. Missing: {resp.get('missing_percentage', 0):.1f}%"
+    )
+
+
+def evaluate_synthetic_quality(real_dataset_url: str, synthetic_dataset_url: str) -> str:
+    """Compare synthetic data quality against real data."""
+    payload = {
+        "real_dataset_url": real_dataset_url,
+        "synthetic_dataset_url": synthetic_dataset_url
+    }
+    resp = _post(f"{PROFILE_URL}/evaluate", payload)
+    if "error" in resp:
+        return f"Error: {resp['error']}"
+    return f"Quality evaluation complete. Overall score: {resp.get('overall_score', 0):.4f}. Metrics: {resp.get('metrics')}"
+
+
+# ==============================================================================
+# TOOL 9: ROW EXTENSION SERVICE
+# ==============================================================================
+
+def extend_dataset(dataset_url: str, user_id: str, user_specification: str) -> str:
+    """
+    Extend a dataset by generating additional rows.
+    Uses synthetic generation to add more data while preserving distribution.
+    """
+    payload = {
+        "dataset_url": dataset_url,
+        "user_id": user_id,
+        "user_specification": user_specification
+    }
+    resp = _post(f"{EXTENSION_URL}/extend", payload)
+    if "error" in resp:
+        return f"Error: {resp['error']}"
+    return f"Dataset extended. Dataset ID: {resp.get('dataset_id')}. URL: {resp.get('dataset_url')}. Rows added: {resp.get('rows_added')}"
+
+
+# ==============================================================================
+# TOOL 10: VISUALIZATION SERVICE
+# ==============================================================================
+
+def visualize_dataset(dataset_url: str, user_id: str, user_specification: str) -> str:
+    """
+    Generate visualizations/charts for a dataset.
+    The service agent will determine chart type (histogram, scatter, correlation, etc).
+    """
+    payload = {
+        "dataset_url": dataset_url,
+        "user_id": user_id,
+        "user_specification": user_specification
+    }
+    resp = _post(f"{VISUALIZATION_URL}/visualize", payload)
+    if "error" in resp:
+        return f"Error: {resp['error']}"
+    return f"Visualization created. Artifact ID: {resp.get('artifact_id')}. Artifact URL: {resp.get('artifact_url')}. Type: {resp.get('chart_type')}"
+
+
+# ==============================================================================
+# TOOL REGISTRY - For Planner Discovery
+# ==============================================================================
+
 TOOL_REGISTRY = [
-    {"name": "list_datasets", "description": "List available datasets.", "func": list_datasets},
-    {"name": "search_datasets", "description": "Search by query/tags.", "func": search_datasets},
-    {"name": "ingest_from_url", "description": "Ingest from URL.", "func": ingest_from_url},
-    {"name": "get_dataset_info", "description": "Get dataset schema/details.", "func": get_dataset_info},
-    {"name": "profile_full_dataset", "description": "Stat profile + PII check.", "func": profile_full_dataset},
-    {"name": "balance_dataset", "description": "Balance classes. Args: dataset_id, target_column, user_specification.", "func": balance_dataset},
-    {"name": "impute_missing", "description": "Fill missing values. Args: dataset_id, user_specification.", "func": impute_missing},
-    {"name": "add_column_with_llm", "description": "Add new column with LLM. Args: dataset_id, new_column_name, user_specification.", "func": add_column_with_llm},
-    {"name": "detect_outliers", "description": "Flag outliers. Args: dataset_id, user_specification.", "func": detect_outliers},
-    {"name": "compose_datasets", "description": "Join/Concat datasets. Args: dataset_ids, user_specification.", "func": compose_datasets},
-    {"name": "train_generator", "description": "Train synthetic model. Args: dataset_id, user_specification.", "func": train_generator},
-    {"name": "check_generator_status", "description": "Check training status. Args: generator_id.", "func": check_generator_status},
-    {"name": "sample_generator", "description": "Generate synthetic data. Args: generator_id, user_specification.", "func": sample_generator},
-    {"name": "evaluate_datasets", "description": "Synthetic vs Real quality check. Args: real_dataset_id, synthetic_dataset_id.", "func": evaluate_datasets},
-    {"name": "check_privacy", "description": "Basic privacy/PII check. Args: dataset_id.", "func": check_privacy},
-    {"name": "visualize_dataset", "description": "Generate charts. Args: dataset_id, user_specification.", "func": visualize_dataset},
-    {"name": "train_prediction_model", "description": "Train Predictive Model. Args: dataset_id, target_column, user_specification.", "func": train_prediction_model},
-    {"name": "predict_with_model", "description": "Predict with model. Args: model_id, data.", "func": predict_with_model},
-    {"name": "extend_dataset", "description": "Augment dataset. Args: dataset_id, user_specification.", "func": extend_dataset},
+    # ─────────────────────────────────────────────────────────────────────────
+    # 1. BALANCING SERVICE - Class distribution correction
+    # ─────────────────────────────────────────────────────────────────────────
+    {
+        "name": "balance_dataset",
+        "description": (
+            "Correct class imbalance in a dataset by oversampling minority classes or undersampling majority classes. "
+            "Supports strategies: simple oversampling, SMOTE (synthetic minority oversampling), TabuDiff (deep learning), hybrid. "
+            "Args: dataset_url (GCS URL), user_id, user_specification (describe target column, preferred strategy, quality vs speed preference)."
+        ),
+        "func": balance_dataset
+    },
 
-    {"name": "evaluate_privacy_risks", "description": "Deep privacy audit. Args: real_dataset_id, synthetic_dataset_id.", "func": evaluate_privacy_risks}
+    # ─────────────────────────────────────────────────────────────────────────
+    # 2. COLUMN LLM ADDER - AI-generated column creation
+    # ─────────────────────────────────────────────────────────────────────────
+    {
+        "name": "add_column_with_llm",
+        "description": (
+            "Add a new column to the dataset using LLM-based value generation. "
+            "Use when user wants to derive new features, categorize existing data, or generate synthetic attributes. "
+            "Args: dataset_url, user_id, user_specification (new column name, logic for generating values, example outputs)."
+        ),
+        "func": add_column_with_llm
+    },
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # 3. GENERATOR SERVICE - Synthetic data generation
+    # ─────────────────────────────────────────────────────────────────────────
+    {
+        "name": "train_generator",
+        "description": (
+            "Train a synthetic data generation model on a dataset. "
+            "Models available: CTGAN (tabular GAN), TVAE (variational autoencoder), TabuDiff (diffusion model), Copula (statistical). "
+            "After training, use sample_generator to create synthetic rows. "
+            "Args: dataset_url, user_id, user_specification (model type preference, quality level, training time budget)."
+        ),
+        "func": train_generator
+    },
+    {
+        "name": "sample_generator",
+        "description": (
+            "Generate synthetic data rows from a trained generator model. "
+            "Use after train_generator has completed. Specify how many rows to generate. "
+            "Args: generator_id (from train_generator), user_id, user_specification (number of rows, constraints, conditions)."
+        ),
+        "func": sample_generator
+    },
+    {
+        "name": "check_generator_status",
+        "description": (
+            "Check if a generator model is still training or ready. "
+            "Use when train_generator was started and you need to verify completion before sampling. "
+            "Args: generator_id."
+        ),
+        "func": check_generator_status
+    },
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # 4. IMPUTER SERVICE - Missing value handling
+    # ─────────────────────────────────────────────────────────────────────────
+    {
+        "name": "impute_missing",
+        "description": (
+            "Fill in missing values (NaN, null) in a dataset using intelligent imputation. "
+            "Strategies: mean/median/mode (simple), KNN (neighbor-based), iterative (MICE), deep learning. "
+            "Args: dataset_url, user_id, user_specification (strategy preference, columns to focus on)."
+        ),
+        "func": impute_missing
+    },
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # 5. MODELING SERVICE - ML model training and prediction
+    # ─────────────────────────────────────────────────────────────────────────
+    {
+        "name": "train_prediction_model",
+        "description": (
+            "Train a machine learning model for classification or regression. "
+            "Auto-selects best model type (RandomForest, XGBoost, LightGBM, LogisticRegression, etc.). "
+            "Returns model artifact that can be used for predictions. "
+            "Args: dataset_url, user_id, user_specification (target column, task type, metric to optimize)."
+        ),
+        "func": train_prediction_model
+    },
+    {
+        "name": "predict_with_model",
+        "description": (
+            "Make predictions on new data using a trained model. "
+            "Use after train_prediction_model has created a model. "
+            "Args: model_id (from train_prediction_model), dataset_url (data to predict on), user_id."
+        ),
+        "func": predict_with_model
+    },
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # 6. OUTLIER DETECTOR SERVICE - Anomaly detection
+    # ─────────────────────────────────────────────────────────────────────────
+    {
+        "name": "detect_outliers",
+        "description": (
+            "Identify and optionally handle outliers/anomalies in a dataset. "
+            "Methods: IQR (interquartile range), Z-score, Isolation Forest, Local Outlier Factor. "
+            "Can flag, remove, or cap outliers based on user preference. "
+            "Args: dataset_url, user_id, user_specification (detection method, handling action, columns to check)."
+        ),
+        "func": detect_outliers
+    },
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # 7. PRIVACY EVALUATOR SERVICE - Privacy risk assessment
+    # ─────────────────────────────────────────────────────────────────────────
+    {
+        "name": "evaluate_privacy",
+        "description": (
+            "Assess privacy risks of synthetic data compared to real data. "
+            "Checks for: membership inference risk, attribute inference risk, re-identification risk. "
+            "Returns risk scores and recommendations. "
+            "Args: real_dataset_url, synthetic_dataset_url, user_id."
+        ),
+        "func": evaluate_privacy
+    },
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # 8. PROFILE SERVICE - Data profiling and quality evaluation
+    # ─────────────────────────────────────────────────────────────────────────
+    {
+        "name": "profile_dataset",
+        "description": (
+            "Generate comprehensive statistics and profile of a dataset. "
+            "Includes: column types, distributions, missing values, correlations, PII detection. "
+            "Use for initial data exploration and understanding. "
+            "Args: dataset_url, user_id."
+        ),
+        "func": profile_dataset
+    },
+    {
+        "name": "evaluate_synthetic_quality",
+        "description": (
+            "Compare quality of synthetic data against original real data. "
+            "Metrics: statistical similarity, column correlation, distribution matching. "
+            "Use after generating synthetic data to verify quality. "
+            "Args: real_dataset_url, synthetic_dataset_url."
+        ),
+        "func": evaluate_synthetic_quality
+    },
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # 9. ROW EXTENSION SERVICE - Dataset augmentation
+    # ─────────────────────────────────────────────────────────────────────────
+    {
+        "name": "extend_dataset",
+        "description": (
+            "Expand a dataset by generating additional synthetic rows that match the original distribution. "
+            "Useful for: increasing training data size, handling small datasets, privacy-preserving data sharing. "
+            "Args: dataset_url, user_id, user_specification (number of rows to add, constraints)."
+        ),
+        "func": extend_dataset
+    },
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # 10. VISUALIZATION SERVICE - Chart and plot generation
+    # ─────────────────────────────────────────────────────────────────────────
+    {
+        "name": "visualize_dataset",
+        "description": (
+            "Create visualizations and charts from dataset. "
+            "Types: histogram, scatter plot, correlation heatmap, box plot, distribution comparison. "
+            "Returns image artifact (JPG/PNG). "
+            "Args: dataset_url, user_id, user_specification (chart type, columns to visualize, title, colors)."
+        ),
+        "func": visualize_dataset
+    }
 ]
+

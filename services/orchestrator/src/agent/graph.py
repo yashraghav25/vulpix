@@ -7,9 +7,24 @@ from langgraph.checkpoint.memory import MemorySaver
 from .state import AgentState
 from .nodes import planner_node, tool_executor_node, responder_node
 
-def should_continue(state: AgentState):
+def should_continue_after_planner(state: AgentState):
     """
-    Determine if we should execute next step or finish.
+    Decide where to go after planner.
+    If error or no plan, go to responder. Otherwise, start executor.
+    """
+    if state.get("error"):
+        return "responder"
+    
+    plan = state.get("plan", [])
+    if not plan:
+        return "responder"
+    
+    return "executor"
+
+
+def should_continue_after_executor(state: AgentState):
+    """
+    Decide if more steps to execute or go to responder.
     """
     if state.get("error"):
         return "responder"
@@ -36,14 +51,20 @@ def create_agent_graph():
     # Set Entry Point
     workflow.set_entry_point("planner")
     
-    # Edges
-    # Planner -> Executor (start execution)
-    workflow.add_edge("planner", "executor")
+    # Planner -> conditional -> Executor OR Responder
+    workflow.add_conditional_edges(
+        "planner",
+        should_continue_after_planner,
+        {
+            "executor": "executor",
+            "responder": "responder"
+        }
+    )
     
     # Executor -> (conditional) -> Executor or Responder
     workflow.add_conditional_edges(
         "executor",
-        should_continue,
+        should_continue_after_executor,
         {
             "executor": "executor",
             "responder": "responder"

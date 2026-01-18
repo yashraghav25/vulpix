@@ -1,52 +1,165 @@
+"""Tool Agent for Balancing Service - Infers target_column and strategy"""
 import os
-import sys
-from pathlib import Path
+import logging
+import pandas as pd
+import re
 from typing import Dict, Any
 
-sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent.parent.parent / 'libs' / 'common' / 'src'))
-from common.tool_agent import BaseToolAgent
+logger = logging.getLogger(__name__)
 
-class BalancingToolAgent(BaseToolAgent):
-    """Intelligent agent for Balancing Service"""
-    
-    def analyze_and_decide(self, dataset_id: str, target_column: str, user_specification: str) -> Dict[str, Any]:
-        """Analyze dataset and decide balancing strategy using full dataset context"""
-        
 
-        # Read Technical Documentation for context
+class BalancingToolAgent:
+    """Intelligent agent that infers target column and balancing strategy"""
+
+    def analyze_and_decide(
+        self,
+        dataset_url: str,
+        user_specification: str
+    ) -> Dict[str, Any]:
+        """
+        Analyze dataset and user specification to determine:
+        1. target_column - which column to balance
+        2. strategy - which balancing approach to use
+        """
         try:
-             doc_path = Path(__file__).parent.parent.parent.parent.parent.parent / 'DOCUMENTATION.md'
-             tech_doc = doc_path.read_text(encoding='utf-8')
-        except Exception:
-             tech_doc = "Documentation not available."
+            # Download sample for analysis
+            df = pd.read_csv(dataset_url, nrows=1000)
+            columns = df.columns.tolist()
 
-        prompt = f"""
-Based on the dataset provided above and the Genuity v1.0.0 documentation, decide the best class balancing strategy for target column '{target_column}'.
+            # 1. Infer target column from user specification
+            target_column = self._infer_target_column(user_specification, df)
 
-User Request: {user_specification}
+            # 2. Analyze dataset characteristics
+            if target_column and target_column in df.columns:
+                counts = df[target_column].value_counts()
+                imbalance_ratio = counts.max() / counts.min() if counts.min() > 0 else float('inf')
+                n_classes = len(counts)
+            else:
+                imbalance_ratio = 1.0
+                n_classes = 0
 
-Available strategies:
-- "smote": Best for numeric-heavy data with moderate imbalance. Uses SMOTE (Synthetic Minority Over-sampling Technique) with Genuity preprocessing to interpolate between minority class samples. Handles mixed data types well due to automatic one-hot encoding.
-- "tabudiff": Best for complex datasets requiring high fidelity. Uses Genuity TabuDiff (diffusion models) to generate highly realistic synthetic samples. Slower but produces the highest quality results. Recommended for important production use cases.
-- "simple_oversample": Best for small datasets or quick prototyping. Fast random duplication with replacement. Good baseline but may lead to overfitting.
-- "simple_undersample": Best when dataset is very large (\u003e100k rows) and majority class is redundant. Reduces dataset size by removing majority samples. Results in data loss - use cautiously.
-- "hybrid": Balanced approach that meets in the middle. Undersamples majority and oversamples minority to a midpoint target. Good for moderate to severe imbalance without extreme data loss.
+            # 3. Determine strategy
+            strategy = self._determine_strategy(
+                user_specification,
+                imbalance_ratio,
+                len(df),
+                df
+            )
 
-Decision Criteria:
-1. **Class Distribution**: Severe imbalance (ratio \u003e10:1) → prefer tabudiff or hybrid
-2. **Data Types**: Mostly numeric → smote works well; mixed/categorical → tabudiff better
-3. **Dataset Size**: Small (\u003c1000) → simple_oversample; Medium → smote/hybrid; Large → tabudiff or undersample
-4. **Quality vs Speed**: Need quick results → simple_oversample; need high quality → tabudiff
-5. **User Request**: Always prioritize user's specific requirements
+            logger.info(f"Decision: target={target_column}, strategy={strategy}, imbalance_ratio={imbalance_ratio:.2f}")
 
-Return JSON only:
-{{
-    "strategy": str
-}}
-"""
-        
-        try:
-            return self.get_decision_with_data(dataset_id, prompt)
-        except Exception:
-            return {"strategy": "simple_oversample"}
+            return {
+                "target_column": target_column,
+                "strategy": strategy,
+                "imbalance_ratio": imbalance_ratio,
+                "n_classes": n_classes
+            }
 
+        except Exception as e:
+            logger.warning(f"Analysis failed ({e}), using defaults")
+            return {
+                "target_column": self._guess_target_from_spec(user_specification),
+                "strategy": "simple_oversample"
+            }
+
+    def _infer_target_column(self, user_specification: str, df: pd.DataFrame) -> str:
+        """Infer target column from user specification and dataset."""
+        spec_lower = user_specification.lower()
+        columns = df.columns.tolist()
+
+        # 1. Check for explicit column mentions
+        for col in columns:
+            if col.lower() in spec_lower:
+                # Verify it's categorical (suitable for balancing)
+                if df[col].nunique() < 20:
+                    return col
+
+        # 2. Look for common target column names
+        common_targets = ['target', 'label', 'class', 'y', 'outcome', 'result', 'category']
+        for target_name in common_targets:
+            for col in columns:
+                if target_name in col.lower():
+                    if df[col].nunique() < 20:
+                        return col
+
+        # 3. Check for keywords indicating column
+        patterns = [
+            r"balance\s+(?:the\s+)?['\"]?(\w+)['\"]?",
+            r"target\s+(?:column\s+)?(?:is\s+)?['\"]?(\w+)['\"]?",
+            r"column\s+['\"]?(\w+)['\"]?",
+        ]
+        for pattern in patterns:
+            match = re.search(pattern, spec_lower)
+            if match:
+                col_name = match.group(1)
+                # Find matching column (case-insensitive)
+                for col in columns:
+                    if col.lower() == col_name.lower():
+                        return col
+
+        # 4. Last resort: find last categorical column (often the target)
+        for col in reversed(columns):
+            if df[col].nunique() < 20 and df[col].nunique() > 1:
+                return col
+
+        return None
+
+    def _guess_target_from_spec(self, user_specification: str) -> str:
+        """Extract column name from specification when we can't load data."""
+        patterns = [
+            r"balance\s+(?:the\s+)?['\"]?(\w+)['\"]?",
+            r"target\s+(?:column\s+)?(?:is\s+)?['\"]?(\w+)['\"]?",
+            r"column\s+['\"]?(\w+)['\"]?"
+        ]
+        for pattern in patterns:
+            match = re.search(pattern, user_specification.lower())
+            if match:
+                return match.group(1)
+        return "target"  # Default fallback
+
+    def _determine_strategy(
+        self,
+        user_specification: str,
+        imbalance_ratio: float,
+        n_rows: int,
+        df: pd.DataFrame
+    ) -> str:
+        """Determine best balancing strategy based on user preferences and data."""
+        spec_lower = user_specification.lower()
+
+        # 1. Check for explicit strategy preference
+        if "smote" in spec_lower:
+            return "smote"
+        elif "undersample" in spec_lower:
+            return "simple_undersample"
+        elif "tabudiff" in spec_lower or "synthetic" in spec_lower or "deep" in spec_lower:
+            return "tabudiff"
+        elif "hybrid" in spec_lower:
+            return "hybrid"
+        elif "oversample" in spec_lower or "simple" in spec_lower:
+            return "simple_oversample"
+
+        # 2. Check for quality preferences
+        if "best" in spec_lower or "quality" in spec_lower or "accurate" in spec_lower:
+            if n_rows > 500:
+                return "tabudiff"
+            else:
+                return "smote"
+        elif "fast" in spec_lower or "quick" in spec_lower:
+            return "simple_oversample"
+
+        # 3. Auto-decide based on data characteristics
+        numeric_cols = df.select_dtypes(include=['number']).columns
+        numeric_ratio = len(numeric_cols) / len(df.columns) if len(df.columns) > 0 else 0
+
+        if n_rows < 500:
+            return "simple_oversample"
+        elif imbalance_ratio > 10:
+            if numeric_ratio > 0.7:
+                return "smote"
+            else:
+                return "tabudiff"
+        elif imbalance_ratio > 3:
+            return "hybrid"
+        else:
+            return "simple_oversample"

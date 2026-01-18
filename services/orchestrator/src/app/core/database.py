@@ -10,9 +10,18 @@ load_dotenv(dotenv_path=env_path)
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker
 
-POSTGRES_URL = os.getenv("POSTGRES_URL", "postgresql://user:password@localhost:5432/genuity_metadata")
+# Support both SQLite (default for beta) and PostgreSQL
+DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./data/vulpix.db")
 
-engine = create_engine(POSTGRES_URL)
+# SQLite needs check_same_thread=False for FastAPI async
+connect_args = {}
+if "sqlite" in DATABASE_URL:
+    connect_args = {"check_same_thread": False}
+    # Ensure data directory exists for SQLite
+    data_dir = Path("./data")
+    data_dir.mkdir(exist_ok=True)
+
+engine = create_engine(DATABASE_URL, connect_args=connect_args)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 Base = declarative_base()
@@ -23,4 +32,3 @@ def get_db():
         yield db
     finally:
         db.close()
-
