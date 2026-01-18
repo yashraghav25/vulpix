@@ -56,7 +56,9 @@ async def create_visualization(
             artifact_url=result["artifact_url"],
             chart_type=result["chart_type"],
             columns_used=result["columns_used"],
-            message=result["message"]
+            message=result["message"],
+            summary=result.get("summary", result["message"]),
+            trace=result.get("trace", [])
         )
         
     except ValueError as e:

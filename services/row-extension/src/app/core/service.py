@@ -22,12 +22,53 @@ class RowExtensionService:
     def __init__(self):
         pass
 
+    # === GOLD STANDARD HELPERS ===
+    
+    def _request_with_retry(self, method, url, **kwargs):
+        """Execute HTTP request with simple retry logic (3 retries)"""
+        import time
+        from requests.exceptions import RequestException
+        for attempt in range(3):
+            try:
+                response = requests.request(method, url, **kwargs)
+                response.raise_for_status()
+                return response
+            except RequestException as e:
+                if attempt == 2:
+                    raise e
+                logger.warning(f"Request failed (attempt {attempt+1}/3): {e}. Retrying...")
+                time.sleep(1)
+    
+    def _truncate_context(self, text: str, max_len: int = 500) -> str:
+        """Context Truncation: Prevent token overflow in LLM calls."""
+        if len(text) > max_len:
+            return text[:max_len - 3] + "..."
+        return text
+    
+    def _generate_summary(self, trace: list, context: str) -> str:
+        """Generate LLM summary of operation"""
+        try:
+            from .tool_agent import get_llm
+            llm = get_llm()
+            if not llm:
+                return f"Row Extension: {context}"
+            
+            trace_str = self._truncate_context(str(trace), 1000)
+            prompt = f"""Summarize this row extension operation.
+Trace: {trace_str}
+Context: {context}
+Output concise professional sentence."""
+            response = llm.invoke(prompt)
+            import re
+            return re.sub(r'^[\"\'\s]+|[\"\'\s]+$', '', response.content.strip())
+        except Exception:
+            return f"Row Extension: {context}"
+
     def _download_dataset(self, dataset_url: str) -> pd.DataFrame:
-        """Download dataset from GCS signed URL"""
+        """Download dataset from GCS signed URL with retry"""
         try:
             logger.info("Downloading dataset from GCS URL")
-            response = requests.get(dataset_url, timeout=120)
-            response.raise_for_status()
+            response = self._request_with_retry("GET", dataset_url, timeout=120)
             return pd.read_csv(io.StringIO(response.text))
         except Exception as e:
             raise ValueError(f"Failed to download dataset: {e}")
@@ -37,7 +78,8 @@ class RowExtensionService:
         dataset_url: str,
         user_id: str,
         target_size: Optional[int] = None,
-        method: str = 'bootstrap',
+        method: str = 'generator',
+        generator_type: str = 'tvae',  # LLM decides: tvae, ctgan, tabudiff, copula
         noise_level: float = 0.1
     ) -> Dict[str, Any]:
         """
@@ -48,55 +90,119 @@ class RowExtensionService:
         - bootstrap: Resample with replacement
         - noise: Bootstrap + Gaussian noise on numeric columns
         - hybrid: Bootstrap with noise injection
-        - generator: Use Genuity generative model (if available)
+        - generator: Use Genuity generative model (PREFERRED)
+        
+        Generator Types (LLM decides based on dataset):
+        - tvae: Best for small datasets, mixed types
+        - ctgan: Best quality, complex distributions
+        - tabudiff: Diffusion models, high fidelity
+        - copula: Fast, good for large datasets
         
         Returns dataset_id and dataset_url for orchestrator.
         """
-        if method not in self.METHODS:
-            raise ValueError(f"Invalid method: {method}. Use one of {self.METHODS}")
+        trace = []
         
-        # 1. Download dataset
-        df = self._download_dataset(dataset_url)
-        original_size = len(df)
-        logger.info(f"Loaded dataset: {original_size} rows, {len(df.columns)} columns")
-        
-        # 2. Determine target size
-        if target_size is None:
-            target_size = original_size * 2  # Default: double the dataset
-        
-        if target_size <= original_size:
-            raise ValueError(f"Target size ({target_size}) must be > original size ({original_size})")
-        
-        # 3. Identify numeric columns for noise methods
-        numeric_cols = df.select_dtypes(include=[np.number]).columns.tolist()
-        
-        # 4. Extend dataset
-        if method == 'bootstrap':
-            extended_df = self._bootstrap(df, target_size)
-        elif method == 'noise':
-            extended_df = self._noise_augmentation(df, target_size, noise_level, numeric_cols)
-        elif method == 'hybrid':
-            bootstrapped = self._bootstrap(df, target_size)
-            extended_df = self._add_noise_to_df(bootstrapped, noise_level, numeric_cols)
-        elif method == 'generator':
-            extended_df = self._generator_extension(df, target_size)
-        else:
-            extended_df = self._bootstrap(df, target_size)
-        
-        extended_size = len(extended_df)
-        rows_added = extended_size - original_size
-        
-        logger.info(f"Extended from {original_size} to {extended_size} rows using {method}")
-        
-        # 5. Upload to Data Service
-        return self._upload_result(
-            df=extended_df,
-            user_id=user_id,
-            method=method,
-            original_size=original_size,
-            extended_size=extended_size,
-            rows_added=rows_added
-        )
+        try:
+            # Validate method
+            if method not in self.METHODS:
+                trace.append(f"Invalid method '{method}', defaulting to bootstrap")
+                method = 'bootstrap'
+            
+            # 1. Download dataset
+            trace.append("Downloading dataset...")
+            df = self._download_dataset(dataset_url)
+            original_size = len(df)
+            logger.info(f"Loaded dataset: {original_size} rows, {len(df.columns)} columns")
+            trace.append(f"Loaded {original_size} rows, {len(df.columns)} columns")
+            
+            # --- SANITIZATION BLOCK ---
+            MAX_ROWS = 500_000
+            if original_size > MAX_ROWS:
+                msg = f"Dataset large ({original_size}). Sampling to {MAX_ROWS}."
+                logger.warning(msg)
+                trace.append(msg)
+                df = df.sample(n=MAX_ROWS, random_state=42)
+                original_size = len(df)
+            
+            # Drop empty columns
+            original_cols = len(df.columns)
+            df.dropna(axis=1, how='all', inplace=True)
+            if len(df.columns) < original_cols:
+                trace.append(f"Dropped {original_cols - len(df.columns)} empty columns")
+            
+            # 2. Determine target size
+            if target_size is None:
+                target_size = original_size * 2  # Default: double the dataset
+            
+            # --- PERFORMANCE CAPS ---
+            MAX_TARGET = 1_000_000
+            if target_size > MAX_TARGET:
+                trace.append(f"Target size {target_size} exceeds limit. Capping to {MAX_TARGET}.")
+                target_size = MAX_TARGET
+            
+            if target_size <= original_size:
+                trace.append(f"Target size ({target_size}) <= original ({original_size}). Returning original.")
+                result = self._upload_result(df, user_id, 'none', original_size, original_size, 0)
+                result["trace"] = trace
+                result["summary"] = self._generate_summary(trace, "No extension needed")
+                return result
+            
+            rows_needed = target_size - original_size
+            trace.append(f"Need to generate {rows_needed} additional rows")
+            
+            # 3. Identify numeric columns for noise methods
+            numeric_cols = df.select_dtypes(include=[np.number]).columns.tolist()
+            
+            # 4. Extend dataset with safe fallback
+            try:
+                if method == 'generator':
+                    trace.append(f"Using Genuity generator ({generator_type})...")
+                    extended_df = self._generator_extension(df, target_size, generator_type, trace)
+                elif method == 'bootstrap':
+                    trace.append("Using bootstrap resampling...")
+                    extended_df = self._bootstrap(df, target_size)
+                elif method == 'noise':
+                    trace.append("Using noise augmentation...")
+                    extended_df = self._noise_augmentation(df, target_size, noise_level, numeric_cols)
+                elif method == 'hybrid':
+                    trace.append("Using hybrid method...")
+                    bootstrapped = self._bootstrap(df, target_size)
+                    extended_df = self._add_noise_to_df(bootstrapped, noise_level, numeric_cols)
+                else:
+                    extended_df = self._bootstrap(df, target_size)
+            except Exception as e:
+                logger.warning(f"Method {method} failed: {e}. Falling back to bootstrap.")
+                trace.append(f"Method {method} failed, falling back to bootstrap")
+                extended_df = self._bootstrap(df, target_size)
+                method = 'bootstrap (fallback)'
+            
+            extended_size = len(extended_df)
+            rows_added = extended_size - original_size
+            
+            trace.append(f"Extended to {extended_size} rows (+{rows_added})")
+            logger.info(f"Extended from {original_size} to {extended_size} rows using {method}")
+            
+            # 5. Upload to Data Service
+            result = self._upload_result(
+                df=extended_df,
+                user_id=user_id,
+                method=method,
+                original_size=original_size,
+                extended_size=extended_size,
+                rows_added=rows_added
+            )
+            
+            summary = self._generate_summary(trace, f"Extended {original_size} → {extended_size} rows using {method}")
+            result["summary"] = summary
+            result["trace"] = trace
+            result["generator_type"] = generator_type if method == 'generator' else None
+            
+            return result
+            
+        except Exception as e:
+            logger.error(f"Extension failed: {e}")
+            trace.append(f"Error: {e}")
+            raise ValueError(f"Extension failed: {e}")
 
     def _bootstrap(self, df: pd.DataFrame, target_size: int) -> pd.DataFrame:
         """Simple bootstrapping - resample with replacement"""
@@ -131,8 +237,19 @@ class RowExtensionService:
         
         return df_noisy
 
-    def _generator_extension(self, df: pd.DataFrame, target_size: int) -> pd.DataFrame:
-        """Extend using Genuity generative model"""
+    def _generator_extension(self, df: pd.DataFrame, target_size: int, generator_type: str = 'tvae', trace: list = None) -> pd.DataFrame:
+        """
+        Extend using Genuity generative models.
+        
+        Generator Types (LLM decides based on dataset characteristics):
+        - tvae: Best for small datasets, mixed types, accepts raw DataFrame
+        - ctgan: Best quality, complex distributions
+        - tabudiff: Diffusion models, high fidelity
+        - copula: Fast, good for large datasets
+        """
+        if trace is None:
+            trace = []
+        
         try:
             import genuity
             
@@ -141,44 +258,153 @@ class RowExtensionService:
             if key:
                 genuity.activate_license(key)
             
-            # Preprocess
-            preprocessor = genuity.TabularPreprocessor(verbose=False)
-            result = preprocessor.fit_transform(df)
-            preprocessed_df = result.get('preprocessed', df)
-            
-            # Train simple generator (Copula for speed)
-            model = genuity.CopulaAPI(verbose=False)
-            
-            # Identify continuous columns
-            numeric_cols = df.select_dtypes(include=[np.number]).columns.tolist()
-            model.fit(preprocessed_df.values, continuous_columns=list(range(len(numeric_cols))))
-            
-            # Generate needed rows
             num_needed = target_size - len(df)
-            if num_needed > 0:
-                synthetic_data = model.generate(num_needed)
-                
-                if isinstance(synthetic_data, np.ndarray):
-                    synthetic_df = pd.DataFrame(synthetic_data, columns=preprocessed_df.columns)
-                else:
-                    synthetic_df = synthetic_data
-                
-                # Postprocess
-                postprocessor = genuity.TabularPostprocessor(preprocessor_object=preprocessor)
-                try:
-                    final_synthetic = postprocessor.inverse_transform_modified_data(synthetic_df)
-                except AttributeError:
-                    final_synthetic = postprocessor.inverse_transform(synthetic_df)
-                
-                extended_df = pd.concat([df, final_synthetic], ignore_index=True)
+            if num_needed <= 0:
+                return df
+            
+            trace.append(f"Dataset size: {len(df)} rows, generating {num_needed} synthetic rows")
+            trace.append(f"Using generator: {generator_type}")
+            
+            # === GENERATOR SELECTION (LLM-DECIDED) ===
+            generator_type = generator_type.lower().strip()
+            
+            if generator_type == 'tvae':
+                synthetic_df = self._generate_with_tvae(df, num_needed, trace)
+            elif generator_type == 'ctgan':
+                synthetic_df = self._generate_with_ctgan(df, num_needed, trace)
+            elif generator_type == 'tabudiff':
+                synthetic_df = self._generate_with_tabudiff(df, num_needed, trace)
+            elif generator_type == 'copula':
+                synthetic_df = self._generate_with_copula(df, num_needed, trace)
             else:
-                extended_df = df
-                
+                # Fallback to TVAE (safest)
+                trace.append(f"Unknown generator_type '{generator_type}', using TVAE")
+                synthetic_df = self._generate_with_tvae(df, num_needed, trace)
+            
+            # Concat with original
+            extended_df = pd.concat([df, synthetic_df], ignore_index=True)
+            trace.append(f"Final extended size: {len(extended_df)}")
+            
             return extended_df
             
         except Exception as e:
-            logger.warning(f"Generator extension failed: {e}, falling back to bootstrap")
+            logger.warning(f"Generator extension failed: {e}")
+            trace.append(f"Generator failed: {e}. Falling back to bootstrap.")
             return self._bootstrap(df, target_size)
+    
+    def _generate_with_tvae(self, df: pd.DataFrame, n_samples: int, trace: list) -> pd.DataFrame:
+        """Generate using TVAE - accepts raw DataFrame directly"""
+        from genuity.core_generator import TVAEAPI
+        
+        model = TVAEAPI()
+        model.fit(
+            df,
+            epochs=500,                  # Good for small datasets
+            batch_size=min(100, len(df)) # Adaptive batch size
+        )
+        synthetic = model.generate(n_samples)
+        trace.append(f"TVAE generated {len(synthetic)} rows")
+        return synthetic
+    
+    def _generate_with_ctgan(self, df: pd.DataFrame, n_samples: int, trace: list) -> pd.DataFrame:
+        """Generate using CTGAN - needs preprocessed numpy with indices"""
+        from genuity.data_processor import TabularPreprocessor, TabularPostprocessor
+        from genuity.core_generator import CTGANAPI
+        
+        # Preprocess
+        preprocessor = TabularPreprocessor(verbose=False)
+        result = preprocessor.fit_transform(df)
+        train_data = result['preprocessed'].values
+        output_info = preprocessor.get_output_info()
+        
+        # Calculate indices
+        n_features = train_data.shape[1]
+        cat_indices = []
+        for info in output_info:
+            cat_indices.extend(range(info['start_idx'], info['end_idx']))
+        cont_indices = [i for i in range(n_features) if i not in cat_indices]
+        
+        # Train
+        model = CTGANAPI()
+        model.fit(
+            data=train_data,
+            continuous_cols=cont_indices,
+            categorical_cols=cat_indices,
+            epochs=1000,               # High epochs for best quality
+            output_info=output_info
+        )
+        
+        # Generate
+        synthetic_data = model.generate(n_samples)
+        synthetic_df = pd.DataFrame(synthetic_data, columns=result['preprocessed'].columns)
+        
+        # Postprocess
+        postprocessor = TabularPostprocessor(preprocessor_object=preprocessor)
+        final = postprocessor.inverse_transform_modified_data(synthetic_df)
+        trace.append(f"CTGAN generated {len(final)} rows")
+        return final
+    
+    def _generate_with_tabudiff(self, df: pd.DataFrame, n_samples: int, trace: list) -> pd.DataFrame:
+        """Generate using TabuDiff - needs preprocessed values"""
+        from genuity.data_processor import TabularPreprocessor, TabularPostprocessor
+        from genuity.core_generator import TabuDiffBasicAPI
+        
+        # Preprocess
+        preprocessor = TabularPreprocessor(verbose=False)
+        result = preprocessor.fit_transform(df)
+        train_data = result['preprocessed'].values
+        
+        # Train
+        model = TabuDiffBasicAPI()
+        model.fit(train_data)
+        
+        # Generate
+        synthetic_data = model.generate_dataframe(num_samples=n_samples)
+        synthetic_df = pd.DataFrame(synthetic_data.values, columns=result['preprocessed'].columns)
+        
+        # Postprocess
+        postprocessor = TabularPostprocessor(preprocessor_object=preprocessor)
+        final = postprocessor.inverse_transform_modified_data(synthetic_df)
+        trace.append(f"TabuDiff generated {len(final)} rows")
+        return final
+    
+    def _generate_with_copula(self, df: pd.DataFrame, n_samples: int, trace: list) -> pd.DataFrame:
+        """Generate using Copula - fastest, needs indices and pretransformed=True"""
+        from genuity.data_processor import TabularPreprocessor, TabularPostprocessor
+        from genuity.core_generator import CopulaAPI
+        
+        # Preprocess
+        preprocessor = TabularPreprocessor(verbose=False)
+        result = preprocessor.fit_transform(df)
+        train_data = result['preprocessed'].values
+        output_info = preprocessor.get_output_info()
+        
+        # Calculate indices
+        n_features = train_data.shape[1]
+        cat_indices = []
+        for info in output_info:
+            cat_indices.extend(range(info['start_idx'], info['end_idx']))
+        cont_indices = [i for i in range(n_features) if i not in cat_indices]
+        
+        # Train
+        model = CopulaAPI()
+        model.fit(
+            data=train_data,
+            continuous_cols=cont_indices,
+            categorical_cols=cat_indices,
+            pretransformed=True,       # Data is already preprocessed
+            output_info=output_info
+        )
+        
+        # Generate
+        synthetic_data = model.generate(n_samples)
+        synthetic_df = pd.DataFrame(synthetic_data, columns=result['preprocessed'].columns)
+        
+        # Postprocess
+        postprocessor = TabularPostprocessor(preprocessor_object=preprocessor)
+        final = postprocessor.inverse_transform_modified_data(synthetic_df)
+        trace.append(f"Copula generated {len(final)} rows")
+        return final
 
     def _upload_result(
         self,
@@ -189,11 +415,12 @@ class RowExtensionService:
         extended_size: int,
         rows_added: int
     ) -> Dict[str, Any]:
-        """Upload result to Data Service"""
+        """Upload result to Data Service with retry"""
         csv_data = df.to_csv(index=False)
         
         try:
-            response = requests.post(
+            response = self._request_with_retry(
+                "POST",
                 f"{DATA_SERVICE_URL}/upload",
                 data={
                     "user_id": user_id,
@@ -202,7 +429,6 @@ class RowExtensionService:
                 },
                 timeout=120
             )
-            response.raise_for_status()
             result = response.json()
             
             logger.info(f"Uploaded extended dataset: {result['dataset_id']}")
@@ -220,3 +446,4 @@ class RowExtensionService:
         except requests.exceptions.RequestException as e:
             logger.error(f"Failed to upload result: {e}")
             raise ValueError(f"Failed to upload result: {e}")
+

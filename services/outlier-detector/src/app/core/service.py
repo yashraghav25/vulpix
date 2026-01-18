@@ -23,12 +23,53 @@ class OutlierService:
     def __init__(self):
         pass
 
+    # === GOLD STANDARD HELPERS ===
+    
+    def _request_with_retry(self, method, url, **kwargs):
+        """Execute HTTP request with simple retry logic (3 retries)"""
+        import time
+        from requests.exceptions import RequestException
+        for attempt in range(3):
+            try:
+                response = requests.request(method, url, **kwargs)
+                response.raise_for_status()
+                return response
+            except RequestException as e:
+                if attempt == 2:
+                    raise e
+                logger.warning(f"Request failed (attempt {attempt+1}/3): {e}. Retrying...")
+                time.sleep(1)
+    
+    def _truncate_context(self, text: str, max_len: int = 500) -> str:
+        """Context Truncation: Prevent token overflow in LLM calls."""
+        if len(text) > max_len:
+            return text[:max_len - 3] + "..."
+        return text
+    
+    def _generate_summary(self, trace: list, context: str) -> str:
+        """Generate LLM summary of operation"""
+        try:
+            from .tool_agent import get_llm
+            llm = get_llm()
+            if not llm:
+                return f"Operation complete: {context}"
+            
+            trace_str = self._truncate_context(str(trace), 1000)
+            prompt = f"""Summarize this outlier detection operation.
+Trace: {trace_str}
+Context: {context}
+Output concise professional sentence."""
+            response = llm.invoke(prompt)
+            import re
+            return re.sub(r'^[\"\'\s]+|[\"\'\s]+$', '', response.content.strip())
+        except Exception:
+            return f"Operation complete: {context}"
+
     def _download_dataset(self, dataset_url: str) -> pd.DataFrame:
-        """Download dataset from GCS signed URL"""
+        """Download dataset from GCS signed URL with retry"""
         try:
             logger.info("Downloading dataset from GCS URL")
-            response = requests.get(dataset_url, timeout=120)
-            response.raise_for_status()
+            response = self._request_with_retry("GET", dataset_url, timeout=120)
             return pd.read_csv(io.StringIO(response.text))
         except Exception as e:
             raise ValueError(f"Failed to download dataset: {e}")
@@ -58,58 +99,121 @@ class OutlierService:
         
         Returns dataset_id and dataset_url for orchestrator.
         """
-        # 1. Download dataset
-        df = self._download_dataset(dataset_url)
-        logger.info(f"Loaded dataset: {len(df)} rows, {len(df.columns)} columns")
+        trace = []
         
-        # 2. Select numeric columns
-        if columns:
-            numeric_cols = [c for c in columns if c in df.columns and pd.api.types.is_numeric_dtype(df[c])]
-        else:
-            numeric_cols = df.select_dtypes(include=[np.number]).columns.tolist()
-        
-        if not numeric_cols:
-            raise ValueError("No numeric columns found for outlier detection")
-        
-        logger.info(f"Analyzing {len(numeric_cols)} numeric columns: {numeric_cols}")
-        
-        # 3. Detect outliers
-        outlier_mask = pd.DataFrame(False, index=df.index, columns=numeric_cols)
-        
-        for col in numeric_cols:
-            col_data = df[col].dropna()
+        try:
+            # 1. Download dataset
+            trace.append(f"Downloading dataset from {dataset_url[:50]}...")
+            df = self._download_dataset(dataset_url)
+            initial_rows = len(df)
+            logger.info(f"Loaded dataset: {initial_rows} rows, {len(df.columns)} columns")
+            trace.append(f"Loaded {initial_rows} rows, {len(df.columns)} columns")
             
-            if method == "iqr":
-                outlier_mask[col] = self._detect_iqr(df[col], threshold)
-            elif method == "zscore":
-                outlier_mask[col] = self._detect_zscore(df[col], threshold if threshold else 3.0)
-            elif method == "isolation_forest":
-                outlier_mask[col] = self._detect_isolation_forest(df[col])
+            # --- SANITIZATION BLOCK ---
+            # Memory Guard
+            MAX_ROWS = 1_000_000
+            if initial_rows > MAX_ROWS:
+                msg = f"Dataset large ({initial_rows}). May be slow."
+                logger.warning(msg)
+                trace.append(msg)
+            
+            # Drop empty columns
+            original_cols = len(df.columns)
+            df.dropna(axis=1, how='all', inplace=True)
+            if len(df.columns) < original_cols:
+                trace.append(f"Dropped {original_cols - len(df.columns)} empty columns")
+            
+            # --- PERFORMANCE CAPS ---
+            # Downgrade isolation_forest for large datasets
+            if initial_rows > 50_000 and method == "isolation_forest":
+                method = "iqr"
+                trace.append("Performance: Downgraded isolation_forest to IQR (>50k rows)")
+                logger.warning("Downgrading isolation_forest to IQR for large dataset")
+            
+            # Validate method
+            if method not in self.METHODS:
+                trace.append(f"Unknown method '{method}', defaulting to IQR")
+                method = "iqr"
+            
+            # Validate action
+            if action not in self.ACTIONS:
+                trace.append(f"Unknown action '{action}', defaulting to flag")
+                action = "flag"
+            
+            # 2. Select numeric columns
+            if columns:
+                numeric_cols = [c for c in columns if c in df.columns and pd.api.types.is_numeric_dtype(df[c])]
+                missing = [c for c in columns if c not in df.columns]
+                if missing:
+                    trace.append(f"Requested columns not found: {missing}")
             else:
-                # Default to IQR
-                outlier_mask[col] = self._detect_iqr(df[col], threshold)
-        
-        # 4. Combine outlier flags
-        is_outlier = outlier_mask.any(axis=1)
-        outlier_count = int(is_outlier.sum())
-        outliers_by_column = outlier_mask.sum().to_dict()
-        outliers_by_column = {k: int(v) for k, v in outliers_by_column.items()}
-        
-        logger.info(f"Found {outlier_count} outliers using {method} method")
-        
-        # 5. Apply action
-        result_df, action_taken = self._apply_action(df, is_outlier, outlier_mask, action, numeric_cols)
-        
-        # 6. Upload to Data Service
-        return self._upload_result(
-            df=result_df,
-            user_id=user_id,
-            method=method,
-            outlier_count=outlier_count,
-            total_rows=len(df),
-            outliers_by_column=outliers_by_column,
-            action_taken=action_taken
-        )
+                numeric_cols = df.select_dtypes(include=[np.number]).columns.tolist()
+            
+            if not numeric_cols:
+                trace.append("No numeric columns found")
+                raise ValueError("No numeric columns found for outlier detection")
+            
+            trace.append(f"Analyzing {len(numeric_cols)} numeric columns")
+            logger.info(f"Analyzing {len(numeric_cols)} numeric columns: {numeric_cols}")
+            
+            # 3. Detect outliers with safe fallback
+            outlier_mask = pd.DataFrame(False, index=df.index, columns=numeric_cols)
+            
+            for col in numeric_cols:
+                try:
+                    if method == "iqr":
+                        outlier_mask[col] = self._detect_iqr(df[col], threshold)
+                    elif method == "zscore":
+                        outlier_mask[col] = self._detect_zscore(df[col], threshold if threshold else 3.0)
+                    elif method == "isolation_forest":
+                        outlier_mask[col] = self._detect_isolation_forest(df[col])
+                    else:
+                        outlier_mask[col] = self._detect_iqr(df[col], threshold)
+                except Exception as e:
+                    # Safe fallback: if any method fails, use IQR
+                    logger.warning(f"Detection failed for column {col}: {e}. Using IQR fallback.")
+                    trace.append(f"Fallback to IQR for column {col}")
+                    try:
+                        outlier_mask[col] = self._detect_iqr(df[col], 1.5)
+                    except:
+                        outlier_mask[col] = False  # Ultimate fallback: no outliers
+            
+            # 4. Combine outlier flags
+            is_outlier = outlier_mask.any(axis=1)
+            outlier_count = int(is_outlier.sum())
+            outliers_by_column = outlier_mask.sum().to_dict()
+            outliers_by_column = {k: int(v) for k, v in outliers_by_column.items()}
+            
+            outlier_pct = round((outlier_count / initial_rows) * 100, 2) if initial_rows > 0 else 0
+            trace.append(f"Found {outlier_count} outliers ({outlier_pct}%) using {method}")
+            logger.info(f"Found {outlier_count} outliers using {method} method")
+            
+            # 5. Apply action
+            result_df, action_taken = self._apply_action(df, is_outlier, outlier_mask, action, numeric_cols)
+            trace.append(action_taken)
+            
+            # 6. Upload to Data Service
+            result = self._upload_result(
+                df=result_df,
+                user_id=user_id,
+                method=method,
+                outlier_count=outlier_count,
+                total_rows=initial_rows,
+                outliers_by_column=outliers_by_column,
+                action_taken=action_taken
+            )
+            
+            # Generate summary
+            summary = self._generate_summary(trace, f"{method.upper()} on {initial_rows} rows, {outlier_count} outliers")
+            result["summary"] = summary
+            result["trace"] = trace
+            
+            return result
+            
+        except Exception as e:
+            logger.error(f"Outlier detection failed: {e}")
+            trace.append(f"Error: {e}")
+            raise ValueError(f"Outlier detection failed: {e}")
 
     def _detect_iqr(self, series: pd.Series, multiplier: float = 1.5) -> pd.Series:
         """Detect outliers using IQR method"""
@@ -194,7 +298,8 @@ class OutlierService:
         csv_data = df.to_csv(index=False)
         
         try:
-            response = requests.post(
+            response = self._request_with_retry(
+                "POST",
                 f"{DATA_SERVICE_URL}/upload",
                 data={
                     "user_id": user_id,
@@ -203,7 +308,6 @@ class OutlierService:
                 },
                 timeout=120
             )
-            response.raise_for_status()
             result = response.json()
             
             logger.info(f"Uploaded processed dataset: {result['dataset_id']}")

@@ -33,16 +33,49 @@ class VisualizationService:
     ]
     
     def __init__(self):
-        """Initialize service with seaborn styling"""
+        """Initialize service with seaborn styling and LLM"""
         sns.set_style("whitegrid")
         sns.set_palette("husl")
+        self.llm = self._get_llm()
+
+    def _get_llm(self):
+        """Get LLM instance - supports OpenAI and Gemini"""
+        openai_key = os.getenv("OPENAI_API_KEY")
+        if openai_key:
+            try:
+                from langchain_openai import ChatOpenAI
+                return ChatOpenAI(model="gpt-4o-mini", openai_api_key=openai_key, temperature=0.3)
+            except ImportError:
+                return None
+        
+        gemini_key = os.getenv("GEMINI_API_KEY")
+        if gemini_key:
+            try:
+                from langchain_google_genai import ChatGoogleGenerativeAI
+                return ChatGoogleGenerativeAI(model="gemini-1.5-flash", google_api_key=gemini_key, temperature=0.3)
+            except ImportError:
+                return None
+        return None
+
+    def _request_with_retry(self, method, url, **kwargs):
+        """Execute HTTP request with simple retry logic (3 retries)"""
+        import time
+        for attempt in range(3):
+            try:
+                response = requests.request(method, url, **kwargs)
+                response.raise_for_status()
+                return response
+            except requests.exceptions.RequestException as e:
+                if attempt == 2:
+                    raise e
+                logger.warning(f"Request failed (attempt {attempt+1}/3): {e}. Retrying...")
+                time.sleep(1)
 
     def _download_dataset(self, dataset_url: str) -> pd.DataFrame:
-        """Download dataset from GCS signed URL"""
+        """Download dataset from GCS signed URL with retries"""
         try:
             logger.info("Downloading dataset from GCS URL")
-            response = requests.get(dataset_url, timeout=120)
-            response.raise_for_status()
+            response = self._request_with_retry("GET", dataset_url, timeout=120)
             return pd.read_csv(io.StringIO(response.text))
         except Exception as e:
             raise ValueError(f"Failed to download dataset: {e}")
@@ -58,52 +91,121 @@ class VisualizationService:
         """
         Create visualization for dataset.
         Downloads from GCS URL, creates chart, uploads to Data Service.
-        
-        Returns artifact_id and artifact_url for orchestrator.
         """
+        trace = []
+        
+        # --- SANITIZATION & SAFETY (Early) ---
+        # 1. Validate Chart Type (Path Traversal/Injection Protection)
+        import re
+        if chart_type and not re.match(r'^[a-z0-9_]+$', chart_type):
+            trace.append(f"Invalid characters in chart_type '{chart_type}'. Reverting to 'auto'.")
+            chart_type = 'auto'
+
         if chart_type not in self.CHART_TYPES:
             raise ValueError(f"Invalid chart_type: {chart_type}. Valid: {self.CHART_TYPES}")
         
         config = config or {}
         
-        # 1. Download dataset
-        df = self._download_dataset(dataset_url)
-        logger.info(f"Loaded dataset: {len(df)} rows, {len(df.columns)} columns")
-        
-        # 2. Select columns
-        if columns:
-            valid_columns = [c for c in columns if c in df.columns]
-            if valid_columns:
-                df = df[valid_columns]
-        
-        columns_used = list(df.columns)
-        
-        # 3. Auto-select chart type if needed
-        if chart_type == 'auto':
-            chart_type = self._auto_select_chart_type(df, columns)
-        
-        # 4. Generate visualization
-        output_format = config.get('output_format', 'png')
-        interactive = config.get('interactive', False)
-        
-        if interactive:
-            fig = self._create_plotly_chart(df, chart_type, config)
-            viz_data = self._save_plotly_chart(fig, output_format)
-        else:
-            fig = self._create_matplotlib_chart(df, chart_type, config)
-            viz_data = self._save_matplotlib_chart(fig, output_format)
-        
-        # 5. Upload to Data Service /upload-artifact
-        filename = f"{chart_type}_chart.{output_format}"
-        result = self._upload_artifact(viz_data, user_id, filename, output_format)
-        
-        return {
-            "artifact_id": result["artifact_id"],
-            "artifact_url": result["artifact_url"],
-            "chart_type": chart_type,
-            "columns_used": columns_used,
-            "message": f"Created {chart_type} chart visualizing {len(columns_used)} column(s)"
-        }
+        try:
+            # 1. Download dataset
+            trace.append(f"Downloading dataset from {dataset_url}")
+            df = self._download_dataset(dataset_url)
+            
+            # 2. Infinite Value Handling (Replace inf with NaN before processing)
+            df.replace([np.inf, -np.inf], np.nan, inplace=True)
+            
+            logger.info(f"Loaded dataset: {len(df)} rows, {len(df.columns)} columns")
+            trace.append(f"Loaded {len(df)} rows")
+            
+            # 3. Memory Safety Check & Sampling
+            MAX_ROWS = 1_000_000
+            if len(df) > MAX_ROWS:
+                trace.append(f"Dataset too large ({len(df)} rows). Forcing sample of 50,000.")
+                df = df.sample(50000, random_state=42)
+            elif len(df) > 100_000:
+                # Time Series Safety: For line charts, random sampling destroys order. Use tail.
+                if chart_type == 'line' or 'date' in str(df.columns).lower():
+                    trace.append(f"Dataset large ({len(df)} rows). Using last 50,000 rows for Time Series safety.")
+                    df = df.tail(50000)
+                else:
+                    trace.append(f"Dataset large ({len(df)} rows). Sampling 50,000 for performance.")
+                    df = df.sample(50000, random_state=42)
+            
+            # 4. Drop entirely empty columns
+            df.dropna(axis=1, how='all', inplace=True)
+            
+            # 5. Select columns & Handle NaNs explicitly
+            if columns:
+                valid_columns = [c for c in columns if c in df.columns]
+                if valid_columns:
+                    df = df[valid_columns]
+                    trace.append(f"Selected columns: {valid_columns}")
+            
+            columns_used = list(df.columns)
+            
+            # Explicit NaN Dropping for chosen columns
+            original_len = len(df)
+            df.dropna(inplace=True)
+            dropped = original_len - len(df)
+            if dropped > 0:
+                trace.append(f"Dropped {dropped} rows containing missing values to rectify plot.")
+            
+            # 3. Auto-select chart type if needed
+            if chart_type == 'auto':
+                chart_type = self._auto_select_chart_type(df, columns)
+                trace.append(f"Auto-selected chart type: {chart_type}")
+            
+            # 4. Generate visualization
+            output_format = config.get('output_format', 'png')
+            interactive = config.get('interactive', False)
+            
+            trace.append(f"Generating {chart_type} chart (interactive={interactive})")
+            
+            if interactive:
+                fig = self._create_plotly_chart(df, chart_type, config)
+                viz_data = self._save_plotly_chart(fig, output_format)
+            else:
+                fig = self._create_matplotlib_chart(df, chart_type, config)
+                viz_data = self._save_matplotlib_chart(fig, output_format)
+            
+            # 5. Upload to Data Service /upload-artifact
+            filename = f"{chart_type}_chart.{output_format}"
+            result = self._upload_artifact(viz_data, user_id, filename, output_format)
+            
+            # 6. Generate Summary
+            summary = self._generate_summary(trace, chart_type, columns_used)
+            
+            return {
+                "artifact_id": result["artifact_id"],
+                "artifact_url": result["artifact_url"],
+                "chart_type": chart_type,
+                "columns_used": columns_used,
+                "message": f"Created {chart_type} chart visualizing {len(columns_used)} column(s)",
+                "summary": summary,
+                "trace": trace
+            }
+            
+        except Exception as e:
+            logger.error(f"Visualization failed: {e}")
+            trace.append(f"Error: {e}")
+            raise ValueError(f"Visualization failed: {e}")
+
+    def _generate_summary(self, trace: list, chart_type: str, columns: list) -> str:
+        """Generate logical summary of the visualization"""
+        try:
+            if self.llm:
+                col_str = ", ".join(columns[:5])
+                prompt = f"""Summarize this visualization operation.
+Action: Created {chart_type} chart for columns: {col_str}
+Trace: {chr(10).join(trace)}
+
+Output a concise summary (1 sentence). Start with "Created {chart_type} chart..."
+"""
+                response = self.llm.invoke(prompt)
+                return response.content.strip()
+            return f"Created {chart_type} chart for {len(columns)} columns."
+        except Exception:
+            return f"Created {chart_type} chart."
 
     def _upload_artifact(
         self,
@@ -112,7 +214,7 @@ class VisualizationService:
         filename: str,
         output_format: str
     ) -> Dict[str, Any]:
-        """Upload visualization to Data Service /upload-artifact"""
+        """Upload visualization to Data Service with retries"""
         content_type = self._get_content_type(output_format)
         
         try:
@@ -122,7 +224,8 @@ class VisualizationService:
                 tmp_path = tmp.name
             
             with open(tmp_path, 'rb') as f:
-                response = requests.post(
+                response = self._request_with_retry(
+                    "POST",
                     f"{DATA_SERVICE_URL}/upload-artifact",
                     data={
                         "user_id": user_id,
@@ -137,9 +240,7 @@ class VisualizationService:
             # Clean up temp file
             os.unlink(tmp_path)
             
-            response.raise_for_status()
             result = response.json()
-            
             logger.info(f"Uploaded visualization: {result['artifact_id']}")
             
             return {

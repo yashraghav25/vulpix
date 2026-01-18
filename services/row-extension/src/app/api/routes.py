@@ -41,7 +41,8 @@ async def extend_dataset(
         
         # Merge with request overrides
         target_size = request.target_size or decision.get("target_size")
-        method = request.method or decision.get("method", "bootstrap")
+        method = request.method or decision.get("method", "generator")
+        generator_type = request.generator_type or decision.get("generator_type", "tvae")
         noise_level = request.noise_level if request.noise_level is not None else decision.get("noise_level", 0.1)
         
         result = service.extend_dataset(
@@ -49,6 +50,7 @@ async def extend_dataset(
             user_id=request.user_id,
             target_size=target_size,
             method=method,
+            generator_type=generator_type,
             noise_level=noise_level
         )
         
@@ -59,6 +61,8 @@ async def extend_dataset(
             original_size=result["original_size"],
             extended_size=result["extended_size"],
             method_used=result["method_used"],
+            generator_type=result.get("generator_type", generator_type),
+            summary=result.get("summary", result["message"]),
             message=result["message"]
         )
         

@@ -11,6 +11,7 @@ class ExtendRequest(BaseModel):
     # Optional overrides
     target_size: Optional[int] = None  # Target total rows (must be > current)
     method: Optional[str] = None  # bootstrap, noise, hybrid, generator
+    generator_type: Optional[str] = None  # tvae, ctgan, tabudiff, copula (LLM decides)
     noise_level: Optional[float] = 0.1  # For noise methods
 
 
@@ -22,4 +23,7 @@ class ExtendResponse(BaseModel):
     original_size: int
     extended_size: int
     method_used: str
+    generator_type: Optional[str] = None  # Which generator was used
+    summary: Optional[str] = None  # LLM-generated summary (Gold Standard)
     message: str
+

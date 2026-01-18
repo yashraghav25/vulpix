@@ -23,12 +23,53 @@ class PrivacyEvaluatorService:
     def __init__(self):
         pass
 
+    # === GOLD STANDARD HELPERS ===
+    
+    def _request_with_retry(self, method, url, **kwargs):
+        """Execute HTTP request with simple retry logic (3 retries)"""
+        import time
+        from requests.exceptions import RequestException
+        for attempt in range(3):
+            try:
+                response = requests.request(method, url, **kwargs)
+                response.raise_for_status()
+                return response
+            except RequestException as e:
+                if attempt == 2:
+                    raise e
+                logger.warning(f"Request failed (attempt {attempt+1}/3): {e}. Retrying...")
+                time.sleep(1)
+    
+    def _truncate_context(self, text: str, max_len: int = 500) -> str:
+        """Context Truncation: Prevent token overflow in LLM calls."""
+        if len(text) > max_len:
+            return text[:max_len - 3] + "..."
+        return text
+    
+    def _generate_summary(self, trace: list, context: str) -> str:
+        """Generate LLM summary of operation"""
+        try:
+            from .tool_agent import get_llm
+            llm = get_llm()
+            if not llm:
+                return f"Privacy Evaluation: {context}"
+            
+            trace_str = self._truncate_context(str(trace), 1000)
+            prompt = f"""Summarize this privacy evaluation.
+Trace: {trace_str}
+Context: {context}
+Output concise professional sentence about privacy risk."""
+            response = llm.invoke(prompt)
+            import re
+            return re.sub(r'^[\"\'\s]+|[\"\'\s]+$', '', response.content.strip())
+        except Exception:
+            return f"Privacy Evaluation: {context}"
+
     def _download_dataset(self, dataset_url: str) -> pd.DataFrame:
-        """Download dataset from GCS signed URL"""
+        """Download dataset from GCS signed URL with retry"""
         try:
             logger.info("Downloading dataset from GCS URL")
-            response = requests.get(dataset_url, timeout=120)
-            response.raise_for_status()
+            response = self._request_with_retry("GET", dataset_url, timeout=120)
             return pd.read_csv(io.StringIO(response.text))
         except Exception as e:
             raise ValueError(f"Failed to download dataset: {e}")
@@ -48,64 +89,127 @@ class PrivacyEvaluatorService:
         
         Returns privacy score and risk level.
         """
-        # 1. Download datasets
-        real_df = self._download_dataset(real_dataset_url)
-        synthetic_df = self._download_dataset(synthetic_dataset_url)
+        trace = []
         
-        logger.info(f"Loaded real: {len(real_df)} rows, synthetic: {len(synthetic_df)} rows")
-        
-        # Get common numeric columns
-        common_cols = list(set(real_df.columns) & set(synthetic_df.columns))
-        numeric_cols = [c for c in common_cols if pd.api.types.is_numeric_dtype(real_df[c])]
-        
-        if not numeric_cols:
-            return self._fallback_response("No numeric columns for privacy analysis")
-        
-        # 2. Compute privacy metrics
-        metrics = {}
-        
-        # Nearest Neighbor Distance Ratio (NNDR)
-        # Measures how close synthetic records are to real records
-        nndr_score = self._compute_nndr(real_df[numeric_cols], synthetic_df[numeric_cols])
-        metrics['nndr_score'] = nndr_score
-        
-        # Membership Inference Risk
-        # Estimates vulnerability to membership inference attacks
-        membership_risk = self._compute_membership_risk(real_df[numeric_cols], synthetic_df[numeric_cols])
-        metrics['membership_inference_risk'] = membership_risk
-        
-        # Attribute Disclosure Risk
-        # Measures how much synthetic data reveals about real data attributes
-        attr_risk = self._compute_attribute_disclosure_risk(real_df[numeric_cols], synthetic_df[numeric_cols])
-        metrics['attribute_disclosure_risk'] = attr_risk
-        
-        # Distribution Overlap
-        dist_overlap = self._compute_distribution_overlap(real_df[numeric_cols], synthetic_df[numeric_cols])
-        metrics['distribution_overlap'] = dist_overlap
-        
-        # 3. Aggregate into privacy score
-        privacy_score = self._compute_aggregate_score(metrics)
-        
-        # 4. Determine risk level
-        if privacy_score < 0.3:
-            risk_level = 'low'
-            recommendation = 'Synthetic data has good privacy protection. Safe to share.'
-        elif privacy_score < 0.6:
-            risk_level = 'medium'
-            recommendation = 'Moderate privacy risk. Review sensitive columns before sharing.'
-        else:
-            risk_level = 'high'
-            recommendation = 'High privacy risk. Synthetic data is too similar to real data.'
-        
-        logger.info(f"Privacy evaluation: score={privacy_score:.3f}, risk={risk_level}")
-        
-        return {
-            'risk_level': risk_level,
-            'privacy_score': round(privacy_score, 4),
-            'recommendation': recommendation,
-            'metrics': metrics,
-            'message': f"Privacy score: {privacy_score:.4f} ({risk_level} risk)"
-        }
+        try:
+            # 1. Download datasets
+            trace.append("Downloading real dataset...")
+            real_df = self._download_dataset(real_dataset_url)
+            trace.append(f"Real data: {len(real_df)} rows, {len(real_df.columns)} columns")
+            
+            trace.append("Downloading synthetic dataset...")
+            synthetic_df = self._download_dataset(synthetic_dataset_url)
+            trace.append(f"Synthetic data: {len(synthetic_df)} rows, {len(synthetic_df.columns)} columns")
+            
+            logger.info(f"Loaded real: {len(real_df)} rows, synthetic: {len(synthetic_df)} rows")
+            
+            # --- SANITIZATION BLOCK ---
+            # Memory Guard
+            MAX_ROWS = 500_000
+            if len(real_df) > MAX_ROWS or len(synthetic_df) > MAX_ROWS:
+                msg = f"Large datasets. Sampling to {MAX_ROWS} rows for performance."
+                logger.warning(msg)
+                trace.append(msg)
+                if len(real_df) > MAX_ROWS:
+                    real_df = real_df.sample(n=MAX_ROWS, random_state=42)
+                if len(synthetic_df) > MAX_ROWS:
+                    synthetic_df = synthetic_df.sample(n=MAX_ROWS, random_state=42)
+            
+            # Drop empty columns from both
+            real_df.dropna(axis=1, how='all', inplace=True)
+            synthetic_df.dropna(axis=1, how='all', inplace=True)
+            
+            # Get common numeric columns
+            common_cols = list(set(real_df.columns) & set(synthetic_df.columns))
+            numeric_cols = [c for c in common_cols if pd.api.types.is_numeric_dtype(real_df[c])]
+            
+            if not numeric_cols:
+                trace.append("No numeric columns found")
+                result = self._fallback_response("No numeric columns for privacy analysis")
+                result["trace"] = trace
+                return result
+            
+            trace.append(f"Analyzing {len(numeric_cols)} common numeric columns")
+            
+            # 2. Compute privacy metrics with safe fallbacks
+            metrics = {}
+            
+            # Nearest Neighbor Distance Ratio (NNDR)
+            try:
+                nndr_score = self._compute_nndr(real_df[numeric_cols], synthetic_df[numeric_cols])
+                metrics['nndr_score'] = nndr_score
+                trace.append(f"NNDR Score: {nndr_score:.4f}")
+            except Exception as e:
+                logger.warning(f"NNDR failed: {e}")
+                metrics['nndr_score'] = 0.5
+                trace.append(f"NNDR computation failed, using default 0.5")
+            
+            # Membership Inference Risk
+            try:
+                membership_risk = self._compute_membership_risk(real_df[numeric_cols], synthetic_df[numeric_cols])
+                metrics['membership_inference_risk'] = membership_risk
+                trace.append(f"Membership Inference Risk: {membership_risk:.4f}")
+            except Exception as e:
+                logger.warning(f"Membership risk failed: {e}")
+                metrics['membership_inference_risk'] = 0.5
+                trace.append(f"Membership risk failed, using default 0.5")
+            
+            # Attribute Disclosure Risk
+            try:
+                attr_risk = self._compute_attribute_disclosure_risk(real_df[numeric_cols], synthetic_df[numeric_cols])
+                metrics['attribute_disclosure_risk'] = attr_risk
+                trace.append(f"Attribute Disclosure Risk: {attr_risk:.4f}")
+            except Exception as e:
+                logger.warning(f"Attribute disclosure failed: {e}")
+                metrics['attribute_disclosure_risk'] = 0.5
+                trace.append(f"Attribute disclosure failed, using default 0.5")
+            
+            # Distribution Overlap
+            try:
+                dist_overlap = self._compute_distribution_overlap(real_df[numeric_cols], synthetic_df[numeric_cols])
+                metrics['distribution_overlap'] = dist_overlap
+                trace.append(f"Distribution Overlap: {dist_overlap:.4f}")
+            except Exception as e:
+                logger.warning(f"Distribution overlap failed: {e}")
+                metrics['distribution_overlap'] = 0.5
+                trace.append(f"Distribution overlap failed, using default 0.5")
+            
+            # 3. Aggregate into privacy score
+            privacy_score = self._compute_aggregate_score(metrics)
+            
+            # 4. Determine risk level
+            if privacy_score < 0.3:
+                risk_level = 'low'
+                recommendation = 'Synthetic data has good privacy protection. Safe to share.'
+            elif privacy_score < 0.6:
+                risk_level = 'medium'
+                recommendation = 'Moderate privacy risk. Review sensitive columns before sharing.'
+            else:
+                risk_level = 'high'
+                recommendation = 'High privacy risk. Synthetic data is too similar to real data.'
+            
+            trace.append(f"Final Privacy Score: {privacy_score:.4f} ({risk_level} risk)")
+            logger.info(f"Privacy evaluation: score={privacy_score:.3f}, risk={risk_level}")
+            
+            # Generate summary
+            summary = self._generate_summary(trace, f"Privacy Score: {privacy_score:.4f} ({risk_level} risk)")
+            
+            return {
+                'risk_level': risk_level,
+                'privacy_score': round(privacy_score, 4),
+                'recommendation': recommendation,
+                'metrics': metrics,
+                'message': f"Privacy score: {privacy_score:.4f} ({risk_level} risk)",
+                'summary': summary,
+                'trace': trace
+            }
+            
+        except Exception as e:
+            logger.error(f"Privacy evaluation failed: {e}")
+            trace.append(f"Error: {e}")
+            result = self._fallback_response(f"Privacy evaluation failed: {e}")
+            result["trace"] = trace
+            return result
 
     def _compute_nndr(self, real: pd.DataFrame, synthetic: pd.DataFrame) -> float:
         """

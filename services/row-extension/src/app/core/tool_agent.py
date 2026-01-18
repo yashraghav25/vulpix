@@ -66,7 +66,7 @@ class RowExtensionToolAgent:
             
         except Exception as e:
             logger.warning(f"Analysis failed ({e}), using defaults")
-            return {"target_size": None, "method": "bootstrap", "noise_level": 0.1}
+            return {"target_size": None, "method": "generator", "generator_type": "tvae", "noise_level": 0.1}
 
     def _llm_analyze(
         self,
@@ -92,17 +92,27 @@ class RowExtensionToolAgent:
 ## Options
 target_size: Total rows desired (integer). If user says "double" → {current_size * 2}. If "add 1000" → {current_size + 1000}
 
-method:
-- bootstrap: Fast, simple resampling (best for mixed data)
-- noise: Add Gaussian noise (best for mostly numeric data)
-- hybrid: Bootstrap + noise (balanced quality)
-- generator: AI generation (highest quality, slowest)
+method (IN ORDER OF PREFERENCE):
+- generator: **ALWAYS PREFERRED** - Uses Genuity AI generators for highest quality synthetic data
+- hybrid: Bootstrap + noise (fallback if generator explicitly unwanted)
+- noise: Add Gaussian noise (fast, for numeric-only data)
+- bootstrap: Simple resampling (fastest, lowest quality)
+
+IMPORTANT: Default to "generator" unless user explicitly requests simpler methods.
+
+generator_type (ONLY if method=generator, let LLM analyze dataset characteristics):
+- tvae: Best for small datasets (<1000 rows), mixed types, accepts raw DataFrame directly
+- ctgan: Best for small-medium datasets, highest quality, handles complex distributions
+- tabudiff: Best for medium datasets, diffusion models, very high fidelity
+- copula: Best for large datasets (5000+), fastest, good correlation preservation
+
+Choose generator_type based on: dataset size, numeric vs categorical ratio, complexity needs.
 
 noise_level: 0.05-0.2 (only used for noise/hybrid)
 
 ## Output
 Respond with ONLY a JSON object (no markdown):
-{{"target_size": 2000, "method": "bootstrap", "noise_level": 0.1}}
+{{"target_size": 2000, "method": "generator", "generator_type": "ctgan", "noise_level": 0.1}}
 """
             
             response = self.llm.invoke(prompt)
@@ -130,7 +140,7 @@ Respond with ONLY a JSON object (no markdown):
         user_specification: str,
         current_size: int
     ) -> Dict[str, Any]:
-        """Heuristic-based parameter selection"""
+        """Heuristic-based parameter selection - defaults to generator"""
         spec_lower = user_specification.lower()
         
         # Determine target size
@@ -150,14 +160,17 @@ Respond with ONLY a JSON object (no markdown):
                 else:
                     target_size = num  # "extend to 5000"
         
-        # Determine method
-        method = "bootstrap"
-        if "noise" in spec_lower:
+        # Determine method - DEFAULT TO GENERATOR (highest quality)
+        method = "generator"  # CHANGED: default is now generator
+        
+        # Only use simpler methods if explicitly requested
+        if "bootstrap" in spec_lower or "resample" in spec_lower:
+            method = "bootstrap"
+        elif "noise" in spec_lower and "hybrid" not in spec_lower:
             method = "noise"
         elif "hybrid" in spec_lower or "mix" in spec_lower:
             method = "hybrid"
-        elif "generat" in spec_lower or "ai" in spec_lower or "synthetic" in spec_lower:
-            method = "generator"
+        # generator is already default - no need to check
         
         # Determine noise level
         noise_level = 0.1
@@ -166,8 +179,18 @@ Respond with ONLY a JSON object (no markdown):
         elif "heavy" in spec_lower or "strong" in spec_lower:
             noise_level = 0.2
         
+        # Determine generator_type (LLM should decide, but heuristic fallback)
+        generator_type = "tvae"  # Default: TVAE is safest (accepts raw DataFrame)
+        if "ctgan" in spec_lower:
+            generator_type = "ctgan"
+        elif "tabudiff" in spec_lower or "diffusion" in spec_lower:
+            generator_type = "tabudiff"
+        elif "copula" in spec_lower or "fast" in spec_lower:
+            generator_type = "copula"
+        
         return {
             "target_size": target_size,
             "method": method,
+            "generator_type": generator_type,
             "noise_level": noise_level
         }

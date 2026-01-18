@@ -20,6 +20,8 @@ class VisualizationResponse(BaseModel):
     chart_type: str  # e.g., histogram, scatter, correlation
     columns_used: List[str]  # Columns that were visualized
     message: str
+    summary: Optional[str] = None  # LLM-generated summary
+    trace: Optional[List[str]] = None  # Execution trace for debugging
 
 
 class ErrorResponse(BaseModel):

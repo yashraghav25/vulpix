@@ -28,6 +28,8 @@ class TrainResponse(BaseModel):
     model_type: str
     target_column: str
     message: str
+    summary: Optional[str] = None
+    trace: Optional[List[str]] = []
 
 
 # =============================================================================
@@ -47,3 +49,5 @@ class PredictResponse(BaseModel):
     dataset_url: str  # GCS signed URL for orchestrator to track
     rows_predicted: int
     message: str
+    summary: Optional[str] = None
+    trace: Optional[List[str]] = []

@@ -49,12 +49,83 @@ class ModelingService:
     def __init__(self):
         pass
 
+    # === GOLD STANDARD HELPERS ===
+    
+    def _sanitize_name(self, name: str) -> str:
+        """
+        Input Sanitization: Enforce [a-z0-9_] for names.
+        Blocks SQLi/Path Traversal patterns.
+        """
+        import re
+        # Remove dangerous patterns
+        sanitized = re.sub(r'[^a-z0-9_]', '_', name.lower())
+        # Block SQL injection patterns
+        sql_patterns = ['drop', 'delete', 'insert', 'update', 'select', '--', ';']
+        for pattern in sql_patterns:
+            if pattern in sanitized:
+                sanitized = sanitized.replace(pattern, '_blocked_')
+        return sanitized[:100]  # Limit length
+    
+    def _avoid_collision(self, name: str, existing: list, trace: list) -> str:
+        """
+        Collision Avoidance: Auto-rename if name exists.
+        """
+        original_name = name
+        counter = 1
+        while name in existing:
+            name = f"{original_name}_{counter}"
+            counter += 1
+        
+        if name != original_name:
+            trace.append(f"Renamed '{original_name}' to '{name}' to avoid collision")
+        return name
+    
+    def _truncate_context(self, text: str, max_len: int = 500) -> str:
+        """
+        Context Truncation: Prevent token overflow in LLM calls.
+        """
+        if len(text) > max_len:
+            return text[:max_len - 3] + "..."
+        return text
+
+    def _request_with_retry(self, method, url, **kwargs):
+        """Execute HTTP request with simple retry logic (3 retries)"""
+        import time
+        from requests.exceptions import RequestException
+        for attempt in range(3):
+            try:
+                response = requests.request(method, url, **kwargs)
+                response.raise_for_status()
+                return response
+            except RequestException as e:
+                if attempt == 2:
+                    raise e
+                logger.warning(f"Request failed (attempt {attempt+1}/3): {e}. Retrying...")
+                time.sleep(1)
+
+    def _generate_summary(self, trace: list, model_type: str, rows: int) -> str:
+        """Generate LLM summary of operation"""
+        try:
+            from .tool_agent import get_llm
+            llm = get_llm()
+            if not llm:
+                 return f"Processed {rows} rows using {model_type.upper()}."
+            
+            prompt = f"""Summarize this modeling operation.
+Trace: {trace}
+Task: {model_type.upper()} on {rows} rows.
+Output concise professional paragraph."""
+            response = llm.invoke(prompt)
+            import re
+            return re.sub(r'^["\']|["\']$', '', response.content.strip())
+        except Exception:
+            return f"Processed {rows} rows using {model_type.upper()}."
+
     def _download_dataset(self, dataset_url: str) -> pd.DataFrame:
         """Download dataset from GCS signed URL"""
         try:
             logger.info("Downloading dataset from GCS URL")
-            response = requests.get(dataset_url, timeout=120)
-            response.raise_for_status()
+            response = self._request_with_retry("GET", dataset_url, timeout=120)
             return pd.read_csv(io.StringIO(response.text))
         except Exception as e:
             raise ValueError(f"Failed to download dataset: {e}")
@@ -74,82 +145,154 @@ class ModelingService:
         
         Returns model_id and model_url for orchestrator.
         """
+        trace = []
         if task_type not in self.TASK_TYPES:
             raise ValueError(f"Invalid task_type: {task_type}")
         
         config = config or {}
         
-        # 1. Download dataset
-        df = self._download_dataset(dataset_url)
-        logger.info(f"Loaded dataset: {len(df)} rows, {len(df.columns)} columns")
-        
-        if target_column not in df.columns:
-            raise ValueError(f"Target column '{target_column}' not found. Available: {list(df.columns)}")
-        
-        # 2. Prepare features and target
-        X = df.drop(columns=[target_column])
-        y = df[target_column]
-        
-        # Handle categorical features (one-hot encode)
-        X_encoded = pd.get_dummies(X, drop_first=True)
-        
-        # 3. Split data
-        test_size = config.get('test_size', 0.2)
-        X_train, X_test, y_train, y_test = train_test_split(
-            X_encoded, y, test_size=test_size, random_state=42
-        )
-        
-        # 4. Get model class
-        if task_type == 'classification':
-            model_class = self.CLASSIFICATION_MODELS.get(model_type)
-        else:
-            model_class = self.REGRESSION_MODELS.get(model_type)
-        
-        if model_class is None:
-            raise ValueError(f"Unknown model_type: {model_type}")
-        
-        # 5. Train model
-        logger.info(f"Training {model_type} for {task_type}...")
-        model_params = config.get('model_params', {})
-        model = model_class(**model_params)
-        model.fit(X_train, y_train)
-        
-        # 6. Evaluate
-        y_pred = model.predict(X_test)
-        
-        if task_type == 'classification':
-            metrics = self._compute_classification_metrics(y_test, y_pred, model, X_test)
-        else:
-            metrics = self._compute_regression_metrics(y_test, y_pred)
-        
-        # Cross-validation
-        cv_scores = cross_val_score(model, X_encoded, y, cv=min(5, len(df)))
-        metrics['cv_mean'] = float(cv_scores.mean())
-        
-        logger.info(f"Model metrics: {metrics}")
-        
-        # 7. Save model and upload to Data Service
-        model_data = {
-            'model': model,
-            'feature_names': X_encoded.columns.tolist(),
-            'target_column': target_column,
-            'task_type': task_type
-        }
-        
-        result = self._upload_model(model_data, user_id, model_type)
-        
-        # Cache model for predictions
-        MODEL_CACHE[result["model_id"]] = model_data
-        
-        return {
-            "model_id": result["model_id"],
-            "model_url": result["model_url"],
-            "metrics": metrics,
-            "task_type": task_type,
-            "model_type": model_type,
-            "target_column": target_column,
-            "message": f"Trained {model_type} for {task_type}. Accuracy/R2: {metrics.get('accuracy', metrics.get('r2', 'N/A')):.4f}"
-        }
+        try:
+            # 1. Download dataset
+            trace.append(f"Downloading dataset from {dataset_url}")
+            df = self._download_dataset(dataset_url)
+            initial_rows = len(df)
+            logger.info(f"Loaded dataset: {initial_rows} rows, {len(df.columns)} columns")
+            trace.append(f"Loaded {initial_rows} rows, {len(df.columns)} columns")
+            
+            # --- SANITIZATION BLOCK ---
+            # 1. Memory Safety
+            MAX_ROWS = 1_000_000
+            if initial_rows > MAX_ROWS:
+                msg = f"Dataset large ({initial_rows}). Operations might be slow."
+                logger.warning(msg)
+                trace.append(msg)
+                # Could force fail here if strict
+            
+            # 2. Drop entirely empty columns
+            original_cols = len(df.columns)
+            df.dropna(axis=1, how='all', inplace=True)
+            if len(df.columns) < original_cols:
+                trace.append(f"Dropped {original_cols - len(df.columns)} empty columns")
+
+            # 3. Check Target
+            if target_column not in df.columns:
+                 raise ValueError(f"Target column '{target_column}' not found. Available: {list(df.columns)}")
+            
+            # Drop rows where target is missing
+            original_len = len(df)
+            df = df.dropna(subset=[target_column])
+            if len(df) < original_len:
+                 trace.append(f"Dropped {original_len - len(df)} rows with missing target")
+
+            # --- PERFORMANCE CAPS ---
+            complex_models = ['xgboost', 'random_forest', 'lightgbm']
+            simple_models = {'classification': 'logistic_regression', 'regression': 'linear_regression'}
+            
+            if initial_rows > 100_000 and model_type in complex_models:
+                 new_type = simple_models.get(task_type, 'logistic_regression')
+                 logger.warning(f"Downgrading {model_type} to {new_type} (>100k rows)")
+                 trace.append(f"Performance: Downgraded {model_type} to {new_type} (>100k rows)")
+                 model_type = new_type
+
+            # 2. Prepare features and target
+            X = df.drop(columns=[target_column])
+            y = df[target_column]
+            
+            # Encode string targets for classification
+            label_encoder = None
+            if task_type == 'classification' and y.dtype == 'object':
+                from sklearn.preprocessing import LabelEncoder
+                label_encoder = LabelEncoder()
+                y = pd.Series(label_encoder.fit_transform(y), index=y.index)
+                trace.append(f"Encoded target: {list(label_encoder.classes_)}")
+            
+            # --- GENUITY PREPROCESSING ---
+            from genuity.data_processor import TabularPreprocessor
+            
+            # Use Genuity's processor to handle mixed types, missing values, encoding
+            preprocessor = TabularPreprocessor(verbose=False)
+            proc_res = preprocessor.fit_transform(X)
+            
+            # Use 'preprocessed' - this is the fully encoded numeric matrix (incl. flags usually)
+            # For AutoML (XGBoost/RF), this is excellent as it handles NaNs/etc.
+            X_encoded = proc_res["preprocessed"]
+            
+            trace.append(f"Genuity Preprocessing complete. Features: {X_encoded.shape[1]}")
+            
+            # 3. Split data
+            test_size = config.get('test_size', 0.2)
+            X_train, X_test, y_train, y_test = train_test_split(
+                X_encoded, y, test_size=test_size, random_state=42
+            )
+            
+            # 4. Get model class
+            if task_type == 'classification':
+                model_class = self.CLASSIFICATION_MODELS.get(model_type)
+            else:
+                model_class = self.REGRESSION_MODELS.get(model_type)
+            
+            if model_class is None:
+                raise ValueError(f"Unknown model_type: {model_type}")
+            
+            # 5. Train model
+            logger.info(f"Training {model_type} for {task_type}...")
+            trace.append(f"Training {model_type}...")
+            
+            model_params = config.get('model_params', {})
+            model = model_class(**model_params)
+            model.fit(X_train, y_train)
+            
+            # 6. Evaluate
+            y_pred = model.predict(X_test)
+            
+            if task_type == 'classification':
+                metrics = self._compute_classification_metrics(y_test, y_pred, model, X_test)
+            else:
+                metrics = self._compute_regression_metrics(y_test, y_pred)
+            
+            # Cross-validation
+            cv_scores = cross_val_score(model, X_encoded, y, cv=min(5, len(df)))
+            metrics['cv_mean'] = float(cv_scores.mean())
+            
+            logger.info(f"Model metrics: {metrics}")
+            trace.append(f"Training complete. Metrics: {metrics}")
+            
+            # 7. Save model and upload to Data Service
+            model_data = {
+                'model': model,
+                'preprocessor': preprocessor, # Save fitted preprocessor
+                'feature_names': X_encoded.columns.tolist(),
+                'target_column': target_column,
+                'task_type': task_type
+            }
+            
+            result = self._upload_model(model_data, user_id, model_type)
+            
+            # Cache model for predictions
+            MODEL_CACHE[result["model_id"]] = model_data
+            
+            # Update summary with Accuracy/R2
+            main_metric = metrics.get('accuracy') if task_type == 'classification' else metrics.get('r2')
+            metric_name = 'Accuracy' if task_type == 'classification' else 'R2'
+            summary_context = f"{model_type.upper()} on {initial_rows} rows. {metric_name}: {main_metric:.4f}"
+            
+            summary = self._generate_summary(trace, summary_context, initial_rows)
+            
+            return {
+                "model_id": result["model_id"],
+                "model_url": result["model_url"],
+                "metrics": metrics,
+                "task_type": task_type,
+                "model_type": model_type,
+                "target_column": target_column,
+                "message": f"Trained {model_type} for {task_type}. Accuracy/R2: {metrics.get('accuracy', metrics.get('r2', 'N/A')):.4f}",
+                "summary": summary,
+                "trace": trace
+            }
+        except Exception as e:
+            logger.error(f"Training failed: {e}")
+            trace.append(f"Error: {e}")
+            raise ValueError(f"Training failed: {e}")
 
     def predict(
         self,
@@ -163,38 +306,103 @@ class ModelingService:
         
         Returns dataset_id and dataset_url for orchestrator.
         """
-        # 1. Get model from cache
-        if model_id not in MODEL_CACHE:
-            raise ValueError(f"Model {model_id} not found. Train a model first.")
-        
-        model_data = MODEL_CACHE[model_id]
-        model = model_data['model']
-        feature_names = model_data['feature_names']
-        target_column = model_data['target_column']
-        
-        # 2. Download dataset
-        df = self._download_dataset(dataset_url)
-        logger.info(f"Loaded dataset for prediction: {len(df)} rows")
-        
-        # 3. Prepare features (same encoding as training)
-        df_encoded = pd.get_dummies(df, drop_first=True)
-        
-        # Ensure same features as training
-        for col in feature_names:
-            if col not in df_encoded.columns:
-                df_encoded[col] = 0
-        
-        # Keep only training features (in order)
-        X = df_encoded[[c for c in feature_names if c in df_encoded.columns]]
-        
-        # 4. Make predictions
-        predictions = model.predict(X)
-        
-        # 5. Add predictions to original dataframe
-        df[f'{target_column}_predicted'] = predictions
-        
-        # 6. Upload to Data Service
-        return self._upload_predictions(df, user_id, len(predictions))
+        trace = []
+        try:
+            # 1. Get model from cache
+            if model_id not in MODEL_CACHE:
+                raise ValueError(f"Model {model_id} not found. Train a model first.")
+            
+            model_data = MODEL_CACHE[model_id]
+            model = model_data['model']
+            target_column = model_data['target_column']
+            # Retrieve preprocessor
+            preprocessor = model_data.get('preprocessor')
+            if not preprocessor:
+                raise ValueError("Model missing preprocessor. Old model version?")
+            
+            # 2. Download dataset
+            trace.append(f"Downloading prediction dataset from {dataset_url}")
+            df = self._download_dataset(dataset_url)
+            initial_rows = len(df)
+            logger.info(f"Loaded dataset for prediction: {initial_rows} rows")
+            trace.append(f"Loaded {initial_rows} rows")
+            
+            # 3. Preprocess using Saved Preprocessor state (TabularPostprocessor logic)
+            # Use TabularPostprocessor to transform new data using the fitted preprocessor
+            from genuity.data_processor import TabularPostprocessor
+            
+            postprocessor = TabularPostprocessor(preprocessor_object=preprocessor)
+            # transform_new_data returns dict like fit_transform
+            proc_res = postprocessor.transform_new_data(df)
+            
+            X = proc_res["preprocessed"]
+            
+            # Ensure target is dropped if present (it shouldn't be for prediction, but good safety)
+            # Actually transform_new_data expects features. If DF has extra cols, it might handle or ignore.
+            # Genuity usually handles columns by name.
+            # Check if target_column inside X? tab_preprocessor usually encodes everything.
+            # If target was part of X during training, we have a problem.
+            # IN training: X = df.drop(columns=[target_column]), then fit_transform(X). 
+            # So preprocessor knows only features.
+            # We should pass only features here too.
+            if target_column in df.columns:
+                 df_features = df.drop(columns=[target_column])
+            else:
+                 df_features = df
+            
+            # Re-transform with just features
+            proc_res = postprocessor.transform_new_data(df_features)
+            X = proc_res["preprocessed"]
+            
+            # 4. Make predictions
+            predictions = model.predict(X)
+            trace.append(f"Generated {len(predictions)} predictions")
+            
+            # 5. Add predictions to original dataframe with collision avoidance
+            # Note: We must return original df with prediction, not the preprocessed one
+            pred_col_name = f'{target_column}_predicted'
+            pred_col_name = self._avoid_collision(pred_col_name, df.columns.tolist(), trace)
+            df[pred_col_name] = predictions
+            
+            # 6. Upload to Data Service
+            result = self._upload_predictions(df, user_id, len(predictions))
+            
+            summary = self._generate_summary(trace, f"Prediction on {initial_rows} rows")
+            
+            return {
+                "dataset_id": result["dataset_id"],
+                "dataset_url": result["dataset_url"],
+                "rows_predicted": len(predictions),
+                "message": f"Made predictions on {len(predictions)} rows",
+                "summary": summary,
+                "trace": trace
+            }
+        except Exception as e:
+            logger.error(f"Prediction failed: {e}")
+            trace.append(f"Prediction failed: {e}")
+            raise ValueError(f"Prediction failed: {e}")
+
+    def _generate_summary(self, trace: list, context: str) -> str:
+        """Generate LLM summary of operation"""
+        try:
+            from .tool_agent import get_llm
+            llm = get_llm()
+            if not llm:
+                 return f"Operation complete: {context}"
+            
+            # Truncate trace to prevent token overflow
+            trace_str = self._truncate_context(str(trace), 1000)
+            context_str = self._truncate_context(str(context), 200)
+            
+            prompt = f"""Summarize this modeling operation.
+Trace: {trace_str}
+Context: {context_str}
+Output concise professional paragraph. Include key metrics if available."""
+            response = llm.invoke(prompt)
+            import re
+            return re.sub(r'^[\"\'\s]+|[\"\'\s]+$', '', response.content.strip())
+        except Exception:
+            return f"Operation complete: {context}"
 
     def _compute_classification_metrics(
         self,
@@ -212,12 +420,14 @@ class ModelingService:
         }
         
         # ROC-AUC for binary classification
-        if len(np.unique(y_true)) == 2 and hasattr(model, 'predict_proba'):
-            try:
-                y_proba = model.predict_proba(X_test)[:, 1]
-                metrics['roc_auc'] = float(roc_auc_score(y_true, y_proba))
-            except:
-                pass
+        if len(np.unique(y_true)) > 1: # Require at least 2 classes
+             # Check if binary (2 classes)
+             if len(np.unique(y_true)) == 2 and hasattr(model, 'predict_proba'):
+                try:
+                    y_proba = model.predict_proba(X_test)[:, 1]
+                    metrics['roc_auc'] = float(roc_auc_score(y_true, y_proba))
+                except:
+                    pass
         
         return metrics
 
@@ -249,7 +459,8 @@ class ModelingService:
         
         try:
             with open(tmp_path, 'rb') as f:
-                response = requests.post(
+                response = self._request_with_retry(
+                    "POST",
                     f"{DATA_SERVICE_URL}/upload-artifact",
                     data={
                         "user_id": user_id,
@@ -287,7 +498,8 @@ class ModelingService:
         csv_data = df.to_csv(index=False)
         
         try:
-            response = requests.post(
+            response = self._request_with_retry(
+                "POST",
                 f"{DATA_SERVICE_URL}/upload",
                 data={
                     "user_id": user_id,
@@ -296,6 +508,7 @@ class ModelingService:
                 },
                 timeout=120
             )
+            # response.raise_for_status() handled in retry
             response.raise_for_status()
             result = response.json()
             
