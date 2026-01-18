@@ -1,18 +1,22 @@
-"""Pydantic schemas for Column LLM Adder"""
-from typing import Optional, List, Dict, Any
+"""Pydantic schemas for Column LLM Adder - Synced with Orchestrator"""
+from typing import Optional, List
 from pydantic import BaseModel
 
+
 class AddColumnRequest(BaseModel):
-    """Request to generate a new column via LLM"""
-    dataset_id: str
-    new_column_name: str
-    user_specification: str
-    column_type: Optional[str] = None
-    context_columns: Optional[List[str]] = None 
-    batch_size: int = 10
+    """Request to generate a new TEXT column via LLM - uses dataset_url (GCS signed URL)"""
+    dataset_url: str  # GCS signed URL (from orchestrator)
+    user_id: str  # For GCS upload path
+    user_specification: str  # Natural language describing what column to add
+    # Optional overrides (agent infers if not provided)
+    new_column_name: Optional[str] = None
+    context_columns: Optional[List[str]] = None  # Which columns to use as context
+
 
 class AddColumnResponse(BaseModel):
-    """Response"""
-    dataset_id: str
+    """Response - returns dataset_id AND dataset_url for orchestrator parsing"""
+    dataset_id: str  # New dataset ID
+    dataset_url: str  # GCS signed URL for orchestrator to track
+    column_added: str  # Name of the column that was added
+    rows_generated: int  # Number of rows with LLM-generated text (5 for free)
     message: str
-    validation_report: Optional[Dict[str, Any]] = None

@@ -1,21 +1,26 @@
+"""Pydantic schemas for Visualization Service - Synced with Orchestrator"""
 from pydantic import BaseModel
 from typing import List, Optional, Dict, Any
 
+
 class VisualizationRequest(BaseModel):
-    dataset_id: str
-    user_specification: str
-    chart_type: Optional[str] = None
-    columns: Optional[List[str]] = None
-    config: Optional[Dict[str, Any]] = None
+    """Request to create a visualization - uses dataset_url (GCS signed URL)"""
+    dataset_url: str  # GCS signed URL (from orchestrator)
+    user_id: str  # For GCS upload path
+    user_specification: str  # Natural language - agent infers chart_type, columns
+    chart_type: Optional[str] = None  # Optional override
+    columns: Optional[List[str]] = None  # Optional: specific columns
+    config: Optional[Dict[str, Any]] = None  # Optional: title, colors, etc.
+
 
 class VisualizationResponse(BaseModel):
-    visualization_id: str
-    dataset_id: str
-    chart_type: str
-    columns: List[str]
-    storage_path: str
-    output_format: str
-    interactive: bool
+    """Response - returns artifact_id AND artifact_url for orchestrator parsing"""
+    artifact_id: str  # ID of uploaded artifact
+    artifact_url: str  # GCS signed URL for artifact
+    chart_type: str  # e.g., histogram, scatter, correlation
+    columns_used: List[str]  # Columns that were visualized
+    message: str
+
 
 class ErrorResponse(BaseModel):
     detail: str

@@ -1,19 +1,25 @@
-from pydantic import BaseModel
+"""Pydantic schemas for Row Extension Service - Synced with Orchestrator"""
 from typing import Optional
+from pydantic import BaseModel
+
 
 class ExtendRequest(BaseModel):
-    dataset_id: str
-    user_specification: str
-    target_size: Optional[int] = None
-    method: Optional[str] = None
-    noise_level: float = 0.1
+    """Request to extend dataset - uses dataset_url (GCS signed URL)"""
+    dataset_url: str  # GCS signed URL (from orchestrator)
+    user_id: str  # For GCS upload path
+    user_specification: str  # Natural language - agent infers parameters
+    # Optional overrides
+    target_size: Optional[int] = None  # Target total rows (must be > current)
+    method: Optional[str] = None  # bootstrap, noise, hybrid, generator
+    noise_level: Optional[float] = 0.1  # For noise methods
+
 
 class ExtendResponse(BaseModel):
-    original_dataset_id: str
-    extended_dataset_id: str
+    """Response - returns dataset_id AND dataset_url for orchestrator parsing"""
+    dataset_id: str  # New extended dataset ID
+    dataset_url: str  # GCS signed URL for orchestrator to track
+    rows_added: int  # Number of rows added (orchestrator parses this)
     original_size: int
     extended_size: int
-    augmented_rows: int
-
-class ErrorResponse(BaseModel):
-    detail: str
+    method_used: str
+    message: str

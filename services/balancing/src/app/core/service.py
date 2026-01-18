@@ -1,11 +1,8 @@
 """Core business logic for Balancing Service - GCS URL Pattern"""
 import os
-import uuid
 import logging
 import requests
 import pandas as pd
-import numpy as np
-from io import StringIO
 from typing import Dict, Any
 
 logger = logging.getLogger(__name__)
@@ -38,7 +35,7 @@ class BalancingService:
 
         # 2. Validate target column
         if target_column not in df.columns:
-            raise ValueError(f"Target column '{target_column}' not found")
+            raise ValueError(f"Target column '{target_column}' not found. Available: {list(df.columns)}")
 
         # Constraint: Target must be categorical
         if pd.api.types.is_numeric_dtype(df[target_column]) and df[target_column].nunique() > 20:
@@ -70,24 +67,32 @@ class BalancingService:
         final_df = final_df.sample(frac=1, random_state=42).reset_index(drop=True)
         new_counts = final_df[target_column].value_counts().to_dict()
 
-        # 6. Upload to Data Service
+        # 6. Upload to Data Service with filename for tracking
         try:
             csv_data = final_df.to_csv(index=False)
             response = requests.post(
                 f"{DATA_SERVICE_URL}/upload",
-                data={"user_id": user_id, "data": csv_data},
-                timeout=60
+                data={
+                    "user_id": user_id,
+                    "data": csv_data,
+                    "filename": f"balanced_{strategy}_{target_column}.csv"  # FIX #3: Added filename
+                },
+                timeout=120
             )
             response.raise_for_status()
             result = response.json()
+            
+            logger.info(f"Uploaded balanced dataset: {result['dataset_id']}")
             
             return {
                 "dataset_id": result["dataset_id"],
                 "dataset_url": result["dataset_url"],
                 "original_counts": original_counts,
-                "new_counts": new_counts
+                "new_counts": new_counts,
+                "row_count": result.get("row_count"),
+                "column_count": result.get("column_count")
             }
-        except Exception as e:
+        except requests.exceptions.RequestException as e:
             logger.error(f"Failed to upload balanced dataset: {e}")
             raise ValueError(f"Failed to upload balanced dataset: {e}")
 
@@ -102,7 +107,7 @@ class BalancingService:
                 n_needed = max_count - count
                 oversampled = cls_df.sample(n_needed, replace=True, random_state=42)
                 dfs.append(oversampled)
-        return pd.concat(dfs)
+        return pd.concat(dfs, ignore_index=True)
 
     def _simple_undersample(self, df: pd.DataFrame, target: str) -> pd.DataFrame:
         """Simple random undersampling"""
@@ -115,7 +120,7 @@ class BalancingService:
                 dfs.append(cls_df.sample(min_count, random_state=42))
             else:
                 dfs.append(cls_df)
-        return pd.concat(dfs)
+        return pd.concat(dfs, ignore_index=True)
 
     def _hybrid_balance(self, df: pd.DataFrame, target: str) -> pd.DataFrame:
         """Undersample majority + oversample minority to middle"""
@@ -134,7 +139,7 @@ class BalancingService:
                 dfs.append(cls_df.sample(n_needed, replace=True, random_state=42))
             else:
                 dfs.append(cls_df)
-        return pd.concat(dfs)
+        return pd.concat(dfs, ignore_index=True)
 
     def _smote_balance(self, df: pd.DataFrame, target: str, max_count: int) -> pd.DataFrame:
         """SMOTE with Genuity preprocessing"""
@@ -196,7 +201,7 @@ class BalancingService:
                     oversampled = cls_df.sample(n_needed, replace=True, random_state=42)
                     balanced_dfs.append(oversampled)
 
-            return pd.concat(balanced_dfs)
+            return pd.concat(balanced_dfs, ignore_index=True)
 
         except Exception as e:
             logger.warning(f"TabuDiff import failed ({e}), falling back to simple oversampling")

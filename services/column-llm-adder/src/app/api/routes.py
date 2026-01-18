@@ -1,41 +1,67 @@
-"""FastAPI routes for Column LLM Adder"""
-from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks
+"""FastAPI routes for Column LLM Adder - Synced with Orchestrator"""
+from fastapi import APIRouter, HTTPException, Depends
 from ..models.schemas import AddColumnRequest, AddColumnResponse
 from ..core.service import ColumnLLMService
-
 from ..core.tool_agent import ColumnLLMToolAgent
 
 router = APIRouter(prefix="/v1", tags=["column-llm"])
 
+
 def get_service():
     return ColumnLLMService()
 
-@router.post("/columns", response_model=AddColumnResponse)
+
+@router.post("/add-column", response_model=AddColumnResponse)
 async def add_column_endpoint(
     request: AddColumnRequest,
     service: ColumnLLMService = Depends(get_service)
 ):
-    """Generate a new column with intelligent parameter selection"""
+    """
+    Add a new LLM-generated TEXT column to a dataset.
+    
+    FREE TIER: First 5 rows get LLM-generated text.
+    REMAINING ROWS: Placeholder text (upgrade to Premium for full generation).
+    
+    Args via request body:
+    - dataset_url: GCS signed URL to download data
+    - user_id: For GCS upload path
+    - user_specification: Natural language describing the column to add
+    
+    Returns dataset_id AND dataset_url for orchestrator parsing.
+    """
     try:
-        # Tool agent decides parameters
+        # Tool agent analyzes to get column name and context columns
         agent = ColumnLLMToolAgent()
         decision = agent.analyze_and_decide(
-            request.dataset_id,
-            request.new_column_name,
+            request.dataset_url,
             request.user_specification
         )
         
-        request.column_type = request.column_type or decision.get("column_type", "text")
+        # Merge with request overrides
+        new_column_name = request.new_column_name or decision.get("new_column_name")
+        context_columns = request.context_columns or decision.get("context_columns")
         
-        new_id = service.add_column(request)
-        return AddColumnResponse(
-            dataset_id=new_id,
-            message=f"Column '{request.new_column_name}' added successfully"
+        result = service.add_column(
+            dataset_url=request.dataset_url,
+            user_id=request.user_id,
+            user_specification=request.user_specification,
+            new_column_name=new_column_name,
+            context_columns=context_columns
         )
+        
+        return AddColumnResponse(
+            dataset_id=result["dataset_id"],
+            dataset_url=result["dataset_url"],
+            column_added=result["column_added"],
+            rows_generated=result["rows_generated"],
+            message=result["message"]
+        )
+        
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
 
 @router.get("/health")
 async def health_check():

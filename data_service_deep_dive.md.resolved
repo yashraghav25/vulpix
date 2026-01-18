@@ -1,0 +1,681 @@
+# Data Service - Complete Documentation
+
+> **Version**: 1.0.0  
+> **Port**: 8009  
+> **Last Updated**: 2026-01-17
+
+---
+
+## Table of Contents
+
+1. [Architecture Overview](#1-architecture-overview)
+2. [Directory Structure](#2-directory-structure)
+3. [Configuration](#3-configuration)
+4. [Initialization & Startup](#4-initialization--startup)
+5. [Validation Helpers](#5-validation-helpers)
+6. [GCS Upload with Retry](#6-gcs-upload-with-retry)
+7. [Endpoints](#7-endpoints)
+8. [Schemas](#8-schemas)
+9. [Error Codes](#9-error-codes)
+10. [Deployment](#10-deployment)
+11. [Integration Guide for Tools](#11-integration-guide-for-tools)
+
+---
+
+## 1. Architecture Overview
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                      Node.js Backend (:3000)                     │
+│  - Firebase Auth validation                                      │
+│  - Proxies multipart form to Data Service                       │
+└─────────────────────────────────────────────────────────────────┘
+                              │
+                              ▼
+┌─────────────────────────────────────────────────────────────────┐
+│                    DATA SERVICE (:8009)                          │
+│                                                                  │
+│  ENDPOINTS:                                                      │
+│    POST /v1/ingest        → User upload + PII removal           │
+│    POST /v1/upload        → Tools upload processed CSV          │
+│    POST /v1/upload-artifact → Tools upload models/charts        │
+│    GET  /v1/health        → Health check                        │
+│                                                                  │
+│  LIBRARIES:                                                      │
+│    google-cloud-storage → GCS operations                        │
+│    genuity → PII detection and removal                          │
+│    pandas → CSV parsing + metadata                              │
+└─────────────────────────────────────────────────────────────────┘
+                              │
+                              ▼
+┌─────────────────────────────────────────────────────────────────┐
+│                    Google Cloud Storage                          │
+│  vulpix-beta-datasets/                                          │
+│    ├── datasets/{user_id}/{dataset_id}/data.csv                 │
+│    └── artifacts/{user_id}/{type}/{artifact_id}/{filename}      │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+### Key Design Decisions
+
+| Decision | Rationale |
+|----------|-----------|
+| **Signed URLs (1 year)** | Processing services download directly from GCS |
+| **PII removal on /ingest only** | User data needs cleaning; tool outputs are trusted |
+| **No /download endpoint** | Signed URLs work for 1 year, no refresh needed |
+| **Retry with exponential backoff** | Network resilience for GCS uploads |
+| **Streaming file size check** | Avoids loading 100MB into memory twice |
+
+---
+
+## 2. Directory Structure
+
+```
+services/data-service/
+├── Dockerfile              # Container build (python:3.11-slim)
+├── requirements.txt        # Dependencies
+└── src/
+    ├── __init__.py
+    └── app/
+        ├── __init__.py
+        ├── main.py         # FastAPI app (CORS, router)
+        ├── api/
+        │   ├── __init__.py
+        │   └── routes.py   # All endpoints (446 lines)
+        └── models/
+            ├── __init__.py
+            └── schemas.py  # Pydantic models (31 lines)
+```
+
+---
+
+## 3. Configuration
+
+```python
+# routes.py lines 22-28
+MAX_FILE_SIZE_MB = 100
+MAX_FILE_SIZE_BYTES = MAX_FILE_SIZE_MB * 1024 * 1024  # 104,857,600 bytes
+ALLOWED_EXTENSIONS = {'csv'}
+GCS_BUCKET = os.getenv("GCS_BUCKET", "vulpix-beta-datasets")
+GCS_RETRY_ATTEMPTS = 3
+GCS_RETRY_DELAY = 1  # seconds (base for exponential backoff)
+```
+
+| Config | Value | Purpose |
+|--------|-------|---------|
+| `MAX_FILE_SIZE_MB` | 100 | Prevents DoS, memory exhaustion |
+| `ALLOWED_EXTENSIONS` | `{'csv'}` | Security: only data files for /ingest |
+| `GCS_RETRY_ATTEMPTS` | 3 | Resilience for network issues |
+| `GCS_RETRY_DELAY` | 1s | Base delay (1s → 2s → 4s) |
+
+---
+
+## 4. Initialization & Startup
+
+### GCS Client (lines 30-42)
+
+```python
+gcs_key_path = os.getenv("GCS_SERVICE_ACCOUNT_KEY")
+storage_client = None
+
+if gcs_key_path:
+    try:
+        storage_client = storage.Client.from_service_account_json(gcs_key_path)
+        logger.info(f"GCS client initialized with key: {gcs_key_path}")
+    except Exception as e:
+        logger.error(f"Failed to initialize GCS client: {e}")
+else:
+    logger.error("GCS_SERVICE_ACCOUNT_KEY environment variable not set")
+```
+
+**Behavior:**
+- If env var not set → logs error, `storage_client = None`
+- If env var set but invalid JSON → logs error, `storage_client = None`
+- Every endpoint calls [ensure_gcs_client()](file:///d:/vulpix/services/data-service/src/app/api/routes.py#160-168) which returns 503 if None
+
+### Genuity License (lines 44-48)
+
+```python
+try:
+    genuity.activate_license(os.getenv("GENUITY_LICENSE_KEY"))
+except Exception as e:
+    logger.warning(f"Genuity license activation failed: {e}")
+```
+
+**Fallback:** If activation fails, PII detection will fail gracefully later (uses original data).
+
+---
+
+## 5. Validation Helpers
+
+### validate_user_id (lines 77-86)
+
+```python
+def validate_user_id(user_id: str) -> str:
+    if not user_id or len(user_id) < 1:
+        raise DataServiceError("user_id is required", "INVALID_USER_ID")
+    if len(user_id) > 128:
+        raise DataServiceError("user_id too long (max 128 chars)", "INVALID_USER_ID")
+    if not re.match(r'^[a-zA-Z0-9_\-]+$', user_id):
+        raise DataServiceError("user_id contains invalid characters", "INVALID_USER_ID")
+    return user_id
+```
+
+| Check | Regex/Rule | Purpose |
+|-------|------------|---------|
+| Not empty | `len >= 1` | Required field |
+| Max length | `<= 128` | Prevent abuse |
+| Valid chars | `^[a-zA-Z0-9_\-]+$` | Prevent path traversal |
+
+---
+
+### sanitize_filename (lines 89-101)
+
+```python
+def sanitize_filename(filename: str) -> str:
+    if not filename:
+        return "file"
+    filename = os.path.basename(filename)              # Remove path traversal
+    filename = re.sub(r'[^a-zA-Z0-9_\-.]', '_', filename)  # Remove special chars
+    if len(filename) > 100:
+        name, ext = os.path.splitext(filename)
+        filename = name[:95] + ext
+    return filename
+```
+
+| Input | Output |
+|-------|--------|
+| `../../../etc/passwd` | `passwd` |
+| `file with spaces.csv` | `file_with_spaces.csv` |
+| `<script>alert.csv` | `_script_alert.csv` |
+
+---
+
+### validate_file_extension (lines 104-127)
+
+```python
+def validate_file_extension(filename: str, allowed: set) -> None:
+    # 1. Check filename exists
+    if not filename or filename.strip() == '':
+        raise DataServiceError(
+            f"Filename is required. Allowed types: {', '.join(allowed)}",
+            "MISSING_FILENAME"
+        )
+    
+    # 2. Check has extension
+    if '.' not in filename:
+        raise DataServiceError(
+            f"File must have an extension. Allowed: {', '.join(allowed)}",
+            "MISSING_EXTENSION"
+        )
+    
+    # 3. Validate extension
+    ext = filename.rsplit('.', 1)[-1].lower()
+    if ext not in allowed:
+        raise DataServiceError(
+            f"Invalid file type '.{ext}'. Allowed: {', '.join(allowed)}",
+            "INVALID_FILE_TYPE"
+        )
+```
+
+---
+
+### validate_file_size_streaming (lines 130-152)
+
+```python
+async def validate_file_size_streaming(file: UploadFile) -> int:
+    """Validate file size WITHOUT loading entire file into memory"""
+    # Seek to end to get size
+    file.file.seek(0, 2)          # Seek to end
+    size = file.file.tell()        # Get position = size
+    file.file.seek(0)              # Reset to beginning
+    
+    if size > MAX_FILE_SIZE_BYTES:
+        raise DataServiceError(
+            f"File too large ({size / 1024 / 1024:.1f}MB). Maximum: {MAX_FILE_SIZE_MB}MB",
+            "FILE_TOO_LARGE",
+            413
+        )
+    return size
+```
+
+**Key:** Uses `seek()` instead of [read()](file:///d:/vulpix/services/data-service/src/app/api/routes.py#155-158) - no memory allocation for size check.
+
+---
+
+### ensure_gcs_client (lines 160-167)
+
+```python
+def ensure_gcs_client():
+    if not storage_client:
+        raise DataServiceError(
+            "Storage service unavailable. GCS_SERVICE_ACCOUNT_KEY may not be set.",
+            "STORAGE_UNAVAILABLE",
+            503
+        )
+```
+
+---
+
+## 6. GCS Upload with Retry
+
+```python
+# lines 170-192
+def upload_to_gcs_with_retry(blob, data: str | bytes, content_type: str, 
+                              max_retries: int = GCS_RETRY_ATTEMPTS) -> None:
+    last_error = None
+    
+    for attempt in range(max_retries):
+        try:
+            blob.upload_from_string(data, content_type=content_type)
+            return  # Success
+        except Exception as e:
+            last_error = e
+            if attempt < max_retries - 1:
+                wait_time = GCS_RETRY_DELAY * (2 ** attempt)  # Exponential backoff
+                logger.warning(f"GCS upload failed (attempt {attempt + 1}/{max_retries}), "
+                              f"retrying in {wait_time}s: {e}")
+                time.sleep(wait_time)
+            else:
+                logger.error(f"GCS upload failed after {max_retries} attempts: {e}")
+    
+    raise DataServiceError(
+        f"Failed to upload to storage after {max_retries} attempts: {str(last_error)}",
+        "UPLOAD_FAILED",
+        503
+    )
+```
+
+**Retry Schedule:**
+
+| Attempt | Wait Time |
+|---------|-----------|
+| 1 | 0s (immediate) |
+| 2 | 1s |
+| 3 | 2s |
+| Fail | 4s (if 4th attempt needed) |
+
+---
+
+## 7. Endpoints
+
+### POST /v1/ingest
+
+**Purpose:** User uploads CSV → PII removed → stored in GCS
+
+**Request:**
+```http
+POST /v1/ingest
+Content-Type: multipart/form-data
+
+file: <CSV file>
+user_id: "user_abc123"
+```
+
+**Flow:**
+
+```
+1. validate_user_id(user_id)
+         ↓
+2. validate_file_extension(filename, {'csv'})
+         ↓
+3. ensure_gcs_client()
+         ↓
+4. validate_file_size_streaming(file)  → size check without memory load
+         ↓
+5. read_file_content(file)  → load bytes
+         ↓
+6. pd.read_csv(BytesIO(content))  → parse DataFrame
+         ↓
+7. genuity.check_compliance_and_pii(df)  → PII detection
+   ├── Success: clean_df = result["dataframe"]
+   └── Failure: clean_df = original df (fallback)
+         ↓
+8. uuid.uuid4()  → generate dataset_id
+         ↓
+9. upload_to_gcs_with_retry(blob, csv_data, 'text/csv')
+         ↓
+10. blob.generate_signed_url(expiration=365 days)
+         ↓
+11. Return IngestResponse
+```
+
+**Response:**
+```json
+{
+  "dataset_id": "abc123-def456-ghi789",
+  "dataset_url": "https://storage.googleapis.com/vulpix-beta-datasets/...",
+  "row_count": 1000,
+  "column_count": 15,
+  "columns": ["age", "income", "education", "target"],
+  "pii_columns_removed": ["ssn", "email", "phone"]
+}
+```
+
+**GCS Path:** `datasets/{user_id}/{dataset_id}/data.csv`
+
+---
+
+### POST /v1/upload
+
+**Purpose:** Processing services upload their output CSVs
+
+**Request:**
+```http
+POST /v1/upload
+Content-Type: application/x-www-form-urlencoded
+
+user_id=user_abc123
+data=<CSV string content>
+filename=balanced_output.csv  (optional)
+```
+
+**Flow:**
+
+```
+1. validate_user_id(user_id)
+         ↓
+2. ensure_gcs_client()
+         ↓
+3. len(data.encode('utf-8')) > MAX?  → size check
+         ↓
+4. pd.read_csv(StringIO(data))  → extract row/col count (optional)
+   └── Failure: row_count = None (continues anyway)
+         ↓
+5. uuid.uuid4()  → generate dataset_id
+         ↓
+6. sanitize_filename(filename) or "data.csv"
+         ↓
+7. upload_to_gcs_with_retry(blob, data, 'text/csv')
+         ↓
+8. blob.generate_signed_url(expiration=365 days)
+         ↓
+9. Return UploadResponse
+```
+
+**Response:**
+```json
+{
+  "dataset_id": "xyz789-abc123",
+  "dataset_url": "https://storage.googleapis.com/...",
+  "row_count": 500,
+  "column_count": 10
+}
+```
+
+**GCS Path:** `datasets/{user_id}/{dataset_id}/{filename}`
+
+---
+
+### POST /v1/upload-artifact
+
+**Purpose:** Upload non-CSV files (models, charts, reports)
+
+**Request:**
+```http
+POST /v1/upload-artifact
+Content-Type: multipart/form-data
+
+user_id: "user_abc123"
+file: <binary file>
+artifact_type: "model"  (or "visualization", "report", etc.)
+```
+
+**Content Type Mapping:**
+
+| Extension | Content-Type |
+|-----------|--------------|
+| jpg, jpeg | image/jpeg |
+| png | image/png |
+| gif | image/gif |
+| pkl, pickle | application/octet-stream |
+| joblib | application/octet-stream |
+| html | text/html |
+| pdf | application/pdf |
+| json | application/json |
+| csv | text/csv |
+| (other) | application/octet-stream |
+
+**Response:**
+```json
+{
+  "artifact_id": "abc123-xyz789",
+  "artifact_url": "https://storage.googleapis.com/...",
+  "artifact_type": "model",
+  "filename": "model.pkl",
+  "size_bytes": 52428800
+}
+```
+
+**GCS Path:** `artifacts/{user_id}/{artifact_type}/{artifact_id}/{filename}`
+
+---
+
+### GET /v1/health
+
+**Response:**
+```json
+{
+  "status": "healthy",
+  "service": "data-service",
+  "gcs_status": "connected",         // or "disconnected"
+  "gcs_key_configured": true,        // is env var set?
+  "max_file_size_mb": 100
+}
+```
+
+---
+
+## 8. Schemas
+
+### IngestResponse (for /ingest)
+
+```python
+class IngestResponse(BaseModel):
+    dataset_id: str                      # UUID
+    dataset_url: str                     # Signed GCS URL (1 year)
+    row_count: int                       # DataFrame rows
+    column_count: int                    # DataFrame columns
+    columns: List[str]                   # Column names
+    pii_columns_removed: List[str] = []  # PII columns that were removed
+```
+
+### UploadResponse (for /upload)
+
+```python
+class UploadResponse(BaseModel):
+    dataset_id: str
+    dataset_url: str
+    row_count: Optional[int] = None      # May be None if parse fails
+    column_count: Optional[int] = None
+```
+
+### ArtifactResponse (for /upload-artifact)
+
+```python
+class ArtifactResponse(BaseModel):
+    artifact_id: str
+    artifact_url: str
+    artifact_type: str
+    filename: str
+    size_bytes: int
+```
+
+---
+
+## 9. Error Codes
+
+| Code | HTTP | Cause |
+|------|------|-------|
+| `INVALID_USER_ID` | 400 | Empty, too long, or invalid chars |
+| `MISSING_FILENAME` | 400 | No filename provided |
+| `MISSING_EXTENSION` | 400 | Filename has no extension |
+| `INVALID_FILE_TYPE` | 400 | Extension not in allowed set |
+| `INVALID_CSV` | 400 | Cannot parse as CSV |
+| `FILE_TOO_LARGE` | 413 | File > 100MB |
+| `DATA_TOO_LARGE` | 413 | CSV string > 100MB |
+| `STORAGE_UNAVAILABLE` | 503 | GCS client not initialized |
+| `UPLOAD_FAILED` | 503 | GCS upload failed after retries |
+| `INTERNAL_ERROR` | 500 | Unexpected error |
+
+**Error Response Format:**
+```json
+{
+  "error": {
+    "code": "FILE_TOO_LARGE",
+    "message": "File too large (125.5MB). Maximum: 100MB",
+    "details": "optional additional context"
+  }
+}
+```
+
+---
+
+## 10. Deployment
+
+### Dockerfile
+
+```dockerfile
+FROM python:3.11-slim
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY src/ /app/
+EXPOSE 8009
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8009"]
+```
+
+### requirements.txt
+
+```
+fastapi
+uvicorn
+pandas
+pyarrow
+pydantic
+python-multipart    # Required for File() and Form()
+google-cloud-storage
+genuity==1.0.0
+```
+
+### Environment Variables
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `GCS_SERVICE_ACCOUNT_KEY` | **Yes** | - | Path to GCS service account JSON |
+| `GCS_BUCKET` | No | `vulpix-beta-datasets` | GCS bucket name |
+| `GENUITY_LICENSE_KEY` | No | - | Genuity license for PII detection |
+
+### docker-compose.yml (excerpt)
+
+```yaml
+data-service:
+  build:
+    context: ./services/data-service
+  ports:
+    - "8009:8009"
+  environment:
+    - GCS_SERVICE_ACCOUNT_KEY=/app/config/gcs-key.json
+    - GCS_BUCKET=vulpix-beta-datasets
+    - GENUITY_LICENSE_KEY=${GENUITY_LICENSE_KEY}
+  volumes:
+    - ./config:/app/config:ro
+  restart: unless-stopped
+```
+
+---
+
+## 11. Integration Guide for Tools
+
+### Step 1: Download Input (Direct from GCS)
+
+```python
+import pandas as pd
+import requests
+from io import StringIO
+
+# dataset_url is a signed GCS URL - works directly
+response = requests.get(dataset_url)
+response.raise_for_status()
+df = pd.read_csv(StringIO(response.text))
+```
+
+### Step 2: Process Data
+
+```python
+# Your processing logic
+result_df = your_processing_function(df)
+```
+
+### Step 3: Upload Dataset to Data Service
+
+```python
+import requests
+
+DATA_SERVICE_URL = "http://data-service:8009/v1"
+
+csv_data = result_df.to_csv(index=False)
+
+response = requests.post(
+    f"{DATA_SERVICE_URL}/upload",
+    data={
+        "user_id": user_id,
+        "data": csv_data,
+        "filename": "processed_output.csv"  # Optional
+    }
+)
+response.raise_for_status()
+result = response.json()
+
+dataset_id = result["dataset_id"]
+dataset_url = result["dataset_url"]
+row_count = result.get("row_count")
+```
+
+### Step 4: Upload Artifact (Model, Chart)
+
+```python
+import requests
+
+with open("model.pkl", "rb") as f:
+    response = requests.post(
+        f"{DATA_SERVICE_URL}/upload-artifact",
+        data={
+            "user_id": user_id,
+            "artifact_type": "model"
+        },
+        files={
+            "file": ("model.pkl", f, "application/octet-stream")
+        }
+    )
+
+result = response.json()
+artifact_id = result["artifact_id"]
+artifact_url = result["artifact_url"]
+```
+
+### Step 5: Return to Orchestrator
+
+Your tool function MUST return a string matching these patterns:
+
+**For datasets:**
+```
+Dataset balanced. Dataset ID: {dataset_id}. URL: {dataset_url}. Rows: {row_count}
+```
+
+**For artifacts:**
+```
+Model trained. Artifact ID: {artifact_id}. Artifact URL: {artifact_url}. Metrics: {...}
+```
+
+The Orchestrator's executor parses these patterns using regex:
+```python
+ds_id = _extract(r"Dataset ID:\s*([a-zA-Z0-9_\-]+)", result_str)
+ds_url = _extract(r"URL:\s*(https?://[^\s]+)", result_str)
+art_id = _extract(r"Artifact ID:\s*([a-zA-Z0-9_\-]+)", result_str)
+art_url = _extract(r"Artifact URL:\s*(https?://[^\s]+)", result_str)
+```
+
+---
+
+## End of Documentation

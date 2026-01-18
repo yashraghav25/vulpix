@@ -1,22 +1,49 @@
+"""Entry point for Privacy Evaluator Service"""
 import os
 from pathlib import Path
 from dotenv import load_dotenv
 
 # Load .env from project root
 env_path = Path(__file__).resolve().parents[4] / '.env'
-load_dotenv(dotenv_path=env_path)
+if env_path.exists():
+    load_dotenv(dotenv_path=env_path)
+
+import logging
 from fastapi import FastAPI
-from .api import routes
+from fastapi.middleware.cors import CORSMiddleware
+from .api.routes import router
 
-app = FastAPI(title="Privacy Evaluator Service", version="1.0.0")
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+)
 
-app.include_router(routes.router)
+app = FastAPI(
+    title="Privacy Evaluator Service",
+    description="Evaluate privacy risks of synthetic data",
+    version="1.0.0"
+)
 
-@app.get("/health")
-async def health_check():
-    return {"status": "healthy"}
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.include_router(router)
+
+
+@app.get("/")
+async def root():
+    return {
+        "service": "privacy-evaluator",
+        "version": "1.0.0",
+        "status": "running"
+    }
+
 
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=8013)
-

@@ -1,48 +1,171 @@
+"""Tool Agent for Outlier Detector - LLM-enhanced with heuristic fallback"""
 import os
-import sys
-from pathlib import Path
-from typing import Dict, Any
+import io
+import logging
+import pandas as pd
+import numpy as np
+import requests
+from typing import Dict, Any, Optional
 
-sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent.parent.parent / 'libs' / 'common' / 'src'))
-from common.tool_agent import BaseToolAgent
+logger = logging.getLogger(__name__)
 
-class OutlierDetectorToolAgent(BaseToolAgent):
-    """Intelligent agent for Outlier Detector Service"""
-    
-    def analyze_and_decide(self, dataset_id: str, user_specification: str) -> Dict[str, Any]:
-        """Analyze dataset and decide outlier detection method using full dataset context"""
-        
-        prompt = f"""
-Based on the dataset provided above, decide the best outlier detection method and threshold.
 
-User Request: {user_specification}
-
-Available methods:
-1. "iqr" (Interquartile Range): Best for non-normal distributions or small datasets.
-2. "zscore": Best for normal (Gaussian) distributions.
-3. "isolation_forest": Best for large, high-dimensional datasets.
-
-Threshold guidelines:
-- For "iqr": 1.5 (standard) to 3.0 (lenient). Lower = stricter.
-- For "zscore": 2.0 (strict) to 3.0 (standard). Lower = stricter.
-- For "isolation_forest": 0.05-0.15 (contamination fraction).
-
-Consider:
-1. Look at the numeric column distributions (min, max, mean)
-2. Look at the sample data for obvious outliers
-3. If user says "strict", use lower thresholds
-
-Return JSON only:
-{{
-    "method": str,
-    "threshold": float
-}}
-"""
-        
+def get_llm():
+    """Get LLM instance - supports OpenAI and Gemini"""
+    openai_key = os.getenv("OPENAI_API_KEY")
+    if openai_key:
         try:
-            decision = self.get_decision_with_data(dataset_id, prompt)
-            decision.setdefault("threshold", 1.5)
-            return decision
-        except Exception:
-            return {"method": "zscore", "threshold": 3.0}
+            from langchain_openai import ChatOpenAI
+            return ChatOpenAI(model="gpt-4o-mini", openai_api_key=openai_key, temperature=0.1)
+        except ImportError:
+            return None
+    
+    gemini_key = os.getenv("GEMINI_API_KEY")
+    if gemini_key:
+        try:
+            from langchain_google_genai import ChatGoogleGenerativeAI
+            return ChatGoogleGenerativeAI(model="gemini-1.5-flash", google_api_key=gemini_key, temperature=0.1)
+        except ImportError:
+            return None
+    
+    return None
 
+
+class OutlierDetectorToolAgent:
+    """Intelligent agent for Outlier Detector - infers method, threshold, action"""
+    
+    def __init__(self):
+        self.llm = get_llm()
+
+    def analyze_and_decide(
+        self,
+        dataset_url: str,
+        user_specification: str
+    ) -> Dict[str, Any]:
+        """
+        Analyze dataset and user specification to determine:
+        1. method - iqr, zscore, or isolation_forest
+        2. threshold - sensitivity level
+        3. action - flag, remove, or cap
+        """
+        try:
+            # Download sample for analysis
+            response = requests.get(dataset_url, timeout=60)
+            response.raise_for_status()
+            df = pd.read_csv(io.StringIO(response.text), nrows=500)
+            
+            # Try LLM-based decision first
+            if self.llm:
+                llm_result = self._llm_analyze(user_specification, df)
+                if llm_result:
+                    return llm_result
+            
+            # Fall back to heuristics
+            return self._heuristic_analyze(user_specification, df)
+            
+        except Exception as e:
+            logger.warning(f"Analysis failed ({e}), using defaults")
+            return {"method": "iqr", "threshold": 1.5, "action": "flag"}
+
+    def _llm_analyze(
+        self,
+        user_specification: str,
+        df: pd.DataFrame
+    ) -> Optional[Dict[str, Any]]:
+        """Use LLM to decide outlier detection parameters"""
+        try:
+            # Build column stats for context
+            numeric_cols = df.select_dtypes(include=[np.number]).columns
+            stats_info = []
+            for col in numeric_cols[:10]:
+                stats_info.append(f"- {col}: min={df[col].min():.2f}, max={df[col].max():.2f}, mean={df[col].mean():.2f}, std={df[col].std():.2f}")
+            
+            prompt = f"""Decide outlier detection parameters based on user request and data.
+
+## User Request
+"{user_specification}"
+
+## Dataset Info
+- Rows: {len(df)}
+- Numeric columns: {len(numeric_cols)}
+
+## Column Statistics
+{chr(10).join(stats_info) if stats_info else "No numeric columns"}
+
+## Available Options
+Methods:
+- iqr: Interquartile Range - good for skewed data (threshold: 1.5 standard, 3.0 lenient)
+- zscore: Z-score - good for normal distributions (threshold: 3.0 standard, 2.0 strict)
+- isolation_forest: ML-based - good for complex patterns
+
+Actions:
+- flag: Add _is_outlier column (default, non-destructive)
+- remove: Delete outlier rows
+- cap: Cap values at thresholds
+
+## Rules
+1. If user says "strict" or "aggressive" → lower threshold
+2. If user says "remove" or "delete" → action="remove"
+3. If user says "cap" or "clip" or "winsorize" → action="cap"
+4. Default: method="iqr", threshold=1.5, action="flag"
+
+## Output
+Respond with ONLY a JSON object (no markdown):
+{{"method": "iqr", "threshold": 1.5, "action": "flag"}}
+"""
+            
+            response = self.llm.invoke(prompt)
+            content = response.content.strip()
+            
+            import json
+            if "```" in content:
+                content = content.split("```")[1]
+                if content.startswith("json"):
+                    content = content[4:]
+            
+            result = json.loads(content)
+            result.setdefault("method", "iqr")
+            result.setdefault("threshold", 1.5)
+            result.setdefault("action", "flag")
+            
+            logger.info(f"LLM decision: {result}")
+            return result
+            
+        except Exception as e:
+            logger.warning(f"LLM analysis failed: {e}")
+            return None
+
+    def _heuristic_analyze(
+        self,
+        user_specification: str,
+        df: pd.DataFrame
+    ) -> Dict[str, Any]:
+        """Heuristic-based parameter selection"""
+        spec_lower = user_specification.lower()
+        
+        # Determine method
+        method = "iqr"
+        if "zscore" in spec_lower or "z-score" in spec_lower or "z score" in spec_lower:
+            method = "zscore"
+        elif "isolation" in spec_lower or "forest" in spec_lower:
+            method = "isolation_forest"
+        
+        # Determine threshold
+        threshold = 1.5 if method == "iqr" else 3.0
+        if "strict" in spec_lower or "aggressive" in spec_lower:
+            threshold = 1.0 if method == "iqr" else 2.0
+        elif "lenient" in spec_lower or "relaxed" in spec_lower:
+            threshold = 2.5 if method == "iqr" else 4.0
+        
+        # Determine action
+        action = "flag"
+        if "remove" in spec_lower or "delete" in spec_lower or "drop" in spec_lower:
+            action = "remove"
+        elif "cap" in spec_lower or "clip" in spec_lower or "winsor" in spec_lower:
+            action = "cap"
+        
+        return {
+            "method": method,
+            "threshold": threshold,
+            "action": action
+        }

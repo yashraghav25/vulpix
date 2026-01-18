@@ -1,38 +1,74 @@
-"""FastAPI routes for Outlier Detector"""
+"""FastAPI routes for Outlier Detector - Synced with Orchestrator"""
 from fastapi import APIRouter, HTTPException, Depends
 from ..models.schemas import OutlierRequest, OutlierResponse
 from ..core.service import OutlierService
-
 from ..core.tool_agent import OutlierDetectorToolAgent
 
 router = APIRouter(prefix="/v1", tags=["outlier"])
 
+
 def get_service():
     return OutlierService()
+
 
 @router.post("/detect", response_model=OutlierResponse)
 async def detect_outliers(
     request: OutlierRequest,
     service: OutlierService = Depends(get_service)
 ):
-    """Detect outliers with intelligent method selection"""
+    """
+    Detect and handle outliers in a dataset.
+    
+    Downloads from GCS URL, detects outliers, applies action, uploads to Data Service.
+    
+    Args via request body:
+    - dataset_url: GCS signed URL to download data
+    - user_id: For GCS upload path
+    - user_specification: Natural language (e.g., "remove outliers using IQR")
+    
+    Returns dataset_id AND dataset_url for orchestrator parsing.
+    
+    Orchestrator expects response format:
+    "Outlier detection complete. Dataset ID: {dataset_id}. URL: {dataset_url}. Outliers found: {outlier_count}"
+    """
     try:
-        # Tool agent decides method
+        # Tool agent analyzes dataset and decides parameters
         agent = OutlierDetectorToolAgent()
         decision = agent.analyze_and_decide(
-            request.dataset_id,
+            request.dataset_url,
             request.user_specification
         )
         
-        request.method = request.method or decision.get("method", "zscore")
-        request.threshold = decision.get("threshold", request.threshold)
+        # Merge with request overrides
+        method = request.method or decision.get("method", "iqr")
+        threshold = request.threshold or decision.get("threshold", 1.5)
+        action = request.action or decision.get("action", "flag")
         
-        result = service.detect_outliers(request)
-        return OutlierResponse(**result)
+        result = service.detect_outliers(
+            dataset_url=request.dataset_url,
+            user_id=request.user_id,
+            method=method,
+            threshold=threshold,
+            columns=request.columns,
+            action=action
+        )
+        
+        return OutlierResponse(
+            dataset_id=result["dataset_id"],
+            dataset_url=result["dataset_url"],
+            outlier_count=result["outlier_count"],
+            total_rows=result["total_rows"],
+            outlier_percentage=result["outlier_percentage"],
+            outliers_by_column=result["outliers_by_column"],
+            action_taken=result["action_taken"],
+            message=result["message"]
+        )
+        
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
 
 @router.get("/health")
 async def health_check():

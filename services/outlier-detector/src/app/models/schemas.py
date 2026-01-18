@@ -1,23 +1,27 @@
-"""Pydantic schemas for Outlier Detector"""
-from typing import Optional, List, Dict, Any, Literal
+"""Pydantic schemas for Outlier Detector - Synced with Orchestrator"""
+from typing import Optional, List, Dict
 from pydantic import BaseModel
 
+
 class OutlierRequest(BaseModel):
-    """Request to detect outliers"""
-    dataset_id: str
-    user_specification: str
-    method: Optional[str] = None
-    threshold: float = 1.5 
-    columns: Optional[List[str]] = None # If None, analyze all numeric columns
+    """Request to detect outliers - uses dataset_url (GCS signed URL)"""
+    dataset_url: str  # GCS signed URL (from orchestrator)
+    user_id: str  # For GCS upload path
+    user_specification: str  # Natural language - agent infers method
+    # Optional overrides
+    method: Optional[str] = None  # iqr, zscore, isolation_forest
+    threshold: Optional[float] = None  # e.g., 1.5 for IQR, 3.0 for z-score
+    columns: Optional[List[str]] = None  # If None, analyze all numeric columns
+    action: Optional[str] = None  # flag, remove, cap
+
 
 class OutlierResponse(BaseModel):
-    """Response"""
-    dataset_id: str
+    """Response - returns dataset_id AND dataset_url for orchestrator parsing"""
+    dataset_id: str  # New dataset ID (with outliers handled)
+    dataset_url: str  # GCS signed URL for orchestrator to track
+    outlier_count: int  # Total outliers found
     total_rows: int
-    outlier_count: int
     outlier_percentage: float
     outliers_by_column: Dict[str, int]
-    # Optionally return indices or a new dataset ID with outliers removed/flagged?
-    # Let's return a flagged dataset ID
-    flagged_dataset_id: str
+    action_taken: str  # What was done: flagged, removed, capped
     message: str

@@ -1,44 +1,174 @@
+"""Tool Agent for Imputer Service - LLM-enhanced with heuristic fallback"""
 import os
-import sys
-from pathlib import Path
-from typing import Dict, Any
+import io
+import logging
+import pandas as pd
+import requests
+from typing import Dict, Any, Optional
 
-sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent.parent.parent / 'libs' / 'common' / 'src'))
-from common.tool_agent import BaseToolAgent
+logger = logging.getLogger(__name__)
 
-class ImputerToolAgent(BaseToolAgent):
-    """Intelligent agent for Imputer Service"""
-    
-    def analyze_and_decide(self, dataset_id: str, user_specification: str) -> Dict[str, Any]:
-        """Analyze dataset and decide imputation strategy using full dataset context"""
-        
-        prompt = f"""
-Based on the dataset provided above, decide the best imputation strategy for missing values.
 
-User Request: {user_specification}
-
-Available strategies:
-- "mean": Replace missing numeric values with column mean. Fast, simple.
-- "median": Replace missing numeric values with column median. Better for skewed distributions.
-- "mode": Replace missing values with most frequent value. Best for categorical data.
-- "ml": Use machine learning (iterative imputation) for complex dependencies. Higher quality, slower.
-- "auto": Let the system decide per-column based on data type.
-
-Consider:
-1. Look at which columns have missing values
-2. Look at the data types (numeric vs categorical)
-3. Look at the missing percentage
-4. If user wants "best" or "accurate", use "ml"
-5. If data is categorical-heavy, "mode" might be appropriate
-
-Return JSON only:
-{{
-    "strategy": str
-}}
-"""
-        
+def get_llm():
+    """Get LLM instance - supports OpenAI and Gemini"""
+    openai_key = os.getenv("OPENAI_API_KEY")
+    if openai_key:
         try:
-            return self.get_decision_with_data(dataset_id, prompt)
-        except Exception:
+            from langchain_openai import ChatOpenAI
+            return ChatOpenAI(model="gpt-4o-mini", openai_api_key=openai_key, temperature=0.1)
+        except ImportError:
+            logger.warning("langchain_openai not installed, falling back to heuristics")
+            return None
+    
+    gemini_key = os.getenv("GEMINI_API_KEY")
+    if gemini_key:
+        try:
+            from langchain_google_genai import ChatGoogleGenerativeAI
+            return ChatGoogleGenerativeAI(model="gemini-1.5-flash", google_api_key=gemini_key, temperature=0.1)
+        except ImportError:
+            logger.warning("langchain_google_genai not installed, falling back to heuristics")
+            return None
+    
+    return None
+
+
+class ImputerToolAgent:
+    """Intelligent agent for Imputer Service - infers imputation strategy"""
+    
+    def __init__(self):
+        self.llm = get_llm()
+
+    def analyze_and_decide(
+        self,
+        dataset_url: str,
+        user_specification: str
+    ) -> Dict[str, Any]:
+        """
+        Analyze dataset and user specification to determine imputation strategy.
+        """
+        try:
+            # Download sample for analysis
+            response = requests.get(dataset_url, timeout=60)
+            response.raise_for_status()
+            df = pd.read_csv(io.StringIO(response.text), nrows=1000)
+            
+            # Try LLM-based decision first
+            if self.llm:
+                llm_result = self._llm_analyze(user_specification, df)
+                if llm_result:
+                    return llm_result
+            
+            # Fall back to heuristics
+            return self._heuristic_analyze(user_specification, df)
+            
+        except Exception as e:
+            logger.warning(f"Analysis failed ({e}), using default strategy")
             return {"strategy": "auto"}
 
+    def _llm_analyze(
+        self,
+        user_specification: str,
+        df: pd.DataFrame
+    ) -> Optional[Dict[str, Any]]:
+        """Use LLM to decide imputation strategy"""
+        try:
+            # Build missing value context
+            missing_info = []
+            for col in df.columns:
+                missing_count = df[col].isna().sum()
+                if missing_count > 0:
+                    dtype = "numeric" if pd.api.types.is_numeric_dtype(df[col]) else "categorical"
+                    missing_pct = missing_count / len(df) * 100
+                    missing_info.append(f"- {col}: {dtype}, {missing_count} missing ({missing_pct:.1f}%)")
+            
+            if not missing_info:
+                return {"strategy": "auto"}
+            
+            prompt = f"""You are a data imputation expert. Decide the best imputation strategy.
+
+## User Request
+"{user_specification}"
+
+## Dataset Info
+- Rows: {len(df)}
+- Columns: {len(df.columns)}
+
+## Columns with Missing Values
+{chr(10).join(missing_info) if missing_info else "No missing values found"}
+
+## Available Strategies
+- mean: Replace missing numeric values with column mean. Fast, simple.
+- median: Replace missing numeric with column median. Better for skewed data.
+- mode: Replace missing with most frequent value. Best for categorical.
+- ml: Use machine learning (iterative imputation). Higher quality, slower.
+- auto: Let system decide per-column based on data type.
+
+## Rules
+1. If user mentions "best", "accurate", or "quality" → use "ml"
+2. If user mentions "fast" or "quick" → use "mean" or "mode"
+3. If mostly categorical columns missing → use "mode"
+4. If mostly numeric columns missing → use "median"
+5. If mixed or unsure → use "auto"
+
+## Output
+Respond with ONLY a JSON object (no markdown):
+{{"strategy": "strategy_name"}}
+"""
+            
+            response = self.llm.invoke(prompt)
+            content = response.content.strip()
+            
+            # Parse JSON
+            import json
+            if "```" in content:
+                content = content.split("```")[1]
+                if content.startswith("json"):
+                    content = content[4:]
+            
+            result = json.loads(content)
+            result.setdefault("strategy", "auto")
+            
+            logger.info(f"LLM decision: {result}")
+            return result
+            
+        except Exception as e:
+            logger.warning(f"LLM analysis failed: {e}")
+            return None
+
+    def _heuristic_analyze(
+        self,
+        user_specification: str,
+        df: pd.DataFrame
+    ) -> Dict[str, Any]:
+        """Heuristic-based strategy selection"""
+        spec_lower = user_specification.lower()
+        
+        # Check for explicit preferences
+        if "ml" in spec_lower or "machine learning" in spec_lower or "best" in spec_lower or "accurate" in spec_lower:
+            return {"strategy": "ml"}
+        elif "median" in spec_lower:
+            return {"strategy": "median"}
+        elif "mean" in spec_lower or "average" in spec_lower:
+            return {"strategy": "mean"}
+        elif "mode" in spec_lower or "frequent" in spec_lower:
+            return {"strategy": "mode"}
+        elif "fast" in spec_lower or "quick" in spec_lower:
+            return {"strategy": "mean"}
+        
+        # Auto-decide based on data
+        numeric_missing = 0
+        categorical_missing = 0
+        
+        for col in df.columns:
+            if df[col].isna().any():
+                if pd.api.types.is_numeric_dtype(df[col]):
+                    numeric_missing += df[col].isna().sum()
+                else:
+                    categorical_missing += df[col].isna().sum()
+        
+        if categorical_missing > numeric_missing:
+            return {"strategy": "mode"}
+        elif numeric_missing > 0:
+            return {"strategy": "median"}
+        else:
+            return {"strategy": "auto"}

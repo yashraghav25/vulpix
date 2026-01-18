@@ -1,15 +1,41 @@
-"""Tool Agent for Balancing Service - Infers target_column and strategy"""
+"""Tool Agent for Balancing Service - LLM-enhanced with heuristic fallback"""
 import os
 import logging
 import pandas as pd
 import re
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 
 logger = logging.getLogger(__name__)
 
 
+def get_llm():
+    """Get LLM instance - supports OpenAI and Gemini"""
+    openai_key = os.getenv("OPENAI_API_KEY")
+    if openai_key:
+        try:
+            from langchain_openai import ChatOpenAI
+            return ChatOpenAI(model="gpt-4o-mini", openai_api_key=openai_key, temperature=0.1)
+        except ImportError:
+            logger.warning("langchain_openai not installed, falling back to heuristics")
+            return None
+    
+    gemini_key = os.getenv("GEMINI_API_KEY")
+    if gemini_key:
+        try:
+            from langchain_google_genai import ChatGoogleGenerativeAI
+            return ChatGoogleGenerativeAI(model="gemini-1.5-flash", google_api_key=gemini_key, temperature=0.1)
+        except ImportError:
+            logger.warning("langchain_google_genai not installed, falling back to heuristics")
+            return None
+    
+    return None
+
+
 class BalancingToolAgent:
-    """Intelligent agent that infers target column and balancing strategy"""
+    """Intelligent agent that infers target column and balancing strategy using LLM + heuristics"""
+
+    def __init__(self):
+        self.llm = get_llm()
 
     def analyze_and_decide(
         self,
@@ -18,16 +44,19 @@ class BalancingToolAgent:
     ) -> Dict[str, Any]:
         """
         Analyze dataset and user specification to determine:
-        1. target_column - which column to balance
+        1. target_column - which column to balance (LLM-based)
         2. strategy - which balancing approach to use
         """
         try:
             # Download sample for analysis
             df = pd.read_csv(dataset_url, nrows=1000)
-            columns = df.columns.tolist()
-
-            # 1. Infer target column from user specification
-            target_column = self._infer_target_column(user_specification, df)
+            
+            # 1. Infer target column using LLM (primary) or heuristics (fallback)
+            target_column = self._llm_infer_target_column(user_specification, df)
+            
+            if not target_column:
+                logger.info("LLM inference failed, falling back to heuristics")
+                target_column = self._heuristic_infer_target_column(user_specification, df)
 
             # 2. Analyze dataset characteristics
             if target_column and target_column in df.columns:
@@ -38,12 +67,13 @@ class BalancingToolAgent:
                 imbalance_ratio = 1.0
                 n_classes = 0
 
-            # 3. Determine strategy
+            # 3. Determine strategy using LLM or heuristics
             strategy = self._determine_strategy(
                 user_specification,
                 imbalance_ratio,
                 len(df),
-                df
+                df,
+                target_column
             )
 
             logger.info(f"Decision: target={target_column}, strategy={strategy}, imbalance_ratio={imbalance_ratio:.2f}")
@@ -62,8 +92,173 @@ class BalancingToolAgent:
                 "strategy": "simple_oversample"
             }
 
-    def _infer_target_column(self, user_specification: str, df: pd.DataFrame) -> str:
-        """Infer target column from user specification and dataset."""
+    def _llm_infer_target_column(self, user_specification: str, df: pd.DataFrame) -> Optional[str]:
+        """Use LLM to infer which column should be balanced"""
+        if not self.llm:
+            return None
+            
+        try:
+            # Build column descriptions
+            columns_desc = []
+            for col in df.columns:
+                nunique = df[col].nunique()
+                dtype = str(df[col].dtype)
+                
+                if nunique <= 10:
+                    value_counts = df[col].value_counts().to_dict()
+                    columns_desc.append(f"- {col}: {dtype}, {nunique} unique, distribution: {value_counts}")
+                else:
+                    columns_desc.append(f"- {col}: {dtype}, {nunique} unique values")
+            
+            prompt = f"""You are a data scientist. A user wants to balance a dataset. 
+Your task is to identify which column is the TARGET column that should be balanced.
+
+## User Request
+"{user_specification}"
+
+## Dataset Columns
+{chr(10).join(columns_desc)}
+
+## Rules
+1. The target column for balancing must be CATEGORICAL (few unique values, typically < 10)
+2. Look for columns named: target, label, class, outcome, y, category, or similar
+3. Consider what the user explicitly mentions
+4. The last categorical column is often the target
+
+## Output
+Respond with ONLY the column name (exactly as shown above, case-sensitive).
+If you cannot determine, respond with "UNKNOWN".
+"""
+            
+            response = self.llm.invoke(prompt)
+            result = response.content.strip()
+            
+            # Clean up response
+            result = result.strip('"\'`').strip()
+            
+            # Validate the column exists
+            if result in df.columns:
+                logger.info(f"LLM inferred target column: {result}")
+                return result
+            elif result.upper() != "UNKNOWN":
+                # Try case-insensitive match
+                for col in df.columns:
+                    if col.lower() == result.lower():
+                        logger.info(f"LLM inferred target column (case-matched): {col}")
+                        return col
+            
+            logger.warning(f"LLM returned invalid column: {result}")
+            return None
+            
+        except Exception as e:
+            logger.warning(f"LLM target inference failed: {e}")
+            return None
+
+    def _get_dataset_stats(self, df: pd.DataFrame) -> Dict[str, Any]:
+        """Get dataset statistics for LLM context"""
+        stats = {
+            "n_rows": len(df),
+            "n_columns": len(df.columns),
+            "columns": [],
+        }
+        
+        for col in df.columns:
+            col_info = {
+                "name": col,
+                "dtype": str(df[col].dtype),
+                "nunique": int(df[col].nunique()),
+                "null_pct": round(df[col].isnull().sum() / len(df) * 100, 1),
+            }
+            
+            # For potential target columns, show value counts
+            if df[col].nunique() <= 10:
+                col_info["value_counts"] = df[col].value_counts().head(10).to_dict()
+            
+            stats["columns"].append(col_info)
+        
+        return stats
+
+    def _llm_analyze(
+        self,
+        user_specification: str,
+        df: pd.DataFrame,
+        stats: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        """Use LLM to analyze and decide target column and strategy"""
+        try:
+            # Build prompt with dataset context
+            columns_desc = []
+            for col in stats["columns"]:
+                desc = f"- {col['name']}: {col['dtype']}, {col['nunique']} unique values"
+                if "value_counts" in col:
+                    desc += f", distribution: {col['value_counts']}"
+                columns_desc.append(desc)
+            
+            prompt = f"""You are a data balancing expert. Analyze the user request and dataset to decide:
+1. Which column to balance (target_column)
+2. Which strategy to use
+
+## User Request
+"{user_specification}"
+
+## Dataset Info
+- Rows: {stats['n_rows']}
+- Columns: {stats['n_columns']}
+
+## Column Details
+{chr(10).join(columns_desc)}
+
+## Available Strategies
+- simple_oversample: Random duplication of minority class (fast, works always)
+- simple_undersample: Random removal from majority class (fast, loses data)
+- smote: SMOTE algorithm (good for numeric data)
+- tabudiff: Deep learning synthetic generation (best quality, slow)
+- hybrid: Mix of under/oversampling (balanced approach)
+
+## Output Format
+Respond with ONLY a JSON object (no markdown):
+{{"target_column": "column_name", "strategy": "strategy_name", "reason": "brief explanation"}}
+"""
+            
+            response = self.llm.invoke(prompt)
+            content = response.content.strip()
+            
+            # Parse JSON response
+            import json
+            # Handle potential markdown code blocks
+            if "```" in content:
+                content = content.split("```")[1]
+                if content.startswith("json"):
+                    content = content[4:]
+            
+            result = json.loads(content)
+            
+            # Validate target column exists
+            if result.get("target_column") not in df.columns:
+                logger.warning(f"LLM suggested non-existent column: {result.get('target_column')}")
+                return None
+            
+            # Get imbalance stats
+            target = result["target_column"]
+            counts = df[target].value_counts()
+            imbalance_ratio = counts.max() / counts.min() if counts.min() > 0 else float('inf')
+            
+            logger.info(f"LLM decision: {result}")
+            
+            return {
+                "target_column": result["target_column"],
+                "strategy": result.get("strategy", "simple_oversample"),
+                "imbalance_ratio": imbalance_ratio,
+                "n_classes": len(counts),
+                "llm_reason": result.get("reason", "")
+            }
+            
+        except Exception as e:
+            logger.warning(f"LLM analysis failed: {e}")
+            return None
+
+    def _heuristic_infer_target_column(self, user_specification: str, df: pd.DataFrame) -> Optional[str]:
+        """Infer target column from user specification and dataset using heuristics (fallback)."""
         spec_lower = user_specification.lower()
         columns = df.columns.tolist()
 
@@ -122,7 +317,8 @@ class BalancingToolAgent:
         user_specification: str,
         imbalance_ratio: float,
         n_rows: int,
-        df: pd.DataFrame
+        df: pd.DataFrame,
+        target_column: Optional[str] = None
     ) -> str:
         """Determine best balancing strategy based on user preferences and data."""
         spec_lower = user_specification.lower()

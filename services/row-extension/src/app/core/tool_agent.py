@@ -1,55 +1,173 @@
+"""Tool Agent for Row Extension - LLM-enhanced with heuristic fallback"""
 import os
-import sys
-from pathlib import Path
-from typing import Dict, Any
+import io
+import logging
+import pandas as pd
+import requests
+from typing import Dict, Any, Optional
 
-sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent.parent.parent / 'libs' / 'common' / 'src'))
-from common.tool_agent import BaseToolAgent
+logger = logging.getLogger(__name__)
 
-class RowExtensionToolAgent(BaseToolAgent):
-    """Intelligent agent for Row Extension Service"""
-    
-    def analyze_and_decide(self, dataset_id: str, user_specification: str) -> Dict[str, Any]:
-        """Analyze dataset and decide extension parameters using full dataset context"""
-        
-        prompt = f"""
-Based on the dataset provided above, decide how to extend/augment it with more rows.
 
-User Request: {user_specification}
-
-Available options:
-1. target_size: integer (number of rows to ADD, extract from user request)
-   - If user says "double", target_size = current row count
-   - If user says "add 1000", target_size = 1000
-
-2. method: "bootstrap" | "noise" | "hybrid" | "generator"
-   - "bootstrap": Simple random sampling with replacement (fastest)
-   - "noise": Add Gaussian noise to numeric columns (good for numeric data)
-   - "hybrid": Mix of bootstrap + noise
-   - "generator": Use generative model (highest quality, slowest)
-
-3. noise_level: float (0.01 to 0.5, only for "noise" or "hybrid")
-   - 0.05-0.1: Subtle variations
-   - 0.1-0.2: Moderate augmentation
-   - 0.2-0.5: Heavy augmentation
-
-Consider:
-1. Look at the data types (mostly numeric → consider "noise")
-2. Look at dataset size
-3. Consider what quality level the user needs
-
-Return JSON only:
-{{
-    "target_size": int,
-    "method": str,
-    "noise_level": float
-}}
-"""
-        
+def get_llm():
+    """Get LLM instance - supports OpenAI and Gemini"""
+    openai_key = os.getenv("OPENAI_API_KEY")
+    if openai_key:
         try:
-            decision = self.get_decision_with_data(dataset_id, prompt)
-            decision.setdefault("noise_level", 0.1)
-            return decision
-        except Exception:
-            return {"target_size": 2000, "method": "bootstrap", "noise_level": 0.1}
+            from langchain_openai import ChatOpenAI
+            return ChatOpenAI(model="gpt-4o-mini", openai_api_key=openai_key, temperature=0.1)
+        except ImportError:
+            return None
+    
+    gemini_key = os.getenv("GEMINI_API_KEY")
+    if gemini_key:
+        try:
+            from langchain_google_genai import ChatGoogleGenerativeAI
+            return ChatGoogleGenerativeAI(model="gemini-1.5-flash", google_api_key=gemini_key, temperature=0.1)
+        except ImportError:
+            return None
+    
+    return None
 
+
+class RowExtensionToolAgent:
+    """Intelligent agent for Row Extension - infers target_size, method, noise_level"""
+    
+    def __init__(self):
+        self.llm = get_llm()
+
+    def analyze_and_decide(
+        self,
+        dataset_url: str,
+        user_specification: str
+    ) -> Dict[str, Any]:
+        """
+        Analyze dataset and user specification to determine:
+        1. target_size - total rows desired
+        2. method - bootstrap, noise, hybrid, generator
+        3. noise_level - for noise methods
+        """
+        try:
+            # Download sample for analysis
+            response = requests.get(dataset_url, timeout=60)
+            response.raise_for_status()
+            df = pd.read_csv(io.StringIO(response.text), nrows=500)
+            
+            current_size = len(df)
+            
+            # Try LLM-based decision first
+            if self.llm:
+                llm_result = self._llm_analyze(user_specification, df, current_size)
+                if llm_result:
+                    return llm_result
+            
+            # Fall back to heuristics
+            return self._heuristic_analyze(user_specification, current_size)
+            
+        except Exception as e:
+            logger.warning(f"Analysis failed ({e}), using defaults")
+            return {"target_size": None, "method": "bootstrap", "noise_level": 0.1}
+
+    def _llm_analyze(
+        self,
+        user_specification: str,
+        df: pd.DataFrame,
+        current_size: int
+    ) -> Optional[Dict[str, Any]]:
+        """Use LLM to decide extension parameters"""
+        try:
+            numeric_cols = len(df.select_dtypes(include=['number']).columns)
+            cat_cols = len(df.select_dtypes(include=['object', 'category']).columns)
+            
+            prompt = f"""Decide how to extend this dataset based on user request.
+
+## User Request
+"{user_specification}"
+
+## Dataset Info
+- Current rows: {current_size}
+- Numeric columns: {numeric_cols}
+- Categorical columns: {cat_cols}
+
+## Options
+target_size: Total rows desired (integer). If user says "double" → {current_size * 2}. If "add 1000" → {current_size + 1000}
+
+method:
+- bootstrap: Fast, simple resampling (best for mixed data)
+- noise: Add Gaussian noise (best for mostly numeric data)
+- hybrid: Bootstrap + noise (balanced quality)
+- generator: AI generation (highest quality, slowest)
+
+noise_level: 0.05-0.2 (only used for noise/hybrid)
+
+## Output
+Respond with ONLY a JSON object (no markdown):
+{{"target_size": 2000, "method": "bootstrap", "noise_level": 0.1}}
+"""
+            
+            response = self.llm.invoke(prompt)
+            content = response.content.strip()
+            
+            import json
+            if "```" in content:
+                content = content.split("```")[1]
+                if content.startswith("json"):
+                    content = content[4:]
+            
+            result = json.loads(content)
+            result.setdefault("method", "bootstrap")
+            result.setdefault("noise_level", 0.1)
+            
+            logger.info(f"LLM decision: {result}")
+            return result
+            
+        except Exception as e:
+            logger.warning(f"LLM analysis failed: {e}")
+            return None
+
+    def _heuristic_analyze(
+        self,
+        user_specification: str,
+        current_size: int
+    ) -> Dict[str, Any]:
+        """Heuristic-based parameter selection"""
+        spec_lower = user_specification.lower()
+        
+        # Determine target size
+        target_size = None
+        if "double" in spec_lower:
+            target_size = current_size * 2
+        elif "triple" in spec_lower:
+            target_size = current_size * 3
+        else:
+            # Try to extract number
+            import re
+            numbers = re.findall(r'\b(\d+)\b', spec_lower)
+            if numbers:
+                num = int(numbers[0])
+                if num < current_size:
+                    target_size = current_size + num  # "add 1000"
+                else:
+                    target_size = num  # "extend to 5000"
+        
+        # Determine method
+        method = "bootstrap"
+        if "noise" in spec_lower:
+            method = "noise"
+        elif "hybrid" in spec_lower or "mix" in spec_lower:
+            method = "hybrid"
+        elif "generat" in spec_lower or "ai" in spec_lower or "synthetic" in spec_lower:
+            method = "generator"
+        
+        # Determine noise level
+        noise_level = 0.1
+        if "subtle" in spec_lower or "light" in spec_lower:
+            noise_level = 0.05
+        elif "heavy" in spec_lower or "strong" in spec_lower:
+            noise_level = 0.2
+        
+        return {
+            "target_size": target_size,
+            "method": method,
+            "noise_level": noise_level
+        }
