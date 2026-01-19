@@ -43,6 +43,7 @@ class WorkflowStep(TypedDict):
     dataset_produced: Optional[str]
     artifact_produced: Optional[str]
     metrics: Optional[Dict[str, Any]]
+    trace: Optional[List[str]]
     timestamp: str
 
 
@@ -188,7 +189,8 @@ def create_workflow_step(
     output_summary: Optional[str] = None,
     dataset_key: Optional[str] = None,
     artifact_key: Optional[str] = None,
-    metrics: Optional[Dict] = None
+    metrics: Optional[Dict] = None,
+    trace: Optional[List[str]] = None
 ) -> WorkflowStep:
     """
     Factory function to create a WorkflowStep with defaults.
@@ -204,6 +206,7 @@ def create_workflow_step(
         "dataset_produced": dataset_key,
         "artifact_produced": artifact_key,
         "metrics": metrics,
+        "trace": trace,
         "timestamp": datetime.utcnow().isoformat()
     }
 

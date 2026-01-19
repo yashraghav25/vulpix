@@ -1,61 +1,113 @@
+"""FastAPI routes for Modeling Service - Synced with Orchestrator"""
 from fastapi import APIRouter, HTTPException, Depends
 from ..models.schemas import TrainRequest, TrainResponse, PredictRequest, PredictResponse
 from ..core.service import ModelingService
-import pandas as pd
-
 from ..core.tool_agent import ModelingToolAgent
 
 router = APIRouter(prefix="/v1", tags=["modeling"])
 
+
 def get_service():
     return ModelingService()
+
 
 @router.post("/train", response_model=TrainResponse)
 async def train_model(
     request: TrainRequest,
     service: ModelingService = Depends(get_service)
 ):
-    """Train a predictive model with intelligent parameter selection"""
+    """
+    Train a predictive model (classification or regression).
+    
+    Downloads from GCS URL, trains model, uploads to Data Service /upload-artifact.
+    
+    Args via request body:
+    - dataset_url: GCS signed URL to download data
+    - user_id: For GCS upload path
+    - user_specification: Natural language (e.g., "predict income column")
+    
+    Returns model_id AND model_url for orchestrator parsing.
+    
+    Orchestrator expects response format:
+    "Model trained. Artifact ID: {model_id}. Artifact URL: {model_url}. Metrics: {...}"
+    """
     try:
-        # Tool agent decides parameters
+        # Tool agent analyzes dataset and decides parameters
         agent = ModelingToolAgent()
         decision = agent.analyze_and_decide(
-            request.dataset_id,
-            request.target_column,
+            request.dataset_url,
             request.user_specification
         )
         
-        request.task_type = request.task_type or decision.get("task_type", "classification")
-        request.model_type = request.model_type or decision.get("model_type", "xgboost")
+        # Merge with request overrides
+        target_column = request.target_column or decision.get("target_column")
+        task_type = request.task_type or decision.get("task_type", "classification")
+        model_type = request.model_type or decision.get("model_type", "xgboost")
+        
+        if not target_column:
+            raise ValueError("Could not infer target column. Please specify in user_specification.")
         
         result = service.train_model(
-            dataset_id=request.dataset_id,
-            target_column=request.target_column,
-            task_type=request.task_type,
-            model_type=request.model_type,
+            dataset_url=request.dataset_url,
+            user_id=request.user_id,
+            target_column=target_column,
+            task_type=task_type,
+            model_type=model_type,
             config=request.config
         )
-        return TrainResponse(**result)
+        
+        return TrainResponse(
+            model_id=result["model_id"],
+            model_url=result["model_url"],
+            metrics=result["metrics"],
+            task_type=result["task_type"],
+            model_type=result["model_type"],
+            target_column=result["target_column"],
+            message=result["message"]
+        )
+        
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+
 @router.post("/predict", response_model=PredictResponse)
-async def predict_model(
+async def predict_with_model(
     request: PredictRequest,
     service: ModelingService = Depends(get_service)
 ):
-    """Make predictions on new data"""
+    """
+    Make predictions on new data using a trained model.
+    
+    Downloads data from GCS URL, predicts, uploads results to Data Service /upload.
+    
+    Args via request body:
+    - model_id: ID of trained model (from previous train step)
+    - dataset_url: GCS signed URL for data to predict on
+    - user_id: For GCS upload path
+    
+    Returns dataset_id AND dataset_url for orchestrator parsing.
+    """
     try:
-        # Convert list of dicts to DataFrame
-        df = pd.DataFrame(request.data)
-        predictions = service.predict(request.model_id, df)
-        return PredictResponse(predictions=predictions.tolist())
+        result = service.predict(
+            model_id=request.model_id,
+            dataset_url=request.dataset_url,
+            user_id=request.user_id
+        )
+        
+        return PredictResponse(
+            dataset_id=result["dataset_id"],
+            dataset_url=result["dataset_url"],
+            rows_predicted=result["rows_predicted"],
+            message=result["message"]
+        )
+        
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
 
 @router.get("/health")
 async def health_check():

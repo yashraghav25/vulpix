@@ -1,87 +1,131 @@
-"""FastAPI routes for Generator Service"""
+"""FastAPI routes for Generator Service - Synced with Orchestrator"""
 from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks
-from ..models.schemas import TrainRequest, TrainResponse, SampleRequest, SampleResponse, GeneratorMetadata
+from ..models.schemas import (
+    TrainRequest, TrainResponse,
+    SampleRequest, SampleResponse,
+    GeneratorStatusRequest, GeneratorStatusResponse
+)
 from ..core.service import GeneratorService
-
 from ..core.tool_agent import GeneratorToolAgent
 
 router = APIRouter(prefix="/v1", tags=["generator"])
 
+
 def get_service():
     return GeneratorService()
 
+
 @router.post("/train", response_model=TrainResponse)
 async def train_generator(
-    request: TrainRequest, 
+    request: TrainRequest,
     background_tasks: BackgroundTasks,
     service: GeneratorService = Depends(get_service)
 ):
-    """Start a generator training job with intelligent parameter selection"""
+    """
+    Start a generator training job.
+    
+    Args via request body:
+    - dataset_url: GCS signed URL to download data
+    - user_id: For tracking
+    - user_specification: Natural language request
+    
+    Returns generator_id immediately, training runs in background.
+    """
     try:
-        # Tool agent analyzes and decides
+        # Tool agent analyzes dataset and decides hyperparameters
         agent = GeneratorToolAgent()
         decision = agent.analyze_and_decide(
-            request.dataset_id,
+            request.dataset_url,
             request.user_specification
         )
 
-        # Merge decision with request (request can override)
-        request.model_type = request.model_type or decision["model_type"]
-        request.epochs = request.epochs or decision["epochs"]
-        request.batch_size = request.batch_size or decision["batch_size"]
+        # Merge decision with request (request overrides if specified)
+        model_type = request.model_type or decision.get("model_type", "ctgan")
+        epochs = request.epochs or decision.get("epochs", 100)
+        batch_size = request.batch_size or decision.get("batch_size", 500)
 
-        gen_id = service.start_training(request)
-        # Launch background task
-        background_tasks.add_task(service.train_model_task, request, gen_id)
+        # Start training
+        generator_id = service.start_training(
+            dataset_url=request.dataset_url,
+            user_id=request.user_id,
+            model_type=model_type,
+            epochs=epochs,
+            batch_size=batch_size
+        )
+        
+        # Launch background training task
+        background_tasks.add_task(service.train_model, generator_id)
         
         return TrainResponse(
-            generator_id=gen_id,
+            generator_id=generator_id,
             status="pending",
-            message=f"Training started with {request.model_type} ({request.epochs} epochs)"
+            message=f"Training started with {model_type} ({epochs} epochs)"
         )
+        
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
 
 @router.post("/sample", response_model=SampleResponse)
 async def sample_generator(
     request: SampleRequest,
     service: GeneratorService = Depends(get_service)
 ):
-    """Sample from a trained generator with intelligent row count"""
+    """
+    Sample from a trained generator.
+    
+    Args via request body:
+    - generator_id: ID of trained generator
+    - user_id: For GCS upload path
+    - user_specification: Natural language (to extract num_rows)
+    
+    Returns dataset_id AND dataset_url for orchestrator to track.
+    """
     try:
-        # For sampling, we use the agent but it's simpler (mostly just parsing num_rows)
-        # We can repurpose analyze_and_decide or just parse here if simple enough.
-        # But let's use the agent's decision logic for consistency.
-        agent = GeneratorToolAgent()
-        # We need a dummy dataset id here or update analyze_and_decide to be more flexible.
-        # Actually, let's just parse num_rows if missing.
+        # Determine num_rows
         num_rows = request.num_rows
         if not num_rows:
-             # Just use a very basic prompt for sampling
-             prompt = f"Extract the number of rows to generate from this request: '{request.user_specification}'. Return JSON: {{'num_rows': int}}. Default if not found: 1000."
-             decision = agent.get_decision(prompt)
-             num_rows = decision.get("num_rows", 1000)
+            agent = GeneratorToolAgent()
+            decision = agent.get_decision(
+                f"Extract num_rows from: '{request.user_specification}'. "
+                f"Return JSON: {{\"num_rows\": int}}. Default: 1000."
+            )
+            num_rows = decision.get("num_rows", 1000)
 
-        dataset_id = service.sample(request.generator_id, num_rows)
-        return SampleResponse(
-            dataset_id=dataset_id,
-            message=f"Generated {num_rows} rows successfully"
+        result = service.sample(
+            generator_id=request.generator_id,
+            user_id=request.user_id,
+            num_rows=num_rows
         )
+        
+        return SampleResponse(
+            dataset_id=result["dataset_id"],
+            dataset_url=result["dataset_url"],
+            rows_generated=result["row_count"],
+            message=result["message"]
+        )
+        
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@router.get("/generators/{generator_id}", response_model=GeneratorMetadata)
+
+@router.get("/generators/{generator_id}", response_model=GeneratorStatusResponse)
 async def get_generator_status(
     generator_id: str,
     service: GeneratorService = Depends(get_service)
 ):
-    """Check training status"""
+    """Check training status of a generator"""
     try:
-        return service.get_metadata(generator_id)
-    except ValueError:
-        raise HTTPException(status_code=404, detail="Generator not found")
+        result = service.get_status(generator_id)
+        return GeneratorStatusResponse(**result)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
 @router.get("/health")
-def health_check():
+async def health_check():
     return {"status": "healthy", "service": "generator"}

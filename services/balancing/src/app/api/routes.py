@@ -27,6 +27,7 @@ async def balance_dataset(
 
         target_column = decision.get("target_column")
         strategy = decision.get("strategy", "simple_oversample")
+        reason = decision.get("reason", "Heuristic or Default Strategy")
 
         if not target_column:
             raise ValueError("Could not identify target column from specification")
@@ -36,7 +37,8 @@ async def balance_dataset(
             dataset_url=request.dataset_url,
             user_id=request.user_id,
             target_column=target_column,
-            strategy=strategy
+            strategy=strategy,
+            reason=reason
         )
 
         return BalanceResponse(

@@ -1,17 +1,22 @@
-"""Pydantic schemas for Imputer Service"""
-from typing import Optional, List, Dict, Any, Literal
+"""Pydantic schemas for Imputer Service - Synced with Orchestrator"""
+from typing import Optional, Dict
 from pydantic import BaseModel
 
+
 class ImputeRequest(BaseModel):
-    """Request to impute missing values"""
-    dataset_id: str
-    user_specification: str
-    strategy: Optional[str] = None
-    
+    """Request to impute missing values - uses dataset_url (GCS signed URL)"""
+    dataset_url: str  # GCS signed URL (from orchestrator)
+    user_id: str  # For GCS upload path
+    user_specification: str  # Natural language - agent infers strategy
+    strategy: Optional[str] = None  # Optional override
+
+
 class ImputeResponse(BaseModel):
-    """Response"""
-    original_dataset_id: str
-    imputed_dataset_id: str
-    cells_imputed: int
-    missing_before: Dict[str, int]
+    """Response - returns dataset_id AND dataset_url for orchestrator"""
+    dataset_id: str  # New dataset ID
+    dataset_url: str  # GCS signed URL for orchestrator to track
+    cells_imputed: int  # Number of cells that were imputed
+    missing_before: Dict[str, int]  # Missing counts per column before imputation
     message: str
+    summary: str
+    trace: Optional[list] = []

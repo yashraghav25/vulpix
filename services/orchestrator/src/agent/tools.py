@@ -60,7 +60,7 @@ def balance_dataset(dataset_url: str, user_id: str, user_specification: str) -> 
     resp = _post(f"{BALANCING_URL}/balance", payload)
     if "error" in resp:
         return f"Error: {resp['error']}"
-    return f"Dataset balanced. Dataset ID: {resp.get('dataset_id')}. URL: {resp.get('dataset_url')}. New counts: {resp.get('new_counts', {})}"
+    return f"Dataset balanced. Summary: {resp.get('summary', 'No summary')}. Dataset ID: {resp.get('dataset_id')}. URL: {resp.get('dataset_url')}. New counts: {resp.get('new_counts', {})}. Trace: {resp.get('trace', [])}"
 
 
 # ==============================================================================
@@ -80,7 +80,7 @@ def add_column_with_llm(dataset_url: str, user_id: str, user_specification: str)
     resp = _post(f"{COLUMN_LLM_URL}/add-column", payload)
     if "error" in resp:
         return f"Error: {resp['error']}"
-    return f"Column added. Dataset ID: {resp.get('dataset_id')}. URL: {resp.get('dataset_url')}"
+    return f"Column added. Summary: {resp.get('summary', 'No summary')}. Dataset ID: {resp.get('dataset_id')}. URL: {resp.get('dataset_url')}. Trace: {resp.get('trace', [])}"
 
 
 # ==============================================================================
@@ -116,7 +116,7 @@ def sample_generator(generator_id: str, user_id: str, user_specification: str) -
     resp = _post(f"{GENERATOR_URL}/sample", payload)
     if "error" in resp:
         return f"Error: {resp['error']}"
-    return f"Data generated. Dataset ID: {resp.get('dataset_id')}. URL: {resp.get('dataset_url')}. Rows: {resp.get('rows_generated')}"
+    return f"Data generated. Summary: {resp.get('summary', 'No summary')}. Dataset ID: {resp.get('dataset_id')}. URL: {resp.get('dataset_url')}. Rows: {resp.get('rows_generated')}. Trace: {resp.get('trace', [])}"
 
 
 def check_generator_status(generator_id: str) -> str:
@@ -271,7 +271,7 @@ def extend_dataset(dataset_url: str, user_id: str, user_specification: str) -> s
     resp = _post(f"{EXTENSION_URL}/extend", payload)
     if "error" in resp:
         return f"Error: {resp['error']}"
-    return f"Dataset extended. Dataset ID: {resp.get('dataset_id')}. URL: {resp.get('dataset_url')}. Rows added: {resp.get('rows_added')}"
+    return f"Dataset extended. Summary: {resp.get('summary', 'No summary')}. Dataset ID: {resp.get('dataset_id')}. URL: {resp.get('dataset_url')}. Rows added: {resp.get('rows_added')}. Trace: {resp.get('trace', [])}"
 
 
 # ==============================================================================
@@ -291,7 +291,7 @@ def visualize_dataset(dataset_url: str, user_id: str, user_specification: str) -
     resp = _post(f"{VISUALIZATION_URL}/visualize", payload)
     if "error" in resp:
         return f"Error: {resp['error']}"
-    return f"Visualization created. Artifact ID: {resp.get('artifact_id')}. Artifact URL: {resp.get('artifact_url')}. Type: {resp.get('chart_type')}"
+    return f"Visualization created. Summary: {resp.get('summary', 'No summary')}. Artifact ID: {resp.get('artifact_id')}. Artifact URL: {resp.get('artifact_url')}. Type: {resp.get('chart_type')}. Trace: {resp.get('trace', [])}"
 
 
 # ==============================================================================

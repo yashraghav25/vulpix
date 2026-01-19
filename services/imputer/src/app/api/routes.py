@@ -1,37 +1,61 @@
-"""FastAPI routes for Imputer Service"""
+"""FastAPI routes for Imputer Service - Synced with Orchestrator"""
 from fastapi import APIRouter, HTTPException, Depends
 from ..models.schemas import ImputeRequest, ImputeResponse
 from ..core.service import ImputerService
-
 from ..core.tool_agent import ImputerToolAgent
 
 router = APIRouter(prefix="/v1", tags=["imputer"])
 
+
 def get_service():
     return ImputerService()
+
 
 @router.post("/impute", response_model=ImputeResponse)
 async def impute_dataset(
     request: ImputeRequest,
     service: ImputerService = Depends(get_service)
 ):
-    """Impute missing values with intelligent strategy selection"""
+    """
+    Impute missing values in a dataset.
+    
+    Args via request body:
+    - dataset_url: GCS signed URL to download data
+    - user_id: For GCS upload path
+    - user_specification: Natural language request
+    
+    Returns dataset_id AND dataset_url for orchestrator to track.
+    """
     try:
-        # Tool agent decides strategy
+        # Tool agent analyzes dataset and decides strategy
         agent = ImputerToolAgent()
         decision = agent.analyze_and_decide(
-            request.dataset_id,
+            request.dataset_url,
             request.user_specification
         )
         
-        request.strategy = request.strategy or decision.get("strategy", "auto")
+        # Use request override if specified, otherwise use agent decision
+        strategy = request.strategy or decision.get("strategy", "auto")
         
-        result = service.impute_missing_values(request)
-        return ImputeResponse(**result)
+        result = service.impute_missing_values(
+            dataset_url=request.dataset_url,
+            user_id=request.user_id,
+            strategy=strategy
+        )
+        
+        return ImputeResponse(
+            dataset_id=result["dataset_id"],
+            dataset_url=result["dataset_url"],
+            cells_imputed=result["cells_imputed"],
+            missing_before=result["missing_before"],
+            message=result["message"]
+        )
+        
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
 
 @router.get("/health")
 async def health_check():

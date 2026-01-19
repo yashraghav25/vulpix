@@ -292,8 +292,21 @@ def tool_executor_node(state: AgentState) -> Dict[str, Any]:
         except:
             pass
 
+        # Extract trace (list of strings)
+        trace_steps = None
+        try:
+            trace_str = _extract(r"Trace:\s*(\[.*?\])", result_str)
+            if trace_str:
+                import ast
+                trace_steps = ast.literal_eval(trace_str)
+        except Exception:
+            pass
+
+        # Extract summary (overrides default or extracted from specific field)
+        summary_text = _extract(r"Summary:\s*(.*?)\.\s*(?:Dataset ID|Artifact ID|URL)", result_str)
+        
         # Create output summary
-        output_summary = _create_output_summary(tool_name, result_str)
+        output_summary = summary_text if summary_text else _create_output_summary(tool_name, result_str)
 
         workflow_step = create_workflow_step(
             step_id=idx + 1,
@@ -303,7 +316,8 @@ def tool_executor_node(state: AgentState) -> Dict[str, Any]:
             output_summary=output_summary,
             dataset_key=dataset_key,
             artifact_key=artifact_key,
-            metrics=metrics if metrics else None
+            metrics=metrics if metrics else None,
+            trace=trace_steps
         )
 
         logger.info(f"Executor: Step {idx+1} completed successfully")
@@ -415,7 +429,8 @@ def _create_output_summary(tool_name: str, result: str) -> str:
         return "Operation encountered an error"
     
     if "balance" in tool_name:
-        return "Dataset balanced successfully"
+        summary_text = _extract(r"Summary:\s*(.*?)\.\s*Dataset ID", result)
+        return summary_text if summary_text else "Dataset balanced successfully"
     elif "impute" in tool_name:
         cells = _extract(r"Cells imputed:\s*(\d+)", result)
         return f"Imputed {cells} missing values" if cells else "Missing values handled"

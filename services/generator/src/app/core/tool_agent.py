@@ -1,79 +1,236 @@
+"""Tool Agent for Generator Service - LLM-enhanced with heuristic fallback"""
 import os
-import sys
-from pathlib import Path
-from typing import Dict, Any
+import io
+import logging
+import pandas as pd
+import requests
+from typing import Dict, Any, Optional
 
-# Add libs/common/src to sys.path
-sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent.parent.parent / 'libs' / 'common' / 'src'))
-from common.tool_agent import BaseToolAgent
+logger = logging.getLogger(__name__)
 
-class GeneratorToolAgent(BaseToolAgent):
-    """Intelligent agent for Generator Service"""
+
+def get_llm():
+    """Get LLM instance - supports OpenAI and Gemini"""
+    openai_key = os.getenv("OPENAI_API_KEY")
+    if openai_key:
+        try:
+            from langchain_openai import ChatOpenAI
+            return ChatOpenAI(model="gpt-4o-mini", openai_api_key=openai_key, temperature=0.1)
+        except ImportError:
+            logger.warning("langchain_openai not installed, falling back to heuristics")
+            return None
     
-    def analyze_and_decide(self, dataset_id: str, user_specification: str) -> Dict[str, Any]:
-        """Analyze dataset and decide training hyperparameters using full dataset context"""
-        
-        # Read technical documentation for context
+    gemini_key = os.getenv("GEMINI_API_KEY")
+    if gemini_key:
         try:
-            doc_path = Path(r"d:\vulpix\TECHNICAL_DOCUMENTATION.md")
-            tech_doc = doc_path.read_text(encoding='utf-8')
-        except Exception:
-            tech_doc = "No technical documentation available."
+            from langchain_google_genai import ChatGoogleGenerativeAI
+            return ChatGoogleGenerativeAI(model="gemini-1.5-flash", google_api_key=gemini_key, temperature=0.1)
+        except ImportError:
+            logger.warning("langchain_google_genai not installed, falling back to heuristics")
+            return None
+    
+    return None
 
-        prompt = f"""
-Context:
-{tech_doc}
 
-Based on the dataset provided above, decide optimal synthetic data generation parameters.
+class GeneratorToolAgent:
+    """Intelligent agent for Generator Service - infers model type and hyperparameters"""
+    
+    def __init__(self):
+        self.llm = get_llm()
 
-User Request: {user_specification}
+    def analyze_and_decide(
+        self,
+        dataset_url: str,
+        user_specification: str
+    ) -> Dict[str, Any]:
+        """
+        Analyze dataset and user specification to determine:
+        1. model_type - which generative model to use
+        2. epochs - training epochs
+        3. batch_size - batch size
+        4. num_rows - for sampling (if applicable)
+        """
+        try:
+            # Download sample for analysis
+            response = requests.get(dataset_url, timeout=60)
+            response.raise_for_status()
+            df = pd.read_csv(io.StringIO(response.text), nrows=1000)
+            
+            # Try LLM-based decision first
+            if self.llm:
+                llm_result = self._llm_analyze(user_specification, df)
+                if llm_result:
+                    return llm_result
+            
+            # Fall back to heuristics
+            return self._heuristic_analyze(user_specification, df)
+            
+        except Exception as e:
+            logger.warning(f"Analysis failed ({e}), using defaults")
+            return self._default_params(user_specification)
 
-Available model types:
-- "ctgan": Best for general tabular data with mixed types. Good balance of quality and speed.
-- "tvae": Best for high dimensional data or when speed is needed. Variational autoencoder based.
-- "copula": Best for simple, mostly numeric data. Statistical approach, very fast.
-- "tabudiff": Best for complex distributions. Diffusion model based, highest quality but slower.
-- "masked_predictor": Best for data with strong feature dependencies.
+    def _llm_analyze(
+        self,
+        user_specification: str,
+        df: pd.DataFrame
+    ) -> Optional[Dict[str, Any]]:
+        """Use LLM to decide model type and hyperparameters"""
+        try:
+            # Build dataset context
+            n_rows = len(df)
+            n_cols = len(df.columns)
+            numeric_cols = df.select_dtypes(include=['number']).columns.tolist()
+            categorical_cols = [c for c in df.columns if c not in numeric_cols]
+            
+            prompt = f"""You are a synthetic data generation expert. Decide optimal parameters.
 
-Hyperparameter guidelines:
-1. epochs: Based on dataset size:
-   - <500 rows → 200-300 epochs
-   - 500-2000 rows → 100-200 epochs
-   - 2000-10000 rows → 50-100 epochs
-   - >10000 rows → 10-50 epochs
-2. batch_size: Based on row count and columns:
-   - Generally 100-500
-   - Smaller datasets → smaller batch (100-200)
-   - Larger datasets → larger batch (300-500)
-3. num_rows: Extract from user request, default to dataset size or 1000
+## User Request
+"{user_specification}"
 
-Consider:
-1. Look at the mix of numeric vs categorical columns
-2. Look at the data complexity from the sample
-3. Look at what the user specifically requested (fast, quality, specific model)
+## Dataset Info
+- Rows: {n_rows}
+- Columns: {n_cols}
+- Numeric columns: {len(numeric_cols)} ({numeric_cols[:5]}...)
+- Categorical columns: {len(categorical_cols)} ({categorical_cols[:5]}...)
 
-Return JSON only:
-{{
-    "model_type": str,
-    "epochs": int,
-    "batch_size": int,
-    "num_rows": int
-}}
+## Available Models
+- ctgan: Best for general tabular data with mixed types. Good balance of quality and speed.
+- tvae: Best for high dimensional data or when speed is needed. Variational autoencoder.
+- copula: Best for simple, mostly numeric data. Statistical approach, very fast.
+- tabudiff: Best for complex distributions. Diffusion model, highest quality but slower.
+
+## Hyperparameter Guidelines
+Epochs based on dataset size:
+- <500 rows → 200-300 epochs
+- 500-2000 rows → 100-200 epochs
+- 2000-10000 rows → 50-100 epochs
+- >10000 rows → 10-50 epochs
+
+Batch size: 100-500 (smaller for small datasets)
+
+## Output
+Respond with ONLY a JSON object (no markdown):
+{{"model_type": "ctgan", "epochs": 100, "batch_size": 500, "num_rows": 1000}}
 """
+            
+            response = self.llm.invoke(prompt)
+            content = response.content.strip()
+            
+            # Parse JSON
+            import json
+            if "```" in content:
+                content = content.split("```")[1]
+                if content.startswith("json"):
+                    content = content[4:]
+            
+            result = json.loads(content)
+            
+            # Ensure defaults
+            result.setdefault("model_type", "ctgan")
+            result.setdefault("epochs", 100)
+            result.setdefault("batch_size", 500)
+            result.setdefault("num_rows", 1000)
+            
+            logger.info(f"LLM decision: {result}")
+            return result
+            
+        except Exception as e:
+            logger.warning(f"LLM analysis failed: {e}")
+            return None
+
+    def _heuristic_analyze(
+        self,
+        user_specification: str,
+        df: pd.DataFrame
+    ) -> Dict[str, Any]:
+        """Heuristic-based parameter selection"""
+        spec_lower = user_specification.lower()
+        n_rows = len(df)
+        n_cols = len(df.columns)
+        
+        # Infer model type
+        model_type = "ctgan"  # Default
+        if "copula" in spec_lower:
+            model_type = "copula"
+        elif "tvae" in spec_lower or "vae" in spec_lower:
+            model_type = "tvae"
+        elif "tabudiff" in spec_lower or "diffusion" in spec_lower or "best" in spec_lower:
+            model_type = "tabudiff"
+        elif "fast" in spec_lower or "quick" in spec_lower:
+            model_type = "copula"
+        else:
+            # Auto-decide based on data
+            numeric_ratio = len(df.select_dtypes(include=['number']).columns) / n_cols if n_cols > 0 else 0
+            if numeric_ratio > 0.9:
+                model_type = "copula"
+            elif n_cols > 20:
+                model_type = "tvae"
+        
+        # Infer epochs
+        if n_rows < 500:
+            epochs = 250
+        elif n_rows < 2000:
+            epochs = 150
+        elif n_rows < 10000:
+            epochs = 75
+        else:
+            epochs = 30
+        
+        # Infer batch size
+        batch_size = min(500, max(100, n_rows // 10))
+        
+        # Infer num_rows from spec
+        num_rows = 1000
+        import re
+        match = re.search(r'(\d+)\s*(?:rows?|samples?|records?)', spec_lower)
+        if match:
+            num_rows = int(match.group(1))
+        
+        return {
+            "model_type": model_type,
+            "epochs": epochs,
+            "batch_size": batch_size,
+            "num_rows": num_rows
+        }
+
+    def _default_params(self, user_specification: str) -> Dict[str, Any]:
+        """Default parameters when we can't analyze data"""
+        spec_lower = user_specification.lower()
+        
+        model_type = "ctgan"
+        if "copula" in spec_lower:
+            model_type = "copula"
+        elif "tvae" in spec_lower:
+            model_type = "tvae"
+        elif "tabudiff" in spec_lower:
+            model_type = "tabudiff"
+        
+        num_rows = 1000
+        import re
+        match = re.search(r'(\d+)\s*(?:rows?|samples?|records?)', spec_lower)
+        if match:
+            num_rows = int(match.group(1))
+        
+        return {
+            "model_type": model_type,
+            "epochs": 100,
+            "batch_size": 500,
+            "num_rows": num_rows
+        }
+
+    def get_decision(self, prompt: str) -> Dict[str, Any]:
+        """Simple LLM decision for sampling (extracts num_rows)"""
+        if not self.llm:
+            return {"num_rows": 1000}
         
         try:
-            decision = self.get_decision_with_data(dataset_id, prompt)
-            # Ensure defaults if LLM misses something
-            decision.setdefault("model_type", "ctgan")
-            decision.setdefault("epochs", 50)
-            decision.setdefault("batch_size", 500)
-            decision.setdefault("num_rows", 1000)
-            return decision
+            response = self.llm.invoke(prompt)
+            import json
+            content = response.content.strip()
+            if "```" in content:
+                content = content.split("```")[1]
+                if content.startswith("json"):
+                    content = content[4:]
+            return json.loads(content)
         except Exception:
-            return {
-                "model_type": "ctgan",
-                "epochs": 50,
-                "batch_size": 500,
-                "num_rows": 1000
-            }
-
+            return {"num_rows": 1000}

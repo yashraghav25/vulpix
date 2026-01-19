@@ -1,87 +1,233 @@
-"""Imputation service using Genuity"""
+"""Imputation service using Genuity - Synced with Data Service"""
 import os
-import sys
-import uuid
+import io
+import logging
+import requests
 import pandas as pd
-from typing import Dict, Any, Optional
-from pathlib import Path
+from typing import Dict, Any
 
-# Add libs to path imports
-sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent.parent.parent / 'libs' / 'common' / 'src'))
-from common.storage import get_storage
 import genuity
 
-from ..models.schemas import ImputeRequest
+logger = logging.getLogger(__name__)
+
+# Data Service URL for uploading results
+DATA_SERVICE_URL = os.getenv("DATA_SERVICE_URL", "http://data-service:8009/v1")
+
 
 class ImputerService:
-    """Missing value imputation using Genuity"""
+    """Missing value imputation using Genuity - uses GCS URLs"""
     
     def __init__(self):
         """Initialize service"""
-        self.storage = get_storage()
+        self._activate_license()
         
+    def _activate_license(self):
         license_key = os.getenv("GENUITY_LICENSE_KEY")
         if license_key:
             try:
                 genuity.activate_license(license_key)
-            except Exception:
-                pass
-        
-    def impute_missing_values(self, request: ImputeRequest) -> Dict[str, Any]:
-        """
-        Impute missing values using Genuity TabularPreprocessor
-        """
-        # Load dataset
+            except Exception as e:
+                logger.warning(f"Genuity license activation failed: {e}")
+
+    def _request_with_retry(self, method, url, **kwargs):
+        """Execute HTTP request with simple retry logic (3 retries)"""
+        import time
+        from requests.exceptions import RequestException
+        for attempt in range(3):
+            try:
+                response = requests.request(method, url, **kwargs)
+                response.raise_for_status()
+                return response
+            except RequestException as e:
+                if attempt == 2:
+                    logger.error(f"Request failed after 3 attempts: {e}")
+                    raise e
+                logger.warning(f"Request failed (attempt {attempt+1}/3): {e}. Retrying in 1s...")
+                time.sleep(1)
+
+    def _generate_summary(self, trace: list, strategy: str, missing_count: int) -> str:
+        """Generate LLM summary of imputation"""
         try:
-            df = self.storage.load_dataframe(f"datasets/{request.dataset_id}/data.csv")
+            from .tool_agent import get_llm
+            llm = get_llm()
+            if not llm:
+                 return f"Imputed {missing_count} cells using {strategy} strategy."
+            
+            prompt = f"""Summarize this imputation task.
+Trace: {trace}
+Task: {strategy} imputation on {missing_count} missing cells.
+Output concise professional paragraph."""
+            response = llm.invoke(prompt)
+            import re
+            return re.sub(r'^["\']|["\']$', '', response.content.strip())
         except Exception:
-            raise ValueError(f"Dataset {request.dataset_id} not found")
-        
-        # Record missing values before imputation
-        missing_before = df.isna().sum().to_dict()
-        missing_mask = df.isna()
-        
-        if missing_mask.sum().sum() == 0:
-            return {
-                'original_dataset_id': request.dataset_id,
-                'imputed_dataset_id': request.dataset_id, # No change
-                'cells_imputed': 0,
-                'missing_before': {},
-                'message': "No missing values found"
-            }
-        
-        # Use Genuity preprocessor with imputation
-        preprocessor = genuity.TabularPreprocessor(
-            imputation_strategy=request.strategy,
-            verbose=False
-        )
-        
-        result = preprocessor.fit_transform(df)
-        preprocessed_df = result['preprocessed']
-        
-        # Use postprocessor to get back to original space
-        postprocessor = genuity.TabularPostprocessor(
-            preprocessor_object=preprocessor
-        )
+             return f"Imputed {missing_count} cells using {strategy} strategy."
+
+    def impute_missing_values(
+        self,
+        dataset_url: str,
+        user_id: str,
+        strategy: str = "auto"
+    ) -> Dict[str, Any]:
+        """
+        Impute missing values using Genuity TabularPreprocessor.
+        Downloads from GCS URL, uploads result to Data Service.
+        """
+        trace = []
         try:
-             imputed_df = postprocessor.inverse_transform_modified_data(preprocessed_df)
-        except AttributeError:
-             # Fallback if method named differently in this version of lib
-             imputed_df = postprocessor.inverse_transform(preprocessed_df)
+            # 1. Download dataset from GCS URL
+            trace.append(f"Downloading dataset from {dataset_url}")
+            logger.info("Downloading dataset for imputation")
+            response = self._request_with_retry("GET", dataset_url, timeout=120)
+            df = pd.read_csv(io.StringIO(response.text))
+            
+            initial_rows = len(df)
+            logger.info(f"Loaded dataset: {initial_rows} rows, {len(df.columns)} columns")
+            trace.append(f"Loaded {initial_rows} rows")
+            
+            # --- SANITIZATION & SAFETY ---
+            # 1. Memory Safety Check
+            MAX_ROWS = 1_000_000
+            if initial_rows > MAX_ROWS:
+                if strategy == "auto" or strategy == "ml":
+                    msg = f"Dataset large ({initial_rows}). Forcing 'mean' strategy for safety."
+                    logger.warning(msg)
+                    strategy = "mean"
+                    trace.append(f"Performance: {msg}")
+            
+            # 2. Drop entirely empty columns
+            original_cols = len(df.columns)
+            df.dropna(axis=1, how='all', inplace=True)
+            if len(df.columns) < original_cols:
+                trace.append(f"Dropped {original_cols - len(df.columns)} empty columns")
+            
+            # 3. Drop columns with too many missing values (>90%)
+            limit = len(df) * 0.9
+            df.dropna(axis=1, thresh=len(df)-limit, inplace=True)
+
+            # 4. Record missing values before imputation
+            missing_before = df.isna().sum().to_dict()
+            missing_mask = df.isna()
+            total_missing = int(missing_mask.sum().sum())
+            
+            if total_missing == 0:
+                summary = "No missing values found in dataset."
+                trace.append("No imputation needed.")
+                return self._upload_and_return(
+                    df=df,
+                    user_id=user_id,
+                    cells_imputed=0,
+                    missing_before={},
+                    message=summary,
+                    summary=summary,
+                    trace=trace
+                )
+            
+            trace.append(f"Found {total_missing} missing cells")
+            logger.info(f"Found {total_missing} missing cells")
+            
+            # 3. Use Genuity preprocessor with imputation
+            final_strategy = strategy
+            try:
+                trace.append(f"Attempting imputation with strategy: {strategy}")
+                preprocessor = genuity.TabularPreprocessor(
+                    imputation_strategy=strategy,
+                    verbose=False
+                )
+                
+                result = preprocessor.fit_transform(df)
+                preprocessed_df = result['preprocessed']
+                
+                # Use postprocessor to get back to original space
+                postprocessor = genuity.TabularPostprocessor(
+                    preprocessor_object=preprocessor,
+                    verbose=False
+                )
+                
+                try:
+                    imputed_df = postprocessor.inverse_transform_modified_data(preprocessed_df)
+                except AttributeError:
+                    imputed_df = postprocessor.inverse_transform(preprocessed_df)
+                
+                trace.append(f"Genuity imputation successful using {strategy}")
+                    
+            except Exception as e:
+                # Fallback
+                logger.warning(f"Genuity imputation failed: {e}, using simple imputation fallback")
+                trace.append(f"Primary imputation failed: {e}. Falling back to simple imputation.")
+                imputed_df = self._simple_impute(df)
+                final_strategy = "simple_fallback"
+                trace.append("Fallback to Simple Imputation (Mean/Mode) successful")
+            
+            # Generate Summary
+            summary = self._generate_summary(trace, final_strategy, total_missing)
+            
+            # 4. Upload to Data Service and return
+            return self._upload_and_return(
+                df=imputed_df,
+                user_id=user_id,
+                cells_imputed=total_missing,
+                missing_before={k: int(v) for k, v in missing_before.items() if v > 0},
+                message=f"Imputation complete using '{final_strategy}' strategy",
+                summary=summary,
+                trace=trace
+            )
+            
+        except Exception as e:
+            logger.error(f"Imputation process failed: {e}")
+            raise ValueError(f"Imputation process failed: {e}")
+
+    def _simple_impute(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Simple fallback imputation: mean for numeric, mode for categorical"""
+        imputed = df.copy()
+        for col in imputed.columns:
+            if imputed[col].isna().any():
+                if pd.api.types.is_numeric_dtype(imputed[col]):
+                    imputed[col].fillna(imputed[col].mean(), inplace=True)
+                else:
+                    mode = imputed[col].mode()
+                    if len(mode) > 0:
+                        imputed[col].fillna(mode[0], inplace=True)
+        return imputed
+
+    def _upload_and_return(
+        self,
+        df: pd.DataFrame,
+        user_id: str,
+        cells_imputed: int,
+        missing_before: Dict[str, int],
+        message: str,
+        summary: str,
+        trace: list
+    ) -> Dict[str, Any]:
+        """Upload dataframe to Data Service and return response for orchestrator"""
+        csv_data = df.to_csv(index=False)
         
-        # Generate new dataset ID
-        imputed_dataset_id = str(uuid.uuid4())
-        
-        # Store imputed dataset
-        self.storage.save_dataframe(imputed_df, f"datasets/{imputed_dataset_id}/data.csv")
-        
-        # Compute stats
-        cells_imputed = missing_mask.sum().sum()
-        
-        return {
-            'original_dataset_id': request.dataset_id,
-            'imputed_dataset_id': imputed_dataset_id,
-            'cells_imputed': int(cells_imputed),
-            'missing_before': {k: int(v) for k, v in missing_before.items() if v > 0},
-            'message': "Imputation successful"
-        }
+        try:
+            response = self._request_with_retry(
+                "POST",
+                f"{DATA_SERVICE_URL}/upload",
+                data={
+                    "user_id": user_id,
+                    "data": csv_data,
+                    "filename": "imputed_data.csv"
+                },
+                timeout=120
+            )
+            result = response.json()
+            
+            logger.info(f"Uploaded imputed dataset: {result['dataset_id']}")
+            
+            return {
+                "dataset_id": result["dataset_id"],
+                "dataset_url": result["dataset_url"],
+                "cells_imputed": cells_imputed,
+                "missing_before": missing_before,
+                "message": message,
+                "summary": summary,
+                "trace": trace
+            }
+            
+        except requests.exceptions.RequestException as e:
+            logger.error(f"Failed to upload imputed data: {e}")
+            raise ValueError(f"Failed to upload imputed data: {e}")

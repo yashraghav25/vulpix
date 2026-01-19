@@ -1,22 +1,49 @@
+"""Entry point for Profile Service"""
 import os
 from pathlib import Path
 from dotenv import load_dotenv
 
 # Load .env from project root
 env_path = Path(__file__).resolve().parents[4] / '.env'
-load_dotenv(dotenv_path=env_path)
-"""Entry point for Profile Service"""
+if env_path.exists():
+    load_dotenv(dotenv_path=env_path)
+
+import logging
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from .api.routes import router
 
-app = FastAPI(title="Genuity Profile & Evaluation Service", version="1.0.0")
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+)
+
+app = FastAPI(
+    title="Profile Service",
+    description="Dataset profiling, quality evaluation, and privacy assessment",
+    version="1.0.0"
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 app.include_router(router)
 
-@app.get("/v1/health")
-def health_check():
-    return {"status": "healthy", "service": "profile-service"}
+
+@app.get("/")
+async def root():
+    return {
+        "service": "profile-service",
+        "version": "1.0.0",
+        "status": "running"
+    }
+
 
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=8002)
-
