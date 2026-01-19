@@ -7,6 +7,8 @@ import { Header } from '@/components/header/Header';
 import { ChatInput } from '@/components/chat/ChatInput';
 import { MessageBubble } from '@/components/chat/MessageBubble';
 import { Conversation, Dataset, Message } from '@/lib/types';
+import { chatService } from '@/lib/chatService';
+import { auth } from '@/firebase/firebaseClient';
 
 export default function ChatPage() {
   const router = useRouter();
@@ -25,45 +27,98 @@ export default function ChatPage() {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [currentConversation?.messages]);
 
-  // Initialize with a welcome message if this is a new conversation
+  // Fetch history if conversationId exists
   useEffect(() => {
-    if (!currentConversation && conversationId) {
-      const newConversation: Conversation = {
-        id: conversationId,
-        title: 'Introduction to Synthetic Data',
-        messages: [
-          {
-            id: 'welcome',
-            role: 'assistant',
-            content: `Hi, I'm Vulpix.
+    const fetchHistory = async () => {
+      if (conversationId) {
+        setIsLoading(true);
+        try {
+          const history = await chatService.getHistory(conversationId);
+          
+          const messages: Message[] = history.messages.map((m: any) => ({
+            id: m.id,
+            role: m.role,
+            content: m.content,
+            timestamp: new Date(m.timestamp)
+          }));
 
-I'm here to help you manage the entire data lifecycle. You can ask me to:
+          const conversation: Conversation = {
+            id: conversationId,
+            title: messages.length > 0 ? messages[0].content.substring(0, 30) : 'New Conversation',
+            messages: messages,
+            updatedAt: new Date()
+          };
+          
+          setCurrentConversation(conversation);
+        } catch (error) {
+          console.error("Failed to fetch history:", error);
+          // Fallback to welcome message if history fails (e.g., new thread)
+          const welcomeConversation: Conversation = {
+            id: conversationId,
+            title: 'New Conversation',
+            messages: [
+              {
+                id: 'welcome',
+                role: 'assistant',
+                content: "Hi, I'm Vulpix. How can I help you today?",
+                timestamp: new Date(),
+              }
+            ],
+            updatedAt: new Date(),
+          };
+          setCurrentConversation(welcomeConversation);
+        } finally {
+          setIsLoading(false);
+        }
+      }
+    };
 
-• Analyze: Create dashboards and run predictive models
-• Process: Build automated ETL pipelines and clean messy data
-• Secure: Encrypt sensitive files and enforce governance policies
-• Generate: Create high-fidelity synthetic data for testing
-• Connect: Integrate APIs and stream real-time data sources
+    fetchHistory();
+  }, [conversationId]);
 
-What are we building today?`,
-            timestamp: new Date(),
-          },
-        ],
-        updatedAt: new Date(),
-      };
-      setCurrentConversation(newConversation);
-      setConversations([newConversation]);
-    }
-  }, [conversationId, currentConversation]);
+  // Fetch threads and datasets for the sidebar
+  useEffect(() => {
+    const fetchSidebarData = async () => {
+      const user = auth.currentUser;
+      if (user) {
+        try {
+          const [threadsData, datasetsData] = await Promise.all([
+            chatService.listThreads(user.uid),
+            chatService.listDatasets(user.uid)
+          ]);
+
+          setConversations(threadsData.map((t: any) => ({
+            id: t.id,
+            title: t.title,
+            messages: [], // We don't need full messages for the sidebar
+            updatedAt: new Date(t.updatedAt)
+          })));
+
+          setDatasets(datasetsData.map((d: any) => ({
+            id: d.id,
+            name: d.name,
+            rows: d.rows,
+            type: d.type
+          })));
+        } catch (error) {
+          console.error("Failed to fetch sidebar data:", error);
+        }
+      }
+    };
+
+    fetchSidebarData();
+  }, [auth.currentUser]);
 
   const handleNewChat = () => {
     router.push('/');
   };
 
-  const handleSendMessage = (content: string) => {
-    if (!currentConversation) return;
+  const handleSendMessage = async (content: string) => {
+    if (!currentConversation || !conversationId) return;
+    const user = auth.currentUser;
+    if (!user) return;
 
-    // Add user message
+    // Add user message to UI immediately
     const userMessage: Message = {
       id: Date.now().toString(),
       role: 'user',
@@ -71,27 +126,27 @@ What are we building today?`,
       timestamp: new Date(),
     };
 
-    const updatedMessages = [...currentConversation.messages, userMessage];
-    
     setCurrentConversation({
       ...currentConversation,
-      messages: updatedMessages,
+      messages: [...currentConversation.messages, userMessage],
       updatedAt: new Date(),
     });
 
-    // Simulate loading state
     setIsLoading(true);
 
-    // TODO: This is where the backend call will happen
-    // For now, we'll just show the loading state
-    setTimeout(() => {
-      setIsLoading(false);
-      
-      // Add a placeholder assistant response
+    try {
+      const response = await chatService.sendMessage({
+        userId: user.uid,
+        threadId: conversationId,
+        prompt: content,
+        // datasetUrl: ... (get this from global state if defined)
+      });
+
+      // Add assistant response to UI
       const assistantMessage: Message = {
-        id: (Date.now() + 1).toString(),
+        id: Date.now().toString(),
         role: 'assistant',
-        content: 'This is where the AI response will appear. Backend integration coming soon.',
+        content: response.content,
         timestamp: new Date(),
       };
 
@@ -103,7 +158,24 @@ What are we building today?`,
           updatedAt: new Date(),
         };
       });
-    }, 2000);
+    } catch (error) {
+      console.error("Chat Error:", error);
+      const errorMessage: Message = {
+        id: 'error-' + Date.now(),
+        role: 'assistant',
+        content: 'Sorry, I encountered an error processing your request.',
+        timestamp: new Date(),
+      };
+      setCurrentConversation((prev) => {
+        if (!prev) return null;
+        return {
+          ...prev,
+          messages: [...prev.messages, errorMessage],
+        };
+      });
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   const handleSelectConversation = (id: string) => {

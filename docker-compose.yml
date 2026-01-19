@@ -7,16 +7,24 @@ services:
     environment:
       POSTGRES_USER: user
       POSTGRES_PASSWORD: password
-      POSTGRES_DB: genuity_metadata
+      POSTGRES_DB: vulpix_metadata
     ports:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: [ "CMD-SHELL", "pg_isready -U user" ]
+      test: ["CMD-SHELL", "pg_isready -U user"]
       interval: 5s
       timeout: 5s
       retries: 5
+
+  gcs:
+    image: fsouza/fake-gcs-server
+    command: -scheme http -external-url http://gcs:4443
+    ports:
+      - "4443:4443"
+    volumes:
+      - ./data/gcs:/data/storage
 
   minio:
     image: minio/minio
@@ -35,230 +43,179 @@ services:
     ports:
       - "6379:6379"
 
-  # --- Microservices ---
-  ingestion:
+  # Initialization for GCS (Creates the bucket)
+  gcs-init:
+    image: curlimages/curl
+    command: >
+      sh -c "until curl -s http://gcs:4443/storage/v1/b?project=vulpix-local; do echo waiting for gcs; sleep 1; done;
+             curl -X POST http://gcs:4443/storage/v1/b?project=vulpix-local -H 'Content-Type: application/json' -d '{\"name\": \"vulpix-datasets\"}'"
+    depends_on:
+      - gcs
+
+  # --- Core Services ---
+  data-service:
     build:
       context: .
-      dockerfile: services/ingestion/Dockerfile
+      dockerfile: services/data-service/Dockerfile
     environment:
+      - GCS_SERVICE_ACCOUNT_KEY=/app/secrets/gcs-key.json
+      - STORAGE_EMULATOR_HOST=http://gcs:4443
+      - GCS_BUCKET=vulpix-datasets
       - GENUITY_LICENSE_KEY=${GENUITY_LICENSE_KEY}
-      - STORAGE_TYPE=s3
-      - S3_ENDPOINT_URL=http://minio:9000
-      - AWS_ACCESS_KEY_ID=minioadmin
-      - AWS_SECRET_ACCESS_KEY=minioadmin
-      - CATALOG_URL=http://catalog:8008/v1/datasets
-    ports:
-      - "8001:8001"
-    depends_on:
-      - minio
-
-  profile-service:
-    build:
-      context: .
-      dockerfile: services/profile-service/Dockerfile
-    environment:
-      - GENUITY_LICENSE_KEY=${GENUITY_LICENSE_KEY}
-      - STORAGE_TYPE=s3
-      - S3_ENDPOINT_URL=http://minio:9000
-      - AWS_ACCESS_KEY_ID=minioadmin
-      - AWS_SECRET_ACCESS_KEY=minioadmin
-    ports:
-      - "8002:8002"
-    depends_on:
-      - minio
-
-  generator:
-    build:
-      context: .
-      dockerfile: services/generator/Dockerfile
-    environment:
-      - GENUITY_LICENSE_KEY=${GENUITY_LICENSE_KEY}
-      - STORAGE_TYPE=s3
-      - S3_ENDPOINT_URL=http://minio:9000
-      - AWS_ACCESS_KEY_ID=minioadmin
-      - AWS_SECRET_ACCESS_KEY=minioadmin
-    ports:
-      - "8003:8003"
-    depends_on:
-      - minio
-
-  composer:
-    build:
-      context: .
-      dockerfile: services/composer/Dockerfile
-    environment:
-      - STORAGE_TYPE=s3
-      - S3_ENDPOINT_URL=http://minio:9000
-      - AWS_ACCESS_KEY_ID=minioadmin
-      - AWS_SECRET_ACCESS_KEY=minioadmin
-    ports:
-      - "8004:8004"
-    depends_on:
-      - minio
-
-  balancing:
-    build:
-      context: .
-      dockerfile: services/balancing/Dockerfile
-    environment:
-      - STORAGE_TYPE=s3
-      - S3_ENDPOINT_URL=http://minio:9000
-      - AWS_ACCESS_KEY_ID=minioadmin
-      - AWS_SECRET_ACCESS_KEY=minioadmin
-    ports:
-      - "8005:8005"
-    depends_on:
-      - minio
-
-  column-llm-adder:
-    build:
-      context: .
-      dockerfile: services/column-llm-adder/Dockerfile
-    environment:
-      - STORAGE_TYPE=s3
-      - S3_ENDPOINT_URL=http://minio:9000
-      - AWS_ACCESS_KEY_ID=minioadmin
-      - AWS_SECRET_ACCESS_KEY=minioadmin
-      - GEMINI_API_KEY=${GEMINI_API_KEY}
-    ports:
-      - "8006:8006"
-    depends_on:
-      - minio
-
-  imputer:
-    build:
-      context: .
-      dockerfile: services/imputer/Dockerfile
-    environment:
-      - GENUITY_LICENSE_KEY=${GENUITY_LICENSE_KEY}
-      - STORAGE_TYPE=s3
-      - S3_ENDPOINT_URL=http://minio:9000
-      - AWS_ACCESS_KEY_ID=minioadmin
-      - AWS_SECRET_ACCESS_KEY=minioadmin
-    ports:
-      - "8007:8007"
-    depends_on:
-      - minio
-
-  catalog:
-    build:
-      context: .
-      dockerfile: services/catalog/Dockerfile
-    environment:
-      - POSTGRES_URL=postgresql://user:password@postgres:5432/genuity_metadata
-    ports:
-      - "8008:8008"
-    depends_on:
-      - postgres
-
-  outlier-detector:
-    build:
-      context: .
-      dockerfile: services/outlier-detector/Dockerfile
-    environment:
-      - STORAGE_TYPE=s3
-      - S3_ENDPOINT_URL=http://minio:9000
-      - AWS_ACCESS_KEY_ID=minioadmin
-      - AWS_SECRET_ACCESS_KEY=minioadmin
     ports:
       - "8009:8009"
+    volumes:
+      - ./secrets:/app/secrets
     depends_on:
-      - minio
+      - gcs
 
-  visualization-service:
-    build:
-      context: .
-      dockerfile: services/visualization-service/Dockerfile
-    environment:
-      - GENUITY_LICENSE_KEY=${GENUITY_LICENSE_KEY}
-      - STORAGE_TYPE=s3
-      - S3_ENDPOINT_URL=http://minio:9000
-      - AWS_ACCESS_KEY_ID=minioadmin
-      - AWS_SECRET_ACCESS_KEY=minioadmin
-      - S3_BUCKET=genuity-data
-    ports:
-      - "8010:8010"
-    depends_on:
-      - minio
-
-  modeling:
-    build:
-      context: .
-      dockerfile: services/modeling/Dockerfile
-    environment:
-      - GENUITY_LICENSE_KEY=${GENUITY_LICENSE_KEY}
-      - STORAGE_TYPE=s3
-      - S3_ENDPOINT_URL=http://minio:9000
-      - AWS_ACCESS_KEY_ID=minioadmin
-      - AWS_SECRET_ACCESS_KEY=minioadmin
-      - S3_BUCKET=genuity-data
-    ports:
-      - "8011:8011"
-    depends_on:
-      - minio
-
-  row-extension:
-    build:
-      context: .
-      dockerfile: services/row-extension/Dockerfile
-    environment:
-      - GENUITY_LICENSE_KEY=${GENUITY_LICENSE_KEY}
-      - STORAGE_TYPE=s3
-      - S3_ENDPOINT_URL=http://minio:9000
-      - AWS_ACCESS_KEY_ID=minioadmin
-      - AWS_SECRET_ACCESS_KEY=minioadmin
-      - S3_BUCKET=genuity-data
-    ports:
-      - "8012:8012"
-    depends_on:
-      - minio
-
-  privacy-evaluator:
-    build:
-      context: .
-      dockerfile: services/privacy-evaluator/Dockerfile
-    environment:
-      - GENUITY_LICENSE_KEY=${GENUITY_LICENSE_KEY}
-      - STORAGE_TYPE=s3
-      - S3_ENDPOINT_URL=http://minio:9000
-      - AWS_ACCESS_KEY_ID=minioadmin
-      - AWS_SECRET_ACCESS_KEY=minioadmin
-      - S3_BUCKET=genuity-data
-    ports:
-      - "8013:8013"
-    depends_on:
-      - minio
-
-  # Orchestrator (Placeholder for now, but linked)
   orchestrator:
     build:
       context: .
       dockerfile: services/orchestrator/Dockerfile
     environment:
-      - POSTGRES_URL=postgresql://user:password@postgres:5432/genuity_metadata
-      - REDIS_URL=redis://redis:6379/0
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
       - GEMINI_API_KEY=${GEMINI_API_KEY}
-      - GOOGLE_API_KEY=${GEMINI_API_KEY}
-      - INGESTION_URL=http://ingestion:8001/v1
-      - PROFILE_URL=http://profile-service:8002/v1
-      - GENERATOR_URL=http://generator:8003/v1
       - BALANCING_URL=http://balancing:8005/v1
       - COLUMN_LLM_URL=http://column-llm-adder:8006/v1
+      - GENERATOR_URL=http://generator:8003/v1
       - IMPUTER_URL=http://imputer:8007/v1
-      - COMPOSER_URL=http://composer:8004/v1
-      - CATALOG_URL=http://catalog:8008/v1
-      - OUTLIER_URL=http://outlier-detector:8009/v1
-      - VISUALIZATION_URL=http://visualization-service:8010/v1
       - MODELING_URL=http://modeling:8011/v1
-      - EXTENSION_URL=http://row-extension:8012/v1
+      - OUTLIER_URL=http://outlier-detector:8008/v1
       - PRIVACY_EVAL_URL=http://privacy-evaluator:8013/v1
+      - PROFILE_URL=http://profile-service:8002/v1
+      - EXTENSION_URL=http://row-extension:8012/v1
+      - VISUALIZATION_URL=http://visualization-service:8010/v1
     ports:
       - "8000:8000"
+    volumes:
+      - ./services/orchestrator/genuity_metadata.db:/app/service/genuity_metadata.db
     depends_on:
-      - postgres
-      - redis
-      - catalog
+      - balancing
+      - column-llm-adder
+      - generator
+      - imputer
+      - modeling
+      - outlier-detector
+      - privacy-evaluator
+      - profile-service
+      - row-extension
+      - visualization-service
+
+  # --- Tool Services ---
+  balancing:
+    build: { context: ., dockerfile: services/balancing/Dockerfile }
+    environment:
+      - STORAGE_EMULATOR_HOST=http://gcs:4443
+      - DATA_SERVICE_URL=http://data-service:8009/v1
+    ports: ["8005:8005"]
+    depends_on: [gcs, data-service]
+
+  profile-service:
+    build: { context: ., dockerfile: services/profile-service/Dockerfile }
+    environment:
+      - STORAGE_TYPE=s3
+      - S3_ENDPOINT_URL=http://minio:9000
+      - AWS_ACCESS_KEY_ID=minioadmin
+      - AWS_SECRET_ACCESS_KEY=minioadmin
+      - STORAGE_EMULATOR_HOST=http://gcs:4443
+    ports: ["8002:8002"]
+    depends_on: [minio, gcs]
+
+  generator:
+    build: { context: ., dockerfile: services/generator/Dockerfile }
+    environment:
+      - STORAGE_EMULATOR_HOST=http://gcs:4443
+      - DATA_SERVICE_URL=http://data-service:8009/v1
+    ports: ["8003:8003"]
+    depends_on: [gcs, data-service]
+
+  column-llm-adder:
+    build: { context: ., dockerfile: services/column-llm-adder/Dockerfile }
+    environment:
+      - STORAGE_EMULATOR_HOST=http://gcs:4443
+      - DATA_SERVICE_URL=http://data-service:8009/v1
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+    ports: ["8006:8006"]
+    depends_on: [gcs, data-service]
+
+  imputer:
+    build: { context: ., dockerfile: services/imputer/Dockerfile }
+    environment:
+      - STORAGE_EMULATOR_HOST=http://gcs:4443
+      - DATA_SERVICE_URL=http://data-service:8009/v1
+    ports: ["8007:8007"]
+    depends_on: [gcs, data-service]
+
+  outlier-detector:
+    build: { context: ., dockerfile: services/outlier-detector/Dockerfile }
+    environment:
+      - STORAGE_EMULATOR_HOST=http://gcs:4443
+      - DATA_SERVICE_URL=http://data-service:8009/v1
+    ports: ["8008:8008"]
+    depends_on: [gcs, data-service]
+
+  visualization-service:
+    build: { context: ., dockerfile: services/visualization-service/Dockerfile }
+    environment:
+      - STORAGE_EMULATOR_HOST=http://gcs:4443
+      - DATA_SERVICE_URL=http://data-service:8009/v1
+    ports: ["8010:8010"]
+    depends_on: [gcs, data-service]
+
+  modeling:
+    build: { context: ., dockerfile: services/modeling/Dockerfile }
+    environment:
+      - STORAGE_TYPE=s3
+      - S3_ENDPOINT_URL=http://minio:9000
+      - AWS_ACCESS_KEY_ID=minioadmin
+      - AWS_SECRET_ACCESS_KEY=minioadmin
+      - STORAGE_EMULATOR_HOST=http://gcs:4443
+      - DATA_SERVICE_URL=http://data-service:8009/v1
+    ports: ["8011:8011"]
+    depends_on: [minio, gcs, data-service]
+
+  row-extension:
+    build: { context: ., dockerfile: services/row-extension/Dockerfile }
+    environment:
+      - STORAGE_EMULATOR_HOST=http://gcs:4443
+      - DATA_SERVICE_URL=http://data-service:8009/v1
+    ports: ["8012:8012"]
+    depends_on: [gcs, data-service]
+
+  privacy-evaluator:
+    build:
+      context: ./services/privacy-evaluator
+    ports: ["8013:8013"]
+    depends_on: [minio, gcs]
+
+  # --- Vulpix Frontend ---
+  vulpix-backend:
+    build:
+      context: ./webapp/backend
+    environment:
+      - PORT=3000
+      - ORCHESTRATOR_URL=http://orchestrator:8000
+      - DATA_SERVICE_URL=http://data-service:8009/v1
+    ports:
+      - "3000:3000"
+    volumes:
+      - vulpix_backend_data:/app/data
+    depends_on:
+      - orchestrator
+      - data-service
+
+  vulpix-ui:
+    build:
+      context: ./webapp
+    environment:
+      - NEXT_PUBLIC_PROTECTED_API_URL=http://localhost:3000
+    ports:
+      - "3001:3000"
+    depends_on:
+      - vulpix-backend
 
 volumes:
   postgres_data:
   minio_data:
+  vulpix_backend_data:

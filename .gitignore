@@ -50,3 +50,4 @@ artifacts/
 
 node_modules/
 
+secrets/

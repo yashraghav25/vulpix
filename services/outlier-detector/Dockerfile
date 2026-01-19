@@ -16,4 +16,4 @@ RUN pip install -e /app/libs/common
 
 ENV PYTHONPATH=/app
 
-CMD ["uvicorn", "src.app.main:app", "--host", "0.0.0.0", "--port", "8009"]
+CMD ["uvicorn", "src.app.main:app", "--host", "0.0.0.0", "--port", "8008"]

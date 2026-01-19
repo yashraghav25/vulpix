@@ -1,0 +1,1076 @@
+# Orchestrator Service - Complete Documentation
+
+> **Version**: 1.0.0  
+> **Last Updated**: 2026-01-17  
+> **Purpose**: Tool Implementation and Deployment Reference
+
+---
+
+## Table of Contents
+
+1. [Architecture Overview](#1-architecture-overview)
+2. [Directory Structure](#2-directory-structure)
+3. [Request Flow](#3-request-flow)
+4. [Database Design](#4-database-design)
+5. [Core Files](#5-core-files)
+6. [Agent Files](#6-agent-files)
+7. [Tool Implementation Guide](#7-tool-implementation-guide)
+8. [Deployment Configuration](#8-deployment-configuration)
+9. [Environment Variables](#9-environment-variables)
+10. [API Reference](#10-api-reference)
+
+---
+
+## 1. Architecture Overview
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                         Frontend                                │
+└─────────────────────────────────────────────────────────────────┘
+                              │
+                              ▼
+┌─────────────────────────────────────────────────────────────────┐
+│                    Express Backend (Port 3000)                  │
+│  - Firebase Auth                                                │
+│  - Proxies to Orchestrator and Data Service                   │
+└─────────────────────────────────────────────────────────────────┘
+             │                                    │
+             ▼                                    ▼
+┌────────────────────────┐          ┌─────────────────────────────┐
+│ Orchestrator (Port 8000)│          │ Data Service (Port 8009)    │
+│ - LangGraph Agent      │          │ - GCS Upload/Download       │
+│ - Conversation Manager │          │ - PII Detection (Genuity)   │
+│ - SQLite DB            │          │ - Signed URL Generation     │
+└────────────────────────┘          └─────────────────────────────┘
+             │
+             ▼
+┌─────────────────────────────────────────────────────────────────┐
+│                    Processing Services                          │
+│ ┌──────────┐ ┌──────────┐ ┌─────────┐ ┌─────────┐ ┌──────────┐ │
+│ │Balancing │ │Generator │ │Imputer  │ │Modeling │ │Profile   │ │
+│ │:8005     │ │:8003     │ │:8007    │ │:8011    │ │:8002     │ │
+│ └──────────┘ └──────────┘ └─────────┘ └─────────┘ └──────────┘ │
+│ ┌──────────┐ ┌──────────┐ ┌─────────┐ ┌─────────┐ ┌──────────┐ │
+│ │Outlier   │ │Visualize │ │ColumnLLM│ │RowExt  │ │Privacy   │ │
+│ │:8008     │ │:8010     │ │:8006    │ │:8012    │ │:8013     │ │
+│ └──────────┘ └──────────┘ └─────────┘ └─────────┘ └──────────┘ │
+└─────────────────────────────────────────────────────────────────┘
+                              │
+                              ▼
+┌─────────────────────────────────────────────────────────────────┐
+│                    Google Cloud Storage                         │
+│  - Datasets (CSV)                                              │
+│  - Artifacts (models, charts, reports)                         │
+│  - Signed URLs (1-year expiry)                                 │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 2. Directory Structure
+
+```
+services/orchestrator/
+├── Dockerfile
+├── requirements.txt
+└── src/
+    ├── __init__.py
+    ├── agent/
+    │   ├── __init__.py
+    │   ├── state.py        # AgentState + TypedDicts
+    │   ├── graph.py        # LangGraph definition
+    │   ├── nodes.py        # Planner, Executor, Responder
+    │   └── tools.py        # Tool functions + TOOL_REGISTRY
+    └── app/
+        ├── __init__.py
+        ├── main.py         # FastAPI entry point
+        ├── api/
+        │   ├── __init__.py
+        │   └── routes.py   # HTTP endpoints + smart routing
+        ├── core/
+        │   ├── __init__.py
+        │   ├── database.py # SQLite/PostgreSQL connection
+        │   └── conversation_manager.py  # State persistence
+        └── models/
+            ├── __init__.py
+            ├── schemas.py  # Pydantic request/response models
+            └── db_models.py # SQLAlchemy models
+```
+
+---
+
+## 3. Request Flow
+
+### 3.1 Smart Routing Decision
+
+```python
+User Request → detect_intent()
+                    │
+    ┌───────────────┴───────────────┐
+    │                               │
+    ▼                               ▼
+"chat_only"                   "tool_execution"
+    │                               │
+    ▼                               ▼
+handle_chat_only()            LangGraph Agent
+    │                               │
+    ▼                               ▼
+Direct LLM Response          Planner → Executor → Responder
+```
+
+### 3.2 Tool Execution Flow (Complete)
+
+```
+1. POST /v1/chat
+   └─ Input: {input, thread_id, user_id, dataset_url?, dataset_id?}
+
+2. Load Previous State
+   └─ ConversationManager.get_persistent_state(thread_id)
+   └─ Returns: {datasets, artifacts, workflow_steps, scratchpad}
+
+3. Intent Detection (LLM-based)
+   └─ detect_intent(user_input, has_datasets, chat_history)
+   └─ Returns: "chat_only" or "tool_execution"
+
+4. If "chat_only":
+   └─ handle_chat_only() → Direct LLM response
+   └─ Save conversation with is_chat_only=True
+   └─ Return response (preserve existing state)
+
+5. If "tool_execution":
+   └─ Build initial_state from persistent_state
+   └─ agent_graph.invoke(initial_state)
+
+6. LangGraph Execution:
+   a) Planner Node
+      └─ Input: user request + datasets summary + tool descriptions
+      └─ Output: plan[] with steps
+      └─ If no plan → go to Responder
+   
+   b) Executor Node (loop)
+      └─ For each step in plan:
+          └─ Resolve dataset_url from logical key
+          └─ Call tool function (HTTP to microservice)
+          └─ Parse result for new dataset_id + url
+          └─ Create workflow_step for frontend
+          └─ Continue even if step fails
+   
+   c) Responder Node
+      └─ Summarize what was done
+      └─ Generate user-friendly response
+
+7. Save to Database
+   └─ Merge datasets (old + new)
+   └─ Merge artifacts (old + new)
+   └─ Append workflow_steps (renumber step_ids)
+   └─ Append scratchpad (keep last 50)
+
+8. Return AgentResponse
+   └─ {response, thread_id, datasets, artifacts, workflow_steps, plan}
+```
+
+---
+
+## 4. Database Design
+
+### 4.1 Database Configuration (database.py)
+
+```python
+DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./data/vulpix.db")
+
+# SQLite needs check_same_thread=False for FastAPI async
+connect_args = {}
+if "sqlite" in DATABASE_URL:
+    connect_args = {"check_same_thread": False}
+    Path("./data").mkdir(exist_ok=True)
+
+engine = create_engine(DATABASE_URL, connect_args=connect_args)
+SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+Base = declarative_base()
+```
+
+### 4.2 Conversation Table (db_models.py)
+
+```python
+class Conversation(Base):
+    __tablename__ = "conversations"
+
+    thread_id = Column(String, primary_key=True, index=True)
+    user_id = Column(String, index=True, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Append-only message history
+    chat_messages = Column(JSON, default=list)
+    # [{role: "user", content: "...", timestamp: "..."},
+    #  {role: "assistant", content: "...", timestamp: "..."}]
+
+    # Full AgentState snapshot - persisted across requests
+    state_snapshot = Column(JSON, default=dict)
+    # Contains: datasets, artifacts, workflow_steps, scratchpad
+
+    # Future use
+    preferences = Column(JSON, default=dict)
+```
+
+### 4.3 State Persistence Logic (conversation_manager.py)
+
+#### Key Methods:
+
+| Method | Purpose |
+|--------|---------|
+| [get_conversation(thread_id)](file:///d:/vulpix/services/orchestrator/src/app/core/conversation_manager.py#24-29) | Load conversation from DB |
+| [get_chat_history(thread_id, limit)](file:///d:/vulpix/services/orchestrator/src/app/core/conversation_manager.py#30-38) | Last N messages |
+| [get_persistent_state(thread_id)](file:///d:/vulpix/services/orchestrator/src/app/core/conversation_manager.py#46-68) | datasets, artifacts, workflow_steps, scratchpad |
+| [save_conversation(...)](file:///d:/vulpix/services/orchestrator/src/app/core/conversation_manager.py#69-170) | Merge + save state |
+
+#### Merge Logic on Save:
+
+```python
+# For tool execution (is_chat_only=False):
+merged_datasets = {**existing["datasets"], **new["datasets"]}
+merged_artifacts = {**existing["artifacts"], **new["artifacts"]}
+
+# Renumber new workflow steps
+next_step_id = max(existing_step_ids) + 1
+for step in new_steps:
+    step_copy = step.copy()
+    step_copy["step_id"] = next_step_id
+    next_step_id += 1
+merged_workflow = existing_steps + renumbered_new_steps
+
+# Cap scratchpad at 50 entries
+merged_scratchpad = (existing_scratchpad + new_scratchpad)[-50:]
+```
+
+---
+
+## 5. Core Files
+
+### 5.1 main.py - FastAPI Entry Point
+
+```python
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from .api.routes import router
+
+app = FastAPI(title="Genuity Orchestrator (LangGraph)", version="1.0.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.include_router(router)
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=8000)
+```
+
+### 5.2 schemas.py - Pydantic Models
+
+```python
+class DatasetInfo(BaseModel):
+    id: str
+    url: str
+    name: str
+    description: str
+    source_tool: Optional[str] = None
+    row_count: Optional[int] = None
+    column_count: Optional[int] = None
+    created_at: str
+
+class ArtifactInfo(BaseModel):
+    id: str
+    url: str
+    type: str
+    filename: str
+    name: str
+    description: str
+    source_tool: str
+    parameters_used: Dict[str, Any] = {}
+    created_at: str
+
+class WorkflowStep(BaseModel):
+    step_id: int
+    tool_name: str
+    status: str  # pending, completed, failed
+    title: str
+    input_summary: str
+    output_summary: Optional[str] = None
+    dataset_produced: Optional[str] = None
+    artifact_produced: Optional[str] = None
+    metrics: Optional[Dict[str, Any]] = None
+    timestamp: str
+
+class AgentRequest(BaseModel):
+    input: str
+    thread_id: Optional[str] = None
+    user_id: Optional[str] = None
+    dataset_url: Optional[str] = None
+    dataset_id: Optional[str] = None
+    dataset_name: Optional[str] = None
+
+class AgentResponse(BaseModel):
+    response: str
+    thread_id: str
+    datasets: Dict[str, DatasetInfo] = {}
+    artifacts: Dict[str, ArtifactInfo] = {}
+    workflow_steps: List[WorkflowStep] = []
+    plan: Optional[List[Dict]] = None
+```
+
+### 5.3 routes.py - HTTP Endpoints
+
+#### Endpoints:
+
+| Endpoint | Method | Purpose |
+|----------|--------|---------|
+| `/v1/chat` | POST | Main chat endpoint with smart routing |
+| `/v1/health` | GET | Health check |
+
+#### Smart Routing Logic:
+
+```python
+def detect_intent(user_input: str, has_datasets: bool, chat_history: list) -> str:
+    """LLM-based intent classification"""
+    prompt = f"""You are an intent classifier for a Data Copilot system.
+    
+    ## What is Data Copilot?
+    A tool that helps users work with their datasets. It can:
+    - Balance class distributions
+    - Impute missing values
+    - Generate synthetic data
+    - Train ML models
+    - Detect outliers
+    - Create visualizations
+    - Profile datasets
+    - Extend datasets
+    - Add LLM-generated columns
+    - Evaluate privacy risks
+    
+    ## Current State
+    User has datasets: {has_datasets}
+    
+    ## User's Message
+    "{user_input}"
+    
+    Classify as "tool_execution" or "chat_only"
+    """
+    
+    llm = get_llm()
+    response = llm.invoke(prompt)
+    result = response.content.strip().lower()
+    
+    if "tool_execution" in result:
+        return "tool_execution"
+    elif "chat_only" in result:
+        return "chat_only"
+    else:
+        return "tool_execution" if has_datasets else "chat_only"
+```
+
+#### LLM Initialization (supports OpenAI and Gemini):
+
+```python
+def get_llm():
+    # Try OpenAI first
+    openai_key = os.getenv("OPENAI_API_KEY")
+    if openai_key:
+        return ChatOpenAI(model="gpt-4o-mini", openai_api_key=openai_key, temperature=0.1)
+    
+    # Try Gemini
+    gemini_key = os.getenv("GEMINI_API_KEY")
+    if gemini_key:
+        from langchain_google_genai import ChatGoogleGenerativeAI
+        return ChatGoogleGenerativeAI(model="gemini-1.5-flash", google_api_key=gemini_key, temperature=0.1)
+    
+    raise ValueError("OPENAI_API_KEY or GEMINI_API_KEY required")
+```
+
+---
+
+## 6. Agent Files
+
+### 6.1 state.py - State Definition
+
+#### TypedDicts:
+
+```python
+class DatasetInfo(TypedDict):
+    id: str
+    url: str
+    name: str
+    description: str
+    source_tool: Optional[str]
+    row_count: Optional[int]
+    column_count: Optional[int]
+    created_at: str
+
+class ArtifactInfo(TypedDict):
+    id: str
+    url: str
+    type: str
+    filename: str
+    name: str
+    description: str
+    source_tool: str
+    parameters_used: Dict[str, Any]
+    created_at: str
+
+class WorkflowStep(TypedDict):
+    step_id: int
+    tool_name: str
+    status: str  # pending, running, completed, failed
+    title: str
+    input_summary: str
+    output_summary: Optional[str]
+    dataset_produced: Optional[str]
+    artifact_produced: Optional[str]
+    metrics: Optional[Dict[str, Any]]
+    timestamp: str
+
+class PlanStep(TypedDict):
+    step_id: int
+    tool_name: str
+    tool_args: Dict[str, Any]
+    description: str
+    status: str  # pending, success, failed
+    result: Optional[str]
+
+class AgentState(TypedDict):
+    # Inputs
+    input: str
+    thread_id: Optional[str]
+    user_id: Optional[str]
+    chat_history: List[Dict[str, str]]
+
+    # Data tracking
+    datasets: Dict[str, DatasetInfo]
+    artifacts: Dict[str, ArtifactInfo]
+
+    # Workflow
+    workflow_steps: List[WorkflowStep]
+
+    # Planning
+    plan: List[PlanStep]
+    current_step_index: int
+
+    # Execution
+    run_config: Dict[str, Any]
+    scratchpad: Annotated[List[str], operator.add]
+
+    # Output
+    response: Optional[str]
+    error: Optional[str]
+```
+
+#### Factory Functions:
+
+```python
+def create_workflow_step(step_id, tool_name, status, description, 
+                         output_summary=None, dataset_key=None, 
+                         artifact_key=None, metrics=None) -> WorkflowStep
+
+def create_dataset_info(dataset_id, url, tool_name, description="",
+                        row_count=None, column_count=None) -> DatasetInfo
+
+def create_artifact_info(artifact_id, url, tool_name, artifact_type,
+                         filename, description="", parameters=None) -> ArtifactInfo
+```
+
+#### Summary Helpers (for LLM context, never expose URLs):
+
+```python
+def summarize_datasets_for_llm(datasets: Dict[str, DatasetInfo]) -> str:
+    """Returns:
+    - Uploaded Dataset: Original dataset (? rows, ? columns) [from: upload]
+    - Balance Dataset Output: Generated by balance_dataset [from: balance_dataset]
+    """
+
+def summarize_artifacts_for_llm(artifacts: Dict[str, ArtifactInfo]) -> str:
+    """Returns:
+    - Train Model Result (model): Created by train_prediction_model [strategy=xgboost]
+    """
+
+def summarize_scratchpad(scratchpad: List[str], limit: int = 5) -> str:
+    """Returns last N entries as newline-separated string"""
+```
+
+### 6.2 graph.py - LangGraph Definition
+
+```python
+from langgraph.graph import StateGraph, END
+from langgraph.checkpoint.memory import MemorySaver
+
+def should_continue_after_planner(state: AgentState):
+    """If error or no plan, go to responder. Otherwise, start executor."""
+    if state.get("error"):
+        return "responder"
+    plan = state.get("plan", [])
+    if not plan:
+        return "responder"
+    return "executor"
+
+def should_continue_after_executor(state: AgentState):
+    """If more steps, continue. Otherwise, go to responder."""
+    if state.get("error"):
+        return "responder"
+    plan = state.get("plan", [])
+    idx = state.get("current_step_index", 0)
+    if idx < len(plan):
+        return "executor"
+    else:
+        return "responder"
+
+def create_agent_graph():
+    workflow = StateGraph(AgentState)
+    
+    # Add Nodes
+    workflow.add_node("planner", planner_node)
+    workflow.add_node("executor", tool_executor_node)
+    workflow.add_node("responder", responder_node)
+    
+    # Entry Point
+    workflow.set_entry_point("planner")
+    
+    # Planner → conditional → Executor OR Responder
+    workflow.add_conditional_edges(
+        "planner",
+        should_continue_after_planner,
+        {"executor": "executor", "responder": "responder"}
+    )
+    
+    # Executor → conditional → Executor (loop) or Responder
+    workflow.add_conditional_edges(
+        "executor",
+        should_continue_after_executor,
+        {"executor": "executor", "responder": "responder"}
+    )
+    
+    # Responder → End
+    workflow.add_edge("responder", END)
+    
+    checkpointer = MemorySaver()
+    return workflow.compile(checkpointer=checkpointer)
+```
+
+### 6.3 nodes.py - Node Implementations
+
+#### Planner Node:
+
+```python
+PLANNER_SYSTEM_PROMPT = """
+You are the Data Copilot Planner.
+
+## Available Tools
+{tool_descriptions}
+
+## Current Context
+**User's Datasets:**
+{datasets_summary}
+
+**Artifacts Created:**
+{artifacts_summary}
+
+**User ID:** {user_id}
+
+## Output Format
+Return JSON:
+{
+  "steps": [
+    {
+      "tool_name": "balance_dataset",
+      "tool_args": {
+        "dataset_url": "input",  // Logical key, resolved to actual URL
+        "user_id": "{user_id}",
+        "user_specification": "Balance using SMOTE strategy"
+      },
+      "description": "Balance dataset to address class imbalance"
+    }
+  ]
+}
+"""
+
+def planner_node(state: AgentState) -> Dict[str, Any]:
+    # Build tool descriptions from TOOL_REGISTRY
+    tool_lines = [f"- {t['name']}: {t['description']}" for t in TOOL_REGISTRY]
+    
+    # Get summaries (no URLs, safe for LLM)
+    datasets_summary = summarize_datasets_for_llm(state.get("datasets", {}))
+    artifacts_summary = summarize_artifacts_for_llm(state.get("artifacts", {}))
+    
+    # Invoke LLM with JSON parser
+    chain = prompt | get_llm() | JsonOutputParser()
+    response = chain.invoke({...})
+    
+    steps = response.get("steps", [])
+    
+    if not steps:
+        return {
+            "response": "I couldn't determine what actions to take.",
+            "scratchpad": ["Planner: No actionable steps identified"]
+        }
+    
+    # Normalize to PlanStep format
+    final_steps = []
+    for i, s in enumerate(steps):
+        final_steps.append({
+            "step_id": i + 1,
+            "tool_name": s.get("tool_name"),
+            "tool_args": s.get("tool_args", {}),
+            "description": s.get("description", ""),
+            "status": "pending",
+            "result": None
+        })
+    
+    return {
+        "plan": final_steps,
+        "current_step_index": 0,
+        "scratchpad": [f"Plan created: {' -> '.join([s['tool_name'] for s in final_steps])}"]
+    }
+```
+
+#### Executor Node:
+
+```python
+def tool_executor_node(state: AgentState) -> Dict[str, Any]:
+    idx = state["current_step_index"]
+    plan = state["plan"]
+    
+    if idx >= len(plan):
+        return {}
+    
+    step = plan[idx]
+    tool_name = step["tool_name"]
+    tool_args = step["tool_args"].copy()
+    
+    # 1. RESOLVE LOGICAL DATASET REFERENCES
+    datasets = state.get("datasets", {})
+    for k, v in tool_args.items():
+        if isinstance(v, str) and v in datasets:
+            tool_args[k] = datasets[v]["url"]  # Replace logical key with actual URL
+    
+    # 2. ENSURE user_id
+    if "user_id" not in tool_args:
+        tool_args["user_id"] = state.get("user_id", "anonymous")
+    
+    # 3. FIND TOOL FUNCTION
+    tool_func = None
+    for tool in TOOL_REGISTRY:
+        if tool["name"] == tool_name:
+            tool_func = tool["func"]
+            break
+    
+    if not tool_func:
+        # Tool not found, but continue to next step
+        return {
+            "current_step_index": idx + 1,
+            "scratchpad": [f"Step {idx+1}: FAILED - Tool not found"]
+        }
+    
+    # 4. EXECUTE TOOL
+    try:
+        # Filter args to only valid parameters
+        sig = inspect.signature(tool_func)
+        valid_params = set(sig.parameters.keys())
+        cleaned_args = {k: v for k, v in tool_args.items() 
+                        if k in valid_params and v is not None}
+        
+        result = tool_func(**cleaned_args)
+        result_str = str(result)
+        
+        # 5. PARSE RESULT FOR NEW DATASET/ARTIFACT
+        new_datasets = state.get("datasets", {}).copy()
+        new_artifacts = state.get("artifacts", {}).copy()
+        
+        # Extract: "Dataset ID: xxx. URL: https://..."
+        ds_id = _extract(r"Dataset ID:\s*([a-zA-Z0-9_\-]+)", result_str)
+        ds_url = _extract(r"URL:\s*(https?://[^\s]+)", result_str)
+        if ds_id and ds_url:
+            dataset_key = f"step_{idx+1}_{tool_name}"
+            new_datasets[dataset_key] = create_dataset_info(ds_id, ds_url, tool_name)
+        
+        # Extract: "Artifact ID: xxx. Artifact URL: https://..."
+        art_id = _extract(r"Artifact ID:\s*([a-zA-Z0-9_\-]+)", result_str)
+        art_url = _extract(r"Artifact URL:\s*(https?://[^\s]+)", result_str)
+        if art_id and art_url:
+            artifact_key = f"artifact_{idx+1}_{tool_name}"
+            new_artifacts[artifact_key] = create_artifact_info(...)
+        
+        # 6. CREATE WORKFLOW STEP
+        workflow_step = create_workflow_step(
+            step_id=idx + 1,
+            tool_name=tool_name,
+            status="completed",
+            description=step.get("description", ""),
+            output_summary=_create_output_summary(tool_name, result_str),
+            dataset_key=dataset_key if ds_id else None,
+            artifact_key=artifact_key if art_id else None
+        )
+        
+        return {
+            "current_step_index": idx + 1,
+            "datasets": new_datasets,
+            "artifacts": new_artifacts,
+            "workflow_steps": state.get("workflow_steps", []) + [workflow_step],
+            "scratchpad": [f"Step {idx+1}: {_create_output_summary(tool_name, result_str)}"]
+        }
+        
+    except Exception as e:
+        # Continue to next step despite failure
+        return {
+            "current_step_index": idx + 1,
+            "workflow_steps": state.get("workflow_steps", []) + [
+                create_workflow_step(idx+1, tool_name, "failed", step.get("description"), str(e))
+            ],
+            "scratchpad": [f"Step {idx+1}: FAILED - {str(e)[:100]}"]
+        }
+```
+
+#### Responder Node:
+
+```python
+def responder_node(state: AgentState) -> Dict[str, Any]:
+    scratchpad = state.get("scratchpad", [])
+    activity = summarize_scratchpad(scratchpad, limit=10)
+    datasets_summary = summarize_datasets_for_llm(state.get("datasets", {}))
+    artifacts_summary = summarize_artifacts_for_llm(state.get("artifacts", {}))
+    
+    # Check for failures
+    workflow_steps = state.get("workflow_steps", [])
+    failed_steps = [s for s in workflow_steps if s.get("status") == "failed"]
+    
+    prompt = f"""
+    You are a Data Copilot assistant. Summarize what was accomplished.
+    
+    **User's Request:** {state['input']}
+    **Activity Log:** {activity}
+    **Datasets Available:** {datasets_summary}
+    **Artifacts Created:** {artifacts_summary}
+    {f"Note: {len(failed_steps)} step(s) encountered issues." if failed_steps else ""}
+    
+    Write a concise, professional response.
+    """
+    
+    llm = get_llm()
+    resp = llm.invoke(prompt)
+    return {"response": resp.content}
+```
+
+### 6.4 tools.py - Tool Definitions
+
+#### Service URLs:
+
+```python
+BALANCING_URL = os.getenv("BALANCING_URL", "http://balancing:8005/v1")
+COLUMN_LLM_URL = os.getenv("COLUMN_LLM_URL", "http://column-llm-adder:8006/v1")
+GENERATOR_URL = os.getenv("GENERATOR_URL", "http://generator:8003/v1")
+IMPUTER_URL = os.getenv("IMPUTER_URL", "http://imputer:8007/v1")
+MODELING_URL = os.getenv("MODELING_URL", "http://modeling:8011/v1")
+OUTLIER_URL = os.getenv("OUTLIER_URL", "http://outlier-detector:8008/v1")
+PRIVACY_EVAL_URL = os.getenv("PRIVACY_EVAL_URL", "http://privacy-evaluator:8013/v1")
+PROFILE_URL = os.getenv("PROFILE_URL", "http://profile-service:8002/v1")
+EXTENSION_URL = os.getenv("EXTENSION_URL", "http://row-extension:8012/v1")
+VISUALIZATION_URL = os.getenv("VISUALIZATION_URL", "http://visualization-service:8010/v1")
+```
+
+#### HTTP Helpers:
+
+```python
+def _post(url: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    """POST request with error handling."""
+    try:
+        resp = requests.post(url, json=payload, timeout=120)
+        resp.raise_for_status()
+        return resp.json()
+    except requests.exceptions.RequestException as e:
+        return {"error": str(e)}
+
+def _get(url: str, params: Dict[str, Any] = None) -> Dict[str, Any]:
+    """GET request with error handling."""
+    try:
+        resp = requests.get(url, params=params, timeout=60)
+        resp.raise_for_status()
+        return resp.json()
+    except requests.exceptions.RequestException as e:
+        return {"error": str(e)}
+```
+
+#### Tool Functions (14 total):
+
+| Tool | Service | Args | Returns |
+|------|---------|------|---------|
+| [balance_dataset](file:///d:/vulpix/services/balancing/src/app/core/service.py#20-93) | Balancing | dataset_url, user_id, user_specification | Dataset ID + URL |
+| [add_column_with_llm](file:///d:/vulpix/services/orchestrator/src/agent/tools.py#70-84) | ColumnLLM | dataset_url, user_id, user_specification | Dataset ID + URL |
+| [train_generator](file:///d:/vulpix/services/generator/src/app/api/routes.py#13-44) | Generator | dataset_url, user_id, user_specification | Generator ID |
+| [sample_generator](file:///d:/vulpix/services/orchestrator/src/agent/tools.py#106-120) | Generator | generator_id, user_id, user_specification | Dataset ID + URL |
+| [check_generator_status](file:///d:/vulpix/services/orchestrator/src/agent/tools.py#122-128) | Generator | generator_id | Status |
+| [impute_missing](file:///d:/vulpix/services/orchestrator/src/agent/tools.py#134-148) | Imputer | dataset_url, user_id, user_specification | Dataset ID + URL |
+| [train_prediction_model](file:///d:/vulpix/services/orchestrator/src/agent/tools.py#154-168) | Modeling | dataset_url, user_id, user_specification | Artifact ID + URL |
+| [predict_with_model](file:///d:/vulpix/services/orchestrator/src/agent/tools.py#170-181) | Modeling | model_id, dataset_url, user_id | Dataset ID + URL |
+| [detect_outliers](file:///d:/vulpix/services/outlier-detector/src/app/core/service.py#22-91) | Outlier | dataset_url, user_id, user_specification | Dataset ID + URL |
+| [evaluate_privacy](file:///d:/vulpix/services/privacy-evaluator/src/app/core/service.py#42-90) | Privacy | real_dataset_url, synthetic_dataset_url, user_id | Risk level + Score |
+| [profile_dataset](file:///d:/vulpix/services/orchestrator/src/agent/tools.py#227-243) | Profile | dataset_url, user_id | Stats |
+| [evaluate_synthetic_quality](file:///d:/vulpix/services/orchestrator/src/agent/tools.py#245-255) | Profile | real_dataset_url, synthetic_dataset_url | Score |
+| [extend_dataset](file:///d:/vulpix/services/row-extension/src/app/core/service.py#56-122) | RowExtension | dataset_url, user_id, user_specification | Dataset ID + URL |
+| [visualize_dataset](file:///d:/vulpix/services/orchestrator/src/agent/tools.py#281-295) | Visualization | dataset_url, user_id, user_specification | Artifact ID + URL |
+
+#### Example Tool Function:
+
+```python
+def balance_dataset(dataset_url: str, user_id: str, user_specification: str) -> str:
+    """
+    Balance a dataset's class distribution.
+    The service agent will infer target_column and strategy from user_specification.
+    """
+    payload = {
+        "dataset_url": dataset_url,
+        "user_id": user_id,
+        "user_specification": user_specification
+    }
+    resp = _post(f"{BALANCING_URL}/balance", payload)
+    if "error" in resp:
+        return f"Error: {resp['error']}"
+    return f"Dataset balanced. Dataset ID: {resp.get('dataset_id')}. URL: {resp.get('dataset_url')}. New counts: {resp.get('new_counts', {})}"
+```
+
+#### TOOL_REGISTRY (for Planner):
+
+```python
+TOOL_REGISTRY = [
+    {
+        "name": "balance_dataset",
+        "description": (
+            "Correct class imbalance by oversampling minority or undersampling majority. "
+            "Strategies: SMOTE, TabuDiff, hybrid. "
+            "Args: dataset_url, user_id, user_specification."
+        ),
+        "func": balance_dataset
+    },
+    # ... 13 more tools
+]
+```
+
+---
+
+## 7. Tool Implementation Guide
+
+### 7.1 Adding a New Tool
+
+1. **Create tool function in tools.py:**
+
+```python
+def my_new_tool(dataset_url: str, user_id: str, user_specification: str) -> str:
+    payload = {
+        "dataset_url": dataset_url,
+        "user_id": user_id,
+        "user_specification": user_specification
+    }
+    resp = _post(f"{MY_SERVICE_URL}/endpoint", payload)
+    if "error" in resp:
+        return f"Error: {resp['error']}"
+    return f"Success. Dataset ID: {resp.get('dataset_id')}. URL: {resp.get('dataset_url')}"
+```
+
+2. **Add to TOOL_REGISTRY:**
+
+```python
+{
+    "name": "my_new_tool",
+    "description": "Clear description of what this tool does and its args.",
+    "func": my_new_tool
+}
+```
+
+3. **Add service URL:**
+
+```python
+MY_SERVICE_URL = os.getenv("MY_SERVICE_URL", "http://my-service:8014/v1")
+```
+
+### 7.2 Tool Response Format
+
+Tools MUST return a string with this pattern for datasets:
+```
+Dataset balanced. Dataset ID: abc123. URL: https://storage.googleapis.com/...
+```
+
+For artifacts:
+```
+Model trained. Artifact ID: model_xyz. Artifact URL: https://storage.googleapis.com/...
+```
+
+The Executor parses these patterns to extract IDs and URLs.
+
+---
+
+## 8. Deployment Configuration
+
+### 8.1 Dockerfile
+
+```dockerfile
+FROM python:3.10-slim
+
+WORKDIR /app
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY src/ ./src/
+
+CMD ["uvicorn", "src.app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+```
+
+### 8.2 requirements.txt
+
+```
+fastapi==0.104.1
+uvicorn==0.24.0
+langchain>=0.1.0
+langchain-openai>=0.0.2
+langchain-google-genai>=0.0.5  # Optional, for Gemini
+langgraph>=0.0.10
+sqlalchemy>=2.0.0
+pydantic>=2.0.0
+python-dotenv>=1.0.0
+requests>=2.31.0
+```
+
+### 8.3 docker-compose.yml (excerpt)
+
+```yaml
+orchestrator:
+  build:
+    context: ./services/orchestrator
+  ports:
+    - "8000:8000"
+  environment:
+    - DATABASE_URL=sqlite:///app/data/vulpix.db
+    - OPENAI_API_KEY=${OPENAI_API_KEY}
+    - DATA_SERVICE_URL=http://data-service:8009/v1
+    - BALANCING_URL=http://balancing:8005/v1
+    # ... other service URLs
+  volumes:
+    - orchestrator-data:/app/data
+  depends_on:
+    - data-service
+  restart: unless-stopped
+
+volumes:
+  orchestrator-data:
+```
+
+---
+
+## 9. Environment Variables
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `OPENAI_API_KEY` | Yes* | - | OpenAI API key for LLM |
+| `GEMINI_API_KEY` | Yes* | - | Alternative: Gemini API key |
+| `DATABASE_URL` | No | `sqlite:///./data/vulpix.db` | Database connection string |
+| `DATA_SERVICE_URL` | No | `http://data-service:8009/v1` | Data Service URL |
+| `BALANCING_URL` | No | `http://balancing:8005/v1` | Balancing Service URL |
+| `GENERATOR_URL` | No | `http://generator:8003/v1` | Generator Service URL |
+| `IMPUTER_URL` | No | `http://imputer:8007/v1` | Imputer Service URL |
+| `MODELING_URL` | No | `http://modeling:8011/v1` | Modeling Service URL |
+| `OUTLIER_URL` | No | `http://outlier-detector:8008/v1` | Outlier Service URL |
+| `PROFILE_URL` | No | `http://profile-service:8002/v1` | Profile Service URL |
+| `VISUALIZATION_URL` | No | `http://visualization-service:8010/v1` | Visualization Service URL |
+| `EXTENSION_URL` | No | `http://row-extension:8012/v1` | Row Extension Service URL |
+| `COLUMN_LLM_URL` | No | `http://column-llm-adder:8006/v1` | Column LLM Service URL |
+| `PRIVACY_EVAL_URL` | No | `http://privacy-evaluator:8013/v1` | Privacy Evaluator URL |
+
+*One of OPENAI_API_KEY or GEMINI_API_KEY is required
+
+---
+
+## 10. API Reference
+
+### POST /v1/chat
+
+**Request:**
+```json
+{
+  "input": "Balance my dataset using SMOTE",
+  "thread_id": "abc-123",
+  "user_id": "user_456",
+  "dataset_url": "https://storage.googleapis.com/...",
+  "dataset_id": "dataset_xyz",
+  "dataset_name": "My Customer Data"
+}
+```
+
+**Response:**
+```json
+{
+  "response": "I've balanced your dataset using SMOTE. The minority class now has 500 samples.",
+  "thread_id": "abc-123",
+  "datasets": {
+    "input": {
+      "id": "dataset_xyz",
+      "url": "https://...",
+      "name": "My Customer Data",
+      "description": "Original dataset uploaded by user",
+      "source_tool": "upload",
+      "row_count": null,
+      "column_count": null,
+      "created_at": "2026-01-17T14:00:00"
+    },
+    "step_1_balance_dataset": {
+      "id": "balanced_abc",
+      "url": "https://...",
+      "name": "Balance Dataset Output",
+      "description": "Generated by balance_dataset",
+      "source_tool": "balance_dataset",
+      "row_count": null,
+      "column_count": null,
+      "created_at": "2026-01-17T14:00:30"
+    }
+  },
+  "artifacts": {},
+  "workflow_steps": [
+    {
+      "step_id": 1,
+      "tool_name": "balance_dataset",
+      "status": "completed",
+      "title": "Balance Dataset",
+      "input_summary": "Balance the target column using SMOTE",
+      "output_summary": "Dataset balanced successfully",
+      "dataset_produced": "step_1_balance_dataset",
+      "artifact_produced": null,
+      "metrics": null,
+      "timestamp": "2026-01-17T14:00:30"
+    }
+  ],
+  "plan": [
+    {
+      "step_id": 1,
+      "tool_name": "balance_dataset",
+      "tool_args": {...},
+      "description": "Balance using SMOTE",
+      "status": "success",
+      "result": "..."
+    }
+  ]
+}
+```
+
+### GET /v1/health
+
+**Response:**
+```json
+{
+  "status": "healthy",
+  "service": "orchestrator"
+}
+```
+
+---
+
+## End of Documentation
