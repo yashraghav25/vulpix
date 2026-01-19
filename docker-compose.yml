@@ -116,10 +116,10 @@ services:
     depends_on:
       - minio
 
-  balancing:
+  generator:
     build:
       context: .
-      dockerfile: services/balancing/Dockerfile
+      dockerfile: services/generator/Dockerfile
     environment:
       - STORAGE_EMULATOR_HOST=http://gcs:4443
       - DATA_SERVICE_URL=http://data-service:8009/v1

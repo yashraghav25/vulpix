@@ -1,0 +1,189 @@
+# Vulpix Deployment Guide - Express Backend + Docker + GCS
+
+## 🎯 Architecture Overview
+
+```
+┌────────────────────────────────────────────────────────────────────────┐
+│                          GCP VM (n2-standard-4)                        │
+│                                                                        │
+│  ┌──────────────────────────────────────────────────────────────────┐ │
+│  │                     Docker Compose                                │ │
+│  │                                                                    │ │
+│  │  ┌─────────────┐     ┌──────────────────┐     ┌──────────────┐  │ │
+│  │  │   Express   │     │   Orchestrator   │     │ Data Service │  │ │
+│  │  │   Backend   │────▶│   (Python)       │────▶│  (Python)    │  │ │
+│  │  │   :3000     │     │   :8000          │     │  :8009       │  │ │
+│  │  └─────────────┘     └──────────────────┘     └──────────────┘  │ │
+│  │         │                     │                      │          │ │
+│  │         │                     ▼                      ▼          │ │
+│  │         │            ┌──────────────────┐     ┌─────────────┐  │ │
+---
+
+## 📦 Services Inventory
+
+| Service | Port | Description |
+|---------|------|-------------|
+| **Express Backend** | 3000 | Firebase auth + API gateway |
+| **Orchestrator** | 8000 | LangGraph agent + state management |
+| **Data Service** | 8009 | GCS uploads, PII detection |
+| **Ingestion** | 8001 | File parsing + metadata |
+| **Profile Service** | 8002 | Data profiling + stats |
+| **Generator** | 8003 | Synthetic data (Genuity) |
+| **Composer** | 8004 | Dataset join/concat |
+| **Balancing** | 8005 | Class balancing |
+| **Column LLM Adder** | 8006 | LLM column generation |
+| **Imputer** | 8007 | Missing value imputation |
+| **Outlier Detector** | 8009 | Outlier detection |
+| **Visualization** | 8010 | Chart generation |
+| **Modeling** | 8011 | AutoML training |
+| **Row Extension** | 8012 | Data augmentation |
+| **Privacy Evaluator** | 8013 | Privacy risk assessment |
+| **SQLite** | - | Conversation state DB (file-based) |
+
+---
+
+## 🔧 Setup Steps
+
+### 1. GCS Setup
+
+```bash
+# Create bucket
+gsutil mb -c STANDARD -l us-central1 gs://vulpix-beta-datasets
+
+# Create service account
+gcloud iam service-accounts create vulpix-data-service
+
+# Grant permissions
+gsutil iam ch serviceAccount:vulpix-data-service@PROJECT.iam.gserviceaccount.com:objectAdmin \
+  gs://vulpix-beta-datasets
+
+# Download key
+gcloud iam service-accounts keys create ./secrets/gcs-key.json \
+  --iam-account=vulpix-data-service@PROJECT.iam.gserviceaccount.com
+```
+
+### 2. Express Backend Structure
+
+```
+webapp/
+├── backend/
+│   ├── package.json
+│   ├── server.js
+│   ├── Dockerfile
+│   └── firebase-admin-key.json
+```
+
+### 3. docker-compose.yml
+
+```yaml
+version: '3.8'
+
+services:
+  # No separate DB container - SQLite file stored in volume
+
+  nodejs-backend:
+    build: ./webapp/backend
+    ports:
+      - "3000:3000"
+    environment:
+      DATA_SERVICE_URL: http://data-service:8009
+      ORCHESTRATOR_URL: http://orchestrator:8000
+    depends_on:
+      - data-service
+      - orchestrator
+
+  data-service:
+    build: ./services/data-service
+    ports:
+      - "8009:8009"
+    environment:
+      GCS_BUCKET: ${GCS_BUCKET}
+      GCS_SERVICE_ACCOUNT_KEY: /secrets/gcs-key.json
+      GENUITY_LICENSE_KEY: ${GENUITY_LICENSE_KEY}
+    volumes:
+      - ./secrets:/secrets:ro
+
+  orchestrator:
+    build: ./services/orchestrator
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: sqlite:///app/data/vulpix.db
+      GEMINI_API_KEY: ${GEMINI_API_KEY}
+      DATA_SERVICE_URL: http://data-service:8009
+    volumes:
+      - sqlite-data:/app/data
+    depends_on:
+      - data-service
+
+  balancing:
+    build: ./services/balancing
+    environment:
+      GENUITY_LICENSE_KEY: ${GENUITY_LICENSE_KEY}
+      DATA_SERVICE_URL: http://data-service:8009
+
+  generator:
+    build: ./services/generator
+    environment:
+      GENUITY_LICENSE_KEY: ${GENUITY_LICENSE_KEY}
+      DATA_SERVICE_URL: http://data-service:8009
+
+  # ... add remaining services ...
+
+volumes:
+  sqlite-data:
+```
+
+### 4. Environment Variables (.env)
+
+```bash
+# Database (SQLite - no password needed)
+# DATABASE_URL=sqlite:///app/data/vulpix.db
+
+# GCS
+GCS_BUCKET=vulpix-beta-datasets
+
+# API Keys
+GENUITY_LICENSE_KEY=your_genuity_key
+GEMINI_API_KEY=your_gemini_key
+
+# Firebase
+FIREBASE_PROJECT_ID=your_project_id
+```
+
+---
+
+## 💰 Cost Summary (Monthly)
+
+| Resource | Cost |
+|----------|------|
+| VM (n2-standard-4) | $150 |
+| GCS Storage (5GB) | $0.10 |
+| GCS Egress (10GB) | $1.00 |
+| Static IP | $7 |
+| LLM API (Gemini) | $15 |
+| **Total** | **~$173** |
+
+---
+
+## 🚀 Deploy Commands
+
+```bash
+# SSH to VM
+gcloud compute ssh vulpix-beta
+
+# Clone repo
+git clone https://github.com/your-org/vulpix.git
+cd vulpix
+
+# Setup secrets
+cp .env.example .env
+# Edit .env
+
+# Deploy
+docker-compose up -d
+
+# Check status
+docker-compose ps
+docker-compose logs -f
+```
