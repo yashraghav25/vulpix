@@ -103,7 +103,11 @@ def summarize_datasets_for_llm(datasets: Dict[str, DatasetInfo]) -> str:
             cols = _safe_get(ds, 'column_count', '?')
             source = _safe_get(ds, 'source_tool', '')
             
+            url = _safe_get(ds, 'url', '')
+            
             line = f"- {name}: {desc}"
+            if url:
+                line += f" (URL: {url})"
             if rows != '?' or cols != '?':
                 line += f" ({rows} rows, {cols} columns)"
             if source:

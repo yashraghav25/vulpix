@@ -2,9 +2,7 @@ import os
 from pathlib import Path
 from dotenv import load_dotenv
 
-# Load .env from project root
-env_path = Path(__file__).resolve().parents[4] / '.env'
-load_dotenv(dotenv_path=env_path)
+load_dotenv() # In Docker, we might be at a shallower depth or ENVs are injected directly
 """Entry point for Orchestrator Service"""
 import logging
 from fastapi import FastAPI

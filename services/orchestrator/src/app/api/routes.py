@@ -137,7 +137,7 @@ async def handle_chat_only(
         content = msg.get("content", "")[:200]  # Truncate long messages
         history_text += f"{role.title()}: {content}\n"
     
-    prompt = f"""You are a helpful Data Copilot assistant. You help users work with their data.
+    prompt = f"""You are Vulpix, you enable users to modify their csv datasets by using tools. You help users work with their data.Tools are available to balance class distributions, impute missing values, generate synthetic data, train ML models for prediction, detect and handle outliers, create visualizations/charts, profile dataset statistics, extend datasets with more rows, add LLM-generated columns, evaluate privacy risks.
 
 ## Conversation History
 {history_text if history_text else "No previous messages."}
@@ -151,7 +151,7 @@ async def handle_chat_only(
 ## User's Message
 {user_input}
 
-Respond helpfully. If the user seems to want to perform an action on their data (like balancing, generating synthetic data, etc.), suggest what they can ask you to do. Keep your response concise and friendly.
+Respond helpfully. If the user seems to want to perform an action on their data (like balancing, generating synthetic data, etc.), then ask them to explain more. Keep your response concise and friendly.
 """
     
     llm = get_llm()

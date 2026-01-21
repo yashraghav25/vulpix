@@ -1,16 +1,13 @@
-FROM python:3.11-slim
+FROM vulpix/python-genuity-runtime:latest
 
 WORKDIR /app
 
-# Install dependencies
-COPY requirements.txt .
+COPY services/data-service/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy application
-COPY src/ /app/
+COPY services/data-service/src /app
 
-# Expose port
-EXPOSE 8009
+ENV PYTHONPATH=/app
 
-# Run application
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8009"]
+CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8009"]
+

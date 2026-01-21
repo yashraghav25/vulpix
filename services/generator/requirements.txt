@@ -1,12 +1,9 @@
 fastapi
 uvicorn
-pandas
 pyarrow
 pydantic
-numpy
-requests
-python-dotenv
-joblib
-genuity==1.0.0
+
 langchain-openai
 langchain-google-genai
+
+

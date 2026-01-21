@@ -2,7 +2,66 @@ const db = require('../db');
 const orchestrator = require('../clients/orchestrator');
 const { v4: uuidv4 } = require('uuid');
 
+/**
+ * Rewrite internal Docker GCS URLs to localhost URLs for browser access
+ */
+function rewriteGcsUrls(obj) {
+  if (!obj) return obj;
+  
+  // If it's a string URL, replace it
+  if (typeof obj === 'string') {
+    return obj.replace(/http:\/\/gcs:4443/g, 'http://localhost:4443');
+  }
+  
+  // If it's an array, map over it
+  if (Array.isArray(obj)) {
+    return obj.map(item => rewriteGcsUrls(item));
+  }
+  
+  // If it's an object, recursively rewrite
+  if (typeof obj === 'object') {
+    const rewritten = {};
+    for (const [key, value] of Object.entries(obj)) {
+      rewritten[key] = rewriteGcsUrls(value);
+    }
+    return rewritten;
+  }
+  
+  return obj;
+}
+
 const chatController = {
+  validateAuth: async (req, res) => {
+    const { uid, email } = req.body;
+    const authHeader = req.headers.authorization;
+
+    // Check if authorization header exists
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return res.status(401).json({ error: 'No authorization token provided' });
+    }
+
+    // For now, we'll accept any Firebase-authenticated user
+    if (!uid || !email) {
+      return res.status(400).json({ error: 'Missing uid or email' });
+    }
+
+    try {
+      // Ensure user exists in database
+      await db('users')
+        .insert({ id: uid, email })
+        .onConflict('id')
+        .merge(['email']);
+
+      res.status(200).json({ 
+        authorized: true, 
+        user: { uid, email } 
+      });
+    } catch (error) {
+      console.error('Auth validation error:', error);
+      res.status(500).json({ error: 'Failed to validate user' });
+    }
+  },
+
   handleChat: async (req, res) => {
     const { userId, threadId, prompt, datasetUrl } = req.body;
 
@@ -76,12 +135,12 @@ const chatController = {
         await db('artifacts').insert(itemsToInsert).onConflict('id').merge();
       }
 
-      // 7. Return clean response to frontend
+      // 7. Return clean response to frontend with rewritten URLs
       res.json({
         content: agentResponse.response,
         threadId,
-        datasets: agentResponse.datasets,
-        artifacts: agentResponse.artifacts,
+        datasets: rewriteGcsUrls(agentResponse.datasets),
+        artifacts: rewriteGcsUrls(agentResponse.artifacts),
         workflow_steps: agentResponse.workflow_steps
       });
 

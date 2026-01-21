@@ -1,11 +1,8 @@
 fastapi
 uvicorn
-pandas
 pyarrow
 pydantic
-numpy
-scikit-learn
 imbalanced-learn
-requests
-python-dotenv
-genuity==1.0.0
+
+
+

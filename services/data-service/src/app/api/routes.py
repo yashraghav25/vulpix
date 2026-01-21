@@ -30,9 +30,20 @@ GCS_RETRY_DELAY = 1  # seconds
 # Initialize GCS client
 # BUG FIX #2: Check for None before calling
 gcs_key_path = os.getenv("GCS_SERVICE_ACCOUNT_KEY")
+storage_emulator_host = os.getenv("STORAGE_EMULATOR_HOST")
 storage_client = None
 
-if gcs_key_path:
+if storage_emulator_host:
+    try:
+        from google.auth.credentials import AnonymousCredentials
+        storage_client = storage.Client(
+            credentials=AnonymousCredentials(),
+            project="genuity-vulpix",
+        )
+        logger.info(f"GCS client initialized using EMULATOR at {storage_emulator_host}")
+    except Exception as e:
+        logger.error(f"Failed to initialize GCS emulator client: {e}")
+elif gcs_key_path:
     try:
         storage_client = storage.Client.from_service_account_json(gcs_key_path)
         logger.info(f"GCS client initialized with key: {gcs_key_path}")
@@ -72,7 +83,27 @@ def create_error_response(code: str, message: str, details: Optional[str] = None
     return response
 
 
-# ===== VALIDATION HELPERS =====
+# ===== HELPER FUNCTIONS =====
+
+def generate_public_url(blob) -> str:
+    """
+    Generate a URL for the blob. 
+    If using emulator, construct the URL manually.
+    If using production, generate a signed URL.
+    """
+    if storage_emulator_host:
+        # Construct emulator URL accessible within docker network
+        # Backend middleware will verify rewrite this to localhost for frontend
+        encoded_name = blob.name.replace("/", "%2F")
+        return f"{storage_emulator_host}/download/storage/v1/b/{blob.bucket.name}/o/{encoded_name}?alt=media"
+    else:
+        # Production: Generate signed URL
+        return blob.generate_signed_url(
+            version="v2",
+            expiration=timedelta(days=365),
+            method="GET"
+        )
+
 
 def validate_user_id(user_id: str) -> str:
     """Validate and sanitize user_id"""
@@ -249,12 +280,8 @@ async def ingest_file(
         csv_data = clean_df.to_csv(index=False)
         upload_to_gcs_with_retry(blob, csv_data, 'text/csv')
         
-        # 8. Generate signed URL (1 year)
-        dataset_url = blob.generate_signed_url(
-            version="v2",
-            expiration=timedelta(days=365),
-            method="GET"
-        )
+        # 8. Generate URL (emulator-safe)
+        dataset_url = generate_public_url(blob)
         
         # 9. Get row/column counts
         row_count = len(clean_df)
@@ -328,12 +355,8 @@ async def upload_dataset(
         blob = bucket.blob(blob_path)
         upload_to_gcs_with_retry(blob, data, 'text/csv')
         
-        # 7. Generate signed URL (1 year)
-        dataset_url = blob.generate_signed_url(
-            version="v2",
-            expiration=timedelta(days=365),
-            method="GET"
-        )
+        # 7. Generate URL (emulator-safe)
+        dataset_url = generate_public_url(blob)
         
         logger.info(f"Uploaded dataset {dataset_id} ({data_bytes} bytes)")
         
@@ -406,12 +429,8 @@ async def upload_artifact(
         blob = bucket.blob(blob_path)
         upload_to_gcs_with_retry(blob, content, content_type)
         
-        # 8. Generate signed URL (1 year)
-        artifact_url = blob.generate_signed_url(
-            version="v2",
-            expiration=timedelta(days=365),
-            method="GET"
-        )
+        # 8. Generate URL (emulator-safe)
+        artifact_url = generate_public_url(blob)
         
         logger.info(f"Uploaded artifact {artifact_id} ({artifact_type}, {len(content)} bytes)")
         

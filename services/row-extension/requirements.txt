@@ -1,11 +1,8 @@
 fastapi
 uvicorn
-pandas
-numpy
 pydantic
-requests
-python-dotenv
-scikit-learn
-genuity==1.0.0
+
 langchain-openai
 langchain-google-genai
+
+

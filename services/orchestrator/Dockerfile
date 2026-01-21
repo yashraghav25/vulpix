@@ -1,19 +1,15 @@
-FROM python:3.9-slim
+FROM vulpix/python-genuity-runtime:latest
 
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
-    libpq-dev \
-    && rm -rf /var/lib/apt/lists/*
-
 COPY libs /app/libs
-COPY services/orchestrator /app/service
 
-WORKDIR /app/service
+COPY services/orchestrator/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 RUN pip install -e /app/libs/common
 
+COPY services/orchestrator/src /app/src
+
 ENV PYTHONPATH=/app
 
-CMD ["uvicorn", "src.app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["python", "-m", "uvicorn", "src.app.main:app", "--host", "0.0.0.0", "--port", "8000"]

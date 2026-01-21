@@ -2,9 +2,8 @@ import os
 from pathlib import Path
 from dotenv import load_dotenv
 
-# Load .env from project root
-env_path = Path(__file__).resolve().parents[4] / '.env'
-load_dotenv(dotenv_path=env_path)
+# Load environment variables
+load_dotenv()
 """Entry point for Balancing Service"""
 import logging
 from fastapi import FastAPI

@@ -3,10 +3,7 @@ import os
 from pathlib import Path
 from dotenv import load_dotenv
 
-# Load .env from project root
-env_path = Path(__file__).resolve().parents[4] / '.env'
-if env_path.exists():
-    load_dotenv(dotenv_path=env_path)
+load_dotenv()
 
 import logging
 from fastapi import FastAPI

@@ -1,9 +1,7 @@
 fastapi
 uvicorn
-pandas
 pyarrow
 pydantic
-numpy
-requests
-python-dotenv
-genuity==1.0.0
+
+
+
