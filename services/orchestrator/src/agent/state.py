@@ -3,6 +3,10 @@ from typing import List, Dict, Any, Optional, TypedDict, Annotated
 from datetime import datetime
 import operator
 import logging
+import io
+
+import pandas as pd
+import requests
 
 logger = logging.getLogger(__name__)
 
@@ -154,6 +158,93 @@ def summarize_artifacts_for_llm(artifacts: Dict[str, ArtifactInfo]) -> str:
             lines.append(f"- {key}: (metadata unavailable)")
     
     return "\n".join(lines)
+
+
+def get_dataset_preview(datasets: Dict[str, 'DatasetInfo'], max_rows: int = 20) -> str:
+    """
+    Fetch and format first N rows of datasets for LLM context.
+    Returns a formatted string with column names and sample data.
+    
+    Args:
+        datasets: Dictionary of dataset info with URLs
+        max_rows: Maximum rows to preview (default 20)
+    
+    Returns:
+        Formatted string with dataset previews
+    """
+    if not datasets:
+        return "No datasets to preview."
+    
+    previews = []
+    
+    for key, ds in datasets.items():
+        try:
+            url = ds.get('url', '')
+            name = ds.get('name', key)
+            
+            if not url:
+                previews.append(f"### {name}\nNo URL available for preview.")
+                continue
+            
+            # Fetch data from URL
+            try:
+                response = requests.get(url, timeout=30)
+                response.raise_for_status()
+                content = response.content
+            except requests.RequestException as e:
+                logger.warning(f"Failed to fetch dataset '{key}' from URL: {e}")
+                previews.append(f"### {name}\nCould not fetch data (network error).")
+                continue
+            
+            # Try to parse as CSV or Parquet
+            df = None
+            try:
+                # Try CSV first
+                df = pd.read_csv(io.BytesIO(content), nrows=max_rows)
+            except Exception:
+                try:
+                    # Try Parquet
+                    df = pd.read_parquet(io.BytesIO(content))
+                    df = df.head(max_rows)
+                except Exception as e:
+                    logger.warning(f"Failed to parse dataset '{key}': {e}")
+                    previews.append(f"### {name}\nCould not parse data format.")
+                    continue
+            
+            if df is not None and not df.empty:
+                # Format column info
+                columns_info = ", ".join([f"{col} ({df[col].dtype})" for col in df.columns])
+                
+                # Format data as markdown table (truncate long values)
+                def truncate_value(val, max_len=30):
+                    s = str(val)
+                    return s[:max_len-3] + "..." if len(s) > max_len else s
+                
+                # Create header
+                table_lines = []
+                headers = list(df.columns)
+                table_lines.append("| " + " | ".join(headers) + " |")
+                table_lines.append("| " + " | ".join(["---"] * len(headers)) + " |")
+                
+                # Create rows
+                for _, row in df.iterrows():
+                    row_values = [truncate_value(row[col]) for col in headers]
+                    table_lines.append("| " + " | ".join(row_values) + " |")
+                
+                preview_text = f"""### {name}
+**Columns ({len(df.columns)}):** {columns_info}
+**Rows shown:** {len(df)} (first {max_rows} rows)
+
+{chr(10).join(table_lines)}"""
+                previews.append(preview_text)
+            else:
+                previews.append(f"### {name}\nDataset is empty.")
+                
+        except Exception as e:
+            logger.warning(f"Failed to preview dataset '{key}': {e}")
+            previews.append(f"### {key}\nPreview unavailable: {str(e)}")
+    
+    return "\n\n".join(previews) if previews else "No dataset previews available."
 
 
 def summarize_scratchpad(scratchpad: List[str], limit: int = 5) -> str:

@@ -16,7 +16,7 @@ from ..core.conversation_manager import ConversationManager
 from ..models.db_models import Base
 from ..core.database import engine
 from ...agent.graph import create_agent_graph
-from ...agent.state import summarize_datasets_for_llm, summarize_artifacts_for_llm
+from ...agent.state import summarize_datasets_for_llm, summarize_artifacts_for_llm, get_dataset_preview
 
 logger = logging.getLogger(__name__)
 
@@ -130,6 +130,9 @@ async def handle_chat_only(
     datasets_summary = summarize_datasets_for_llm(datasets)
     artifacts_summary = summarize_artifacts_for_llm(artifacts)
     
+    # Get dataset preview (first 20 rows with column names)
+    dataset_preview = get_dataset_preview(datasets, max_rows=20)
+    
     # Format chat history
     history_text = ""
     for msg in chat_history[-5:]:
@@ -142,8 +145,11 @@ async def handle_chat_only(
 ## Conversation History
 {history_text if history_text else "No previous messages."}
 
-## User's Current Data
+## User's Current Data (Summary)
 {datasets_summary}
+
+## Dataset Preview (First 20 Rows)
+{dataset_preview}
 
 ## Artifacts Created
 {artifacts_summary}
@@ -151,7 +157,7 @@ async def handle_chat_only(
 ## User's Message
 {user_input}
 
-Respond helpfully. If the user seems to want to perform an action on their data (like balancing, generating synthetic data, etc.), suggest what they can ask you to do. Keep your response concise and friendly.
+Respond helpfully. You have access to the actual data above, so you can answer specific questions about the data values, columns, and patterns. If the user seems to want to perform an action on their data (like balancing, generating synthetic data, etc.), suggest what they can ask you to do. Keep your response concise and friendly.
 """
     
     llm = get_llm()
