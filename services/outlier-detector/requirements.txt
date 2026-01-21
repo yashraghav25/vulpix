@@ -1,10 +1,6 @@
 fastapi
 uvicorn
-pandas
-numpy
 pydantic
-requests
-python-dotenv
-scipy
-scikit-learn
-genuity==1.0.0
+
+
+

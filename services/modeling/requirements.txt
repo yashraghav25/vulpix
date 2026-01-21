@@ -1,10 +1,7 @@
 fastapi
 uvicorn
-pandas
-numpy
 pydantic
-requests
-python-dotenv
-scikit-learn
 xgboost
 lightgbm
+
+

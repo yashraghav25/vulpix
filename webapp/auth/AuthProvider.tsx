@@ -82,21 +82,26 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
 
   // 2. Internal Redirect Logic
   useEffect(() => {
+    // Wait for all auth checks to complete before redirecting
     if (loading || isValidating) return;
 
     const isPublicPage = pathname === '/login' || pathname === '/signup';
 
+    // Only redirect to login if we're CERTAIN the user is not authorized
+    // isAuthorized must be explicitly false, not just null (which means "unknown")
     if (!user || isAuthorized === false) {
       if (!isPublicPage) {
         console.log("[Auth] Session not authorized. Redirecting to internal /login...");
         router.push('/login');
       }
-    } else {
-      // If user is authorized and on a public page, send them home
+    } else if (user && isAuthorized === true) {
+      // Only redirect away from login/signup if we're CERTAIN the user is authorized
       if (isPublicPage) {
+        console.log("[Auth] User authorized, redirecting from public page to home...");
         router.push('/');
       }
     }
+    // If isAuthorized is null, we do nothing and let the loading states handle it
   }, [user, loading, isValidating, isAuthorized, pathname, router]);
 
   const logout = async () => {

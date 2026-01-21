@@ -1,10 +1,10 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { Paperclip, ArrowRight } from 'lucide-react';
+import { Paperclip, ArrowRight, X } from 'lucide-react';
 
 interface ChatInputProps {
-  onSend: (message: string) => void;
+  onSend: (message: string, file?: File) => void;
   placeholder?: string;
   disabled?: boolean;
 }
@@ -15,7 +15,9 @@ export function ChatInput({
   disabled = false,
 }: ChatInputProps) {
   const [message, setMessage] = useState('');
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Auto resize textarea (max 4 lines)
   useEffect(() => {
@@ -28,15 +30,67 @@ export function ChatInput({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!message.trim() || disabled) return;
-    onSend(message.trim());
+    if ((!message.trim() && !selectedFile) || disabled) return;
+    onSend(message.trim(), selectedFile || undefined);
     setMessage('');
+    setSelectedFile(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    // Submit on Enter, newline on Shift+Enter
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      handleSubmit(e);
+    }
+  };
+
+  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      const validTypes = ['.csv', '.parquet', '.xlsx', '.xls'];
+      const fileExtension = '.' + file.name.split('.').pop()?.toLowerCase();
+      
+      if (validTypes.includes(fileExtension)) {
+        setSelectedFile(file);
+      } else {
+        alert('Please select a CSV, Parquet, or Excel file');
+        e.target.value = '';
+      }
+    }
+  };
+
+  const handleAttachClick = () => {
+    fileInputRef.current?.click();
+  };
+
+  const handleRemoveFile = () => {
+    setSelectedFile(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
   };
 
   return (
     <div className="border-t border-neutral-200 bg-white p-4">
       <form onSubmit={handleSubmit} className="mx-auto max-w-4xl">
         <div className="rounded-2xl border border-neutral-300 bg-white p-4 shadow-sm">
+          {/* File preview */}
+          {selectedFile && (
+            <div className="mb-3 flex items-center gap-2 px-3 py-2 bg-blue-50 border border-blue-200 rounded-lg">
+              <Paperclip size={16} className="text-blue-600" />
+              <span className="text-sm text-blue-900 flex-1 truncate">{selectedFile.name}</span>
+              <button
+                onClick={handleRemoveFile}
+                className="p-1 hover:bg-blue-100 rounded transition-colors"
+                type="button"
+              >
+                <X size={16} className="text-blue-600" />
+              </button>
+            </div>
+          )}
 
           {/* Top Row */}
           <div className="flex items-start gap-3">
@@ -44,6 +98,7 @@ export function ChatInput({
               ref={textareaRef}
               value={message}
               onChange={(e) => setMessage(e.target.value)}
+              onKeyDown={handleKeyDown}
               placeholder={placeholder}
               rows={1}
               disabled={disabled}
@@ -53,7 +108,7 @@ export function ChatInput({
             {/* Send Button */}
             <button
               type="submit"
-              disabled={!message.trim() || disabled}
+              disabled={(!message.trim() && !selectedFile) || disabled}
               className="flex h-10 w-10 items-center justify-center rounded-full text-neutral-700 hover:bg-neutral-100 disabled:opacity-40"
               aria-label="Send"
             >
@@ -63,9 +118,20 @@ export function ChatInput({
 
           {/* Bottom Row */}
           <div className="mt-3">
+            {/* Hidden file input */}
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".csv,.parquet,.xlsx,.xls"
+              onChange={handleFileSelect}
+              className="hidden"
+            />
+            
             <button
               type="button"
-              className="inline-flex items-center gap-2 rounded-lg border border-neutral-300 px-3 py-1.5 text-sm text-neutral-700 hover:bg-neutral-100"
+              onClick={handleAttachClick}
+              disabled={disabled}
+              className="inline-flex items-center gap-2 rounded-lg border border-neutral-300 px-3 py-1.5 text-sm text-neutral-700 hover:bg-neutral-100 disabled:opacity-50"
             >
               <Paperclip size={16} />
               Attach files

@@ -1,21 +1,13 @@
-FROM python:3.11-slim
+FROM vulpix/python-genuity-runtime:latest
 
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
-    && rm -rf /var/lib/apt/lists/*
-
-# Copy requirements first for layer caching
-COPY requirements.txt .
+COPY services/imputer/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy application
-COPY src/ /app/src/
+COPY services/imputer/src /app
 
-# Set Python path
 ENV PYTHONPATH=/app
 
-EXPOSE 8007
+CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8007"]
 
-CMD ["uvicorn", "src.app.main:app", "--host", "0.0.0.0", "--port", "8007"]

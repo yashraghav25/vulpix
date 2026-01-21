@@ -1,14 +1,9 @@
 fastapi
 uvicorn
-pandas
-numpy
 pydantic
-requests
-python-dotenv
-matplotlib
-seaborn
 plotly
-scipy
 kaleido
 langchain-openai
 langchain-google-genai
+
+

@@ -1,12 +1,13 @@
 'use client';
 
-import { MessageSquare, Plus, Search, LogOut } from 'lucide-react';
-import { Conversation, Dataset } from '@/lib/types';
+import { MessageSquare, Plus, Search, LogOut, Database, FileText } from 'lucide-react';
+import { Conversation, Dataset, Artifact } from '@/lib/types';
 import { useAuth } from '@/auth/useAuth';
 
 interface SidebarProps {
   conversations: Conversation[];
   datasets: Dataset[];
+  artifacts?: Artifact[];
   currentConversationId?: string;
   onNewChat: () => void;
   onSelectConversation: (id: string) => void;
@@ -15,6 +16,7 @@ interface SidebarProps {
 export function Sidebar({
   conversations,
   datasets,
+  artifacts = [],
   currentConversationId,
   onNewChat,
   onSelectConversation,
@@ -76,17 +78,21 @@ export function Sidebar({
 
         {/* Your Datasets Section */}
         <div className="px-4 py-2 mt-4">
-          <h3 className="text-xs font-semibold text-neutral-500 uppercase tracking-wider mb-2">
-            Your Datasets
+          <h3 className="text-xs font-semibold text-neutral-500 uppercase tracking-wider mb-2 flex items-center gap-2">
+            <Database size={14} />
+            Datasets
           </h3>
           {datasets.length === 0 ? (
             <p className="text-xs text-neutral-400 px-3 py-2">No datasets yet</p>
           ) : (
             <div className="space-y-1">
               {datasets.map((dataset) => (
-                <div
+                <a
                   key={dataset.id}
-                  className="px-3 py-2 text-sm text-neutral-700 hover:bg-neutral-100 rounded-lg cursor-pointer transition-colors"
+                  href={dataset.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="block px-3 py-2 text-sm text-neutral-700 hover:bg-neutral-100 rounded-lg transition-colors"
                 >
                   <div className="font-medium truncate">{dataset.name}</div>
                   {dataset.rows && (
@@ -94,11 +100,35 @@ export function Sidebar({
                       {dataset.rows.toLocaleString()} rows
                     </div>
                   )}
-                </div>
+                </a>
               ))}
             </div>
           )}
         </div>
+
+        {/* Artifacts Section */}
+        {artifacts.length > 0 && (
+          <div className="px-4 py-2 mt-4">
+            <h3 className="text-xs font-semibold text-neutral-500 uppercase tracking-wider mb-2 flex items-center gap-2">
+              <FileText size={14} />
+              Artifacts
+            </h3>
+            <div className="space-y-1">
+              {artifacts.map((artifact) => (
+                <a
+                  key={artifact.id}
+                  href={artifact.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="block px-3 py-2 text-sm text-neutral-700 hover:bg-neutral-100 rounded-lg transition-colors"
+                >
+                  <div className="font-medium truncate">{artifact.name}</div>
+                  <div className="text-xs text-neutral-500 mt-0.5">{artifact.type}</div>
+                </a>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* User Profile at Bottom */}

@@ -6,7 +6,7 @@ import { Sidebar } from '@/components/sidebar/Sidebar';
 import { Header } from '@/components/header/Header';
 import { ChatInput } from '@/components/chat/ChatInput';
 import { MessageBubble } from '@/components/chat/MessageBubble';
-import { Conversation, Dataset, Message } from '@/lib/types';
+import { Conversation, Dataset, Artifact, Message } from '@/lib/types';
 import { chatService } from '@/lib/chatService';
 import { auth } from '@/firebase/firebaseClient';
 
@@ -17,6 +17,7 @@ export default function ChatPage() {
   
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [datasets, setDatasets] = useState<Dataset[]>([]);
+  const [artifacts, setArtifacts] = useState<Artifact[]>([]);
   const [currentConversation, setCurrentConversation] = useState<Conversation | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   
@@ -97,8 +98,10 @@ export default function ChatPage() {
           setDatasets(datasetsData.map((d: any) => ({
             id: d.id,
             name: d.name,
+            url: d.url || '',
             rows: d.rows,
-            type: d.type
+            type: d.type,
+            description: d.description
           })));
         } catch (error) {
           console.error("Failed to fetch sidebar data:", error);
@@ -113,10 +116,27 @@ export default function ChatPage() {
     router.push('/');
   };
 
-  const handleSendMessage = async (content: string) => {
+  const handleSendMessage = async (content: string, file?: File) => {
     if (!currentConversation || !conversationId) return;
     const user = auth.currentUser;
     if (!user) return;
+
+    let datasetUrl: string | undefined;
+
+    // Upload file to GCS if provided
+    if (file) {
+      console.log('Uploading file to GCS:', file.name);
+      try {
+        const uploadResult = await chatService.uploadFile(file, user.uid);
+        datasetUrl = uploadResult.url;
+        console.log('File uploaded successfully:', datasetUrl);
+      } catch (error) {
+        console.error('File upload failed:', error);
+        alert(`Failed to upload file: ${error instanceof Error ? error.message : 'Unknown error'}`);
+        setIsLoading(false);
+        return;
+      }
+    }
 
     // Add user message to UI immediately
     const userMessage: Message = {
@@ -124,6 +144,12 @@ export default function ChatPage() {
       role: 'user',
       content,
       timestamp: new Date(),
+      datasets: file ? [{
+        id: 'uploaded-' + Date.now(),
+        name: file.name,
+        url: datasetUrl!,
+        description: 'Uploaded dataset'
+      }] : undefined
     };
 
     setCurrentConversation({
@@ -139,16 +165,32 @@ export default function ChatPage() {
         userId: user.uid,
         threadId: conversationId,
         prompt: content,
-        // datasetUrl: ... (get this from global state if defined)
+        datasetUrl: datasetUrl, // Pass uploaded file URL to orchestrator
       });
 
-      // Add assistant response to UI
+      // Parse datasets and artifacts from response
+      const responseDatasets = response.datasets ? Object.values(response.datasets) : [];
+      const responseArtifacts = response.artifacts ? Object.values(response.artifacts) : [];
+
+      // Add assistant response to UI with datasets and artifacts
       const assistantMessage: Message = {
         id: Date.now().toString(),
         role: 'assistant',
         content: response.content,
         timestamp: new Date(),
+        datasets: responseDatasets.length > 0 ? responseDatasets : undefined,
+        artifacts: responseArtifacts.length > 0 ? responseArtifacts : undefined,
       };
+
+      // Update datasets in sidebar (append new ones)
+      if (responseDatasets.length > 0) {
+        setDatasets((prev) => [...prev, ...responseDatasets]);
+      }
+
+      // Update artifacts in sidebar (append new ones)
+      if (responseArtifacts.length > 0) {
+        setArtifacts((prev) => [...prev, ...responseArtifacts]);
+      }
 
       setCurrentConversation((prev) => {
         if (!prev) return null;
@@ -188,6 +230,7 @@ export default function ChatPage() {
       <Sidebar
         conversations={conversations}
         datasets={datasets}
+        artifacts={artifacts}
         currentConversationId={conversationId || undefined}
         onNewChat={handleNewChat}
         onSelectConversation={handleSelectConversation}
