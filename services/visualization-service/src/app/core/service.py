@@ -52,7 +52,7 @@ class VisualizationService:
         if gemini_key:
             try:
                 from langchain_google_genai import ChatGoogleGenerativeAI
-                return ChatGoogleGenerativeAI(model="gemini-1.5-flash-latest", google_api_key=gemini_key, temperature=0.3)
+                return ChatGoogleGenerativeAI(model="gemini-2.0-flash", google_api_key=gemini_key, temperature=0.3)
             except ImportError:
                 return None
         return None
