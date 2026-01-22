@@ -25,3 +25,5 @@ class OutlierResponse(BaseModel):
     outliers_by_column: Dict[str, int]
     action_taken: str  # What was done: flagged, removed, capped
     message: str
+    summary: Optional[str] = None  # LLM-generated summary
+    trace: Optional[List[str]] = []  # Execution trace

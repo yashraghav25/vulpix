@@ -26,4 +26,6 @@ class ExtendResponse(BaseModel):
     generator_type: Optional[str] = None  # Which generator was used
     summary: Optional[str] = None  # LLM-generated summary (Gold Standard)
     message: str
+    trace: Optional[list] = []  # Execution trace for debugging
+
 

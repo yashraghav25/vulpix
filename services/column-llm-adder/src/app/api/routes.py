@@ -62,7 +62,17 @@ async def add_column_endpoint(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        # GRACEFUL FALLBACK: Return input dataset unchanged
+        logger.error(f"Column addition failed catastrophically: {e}")
+        return AddColumnResponse(
+            dataset_id="input-passthrough",
+            dataset_url=request.dataset_url,
+            column_added="(none - failed)",
+            rows_generated=0,
+            message=f"Column addition failed. Original dataset returned.",
+            summary=f"Service error ({str(e)[:100]}). Original data unchanged.",
+            trace=[f"FATAL_ERROR: {e}", "Fallback: Input data returned"]
+        )
 
 
 @router.get("/health")

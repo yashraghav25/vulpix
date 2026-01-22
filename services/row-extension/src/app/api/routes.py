@@ -70,7 +70,20 @@ async def extend_dataset(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        # GRACEFUL FALLBACK: Return input dataset unchanged
+        logger.error(f"Row extension failed catastrophically: {e}")
+        return ExtendResponse(
+            dataset_id="input-passthrough",
+            dataset_url=request.dataset_url,
+            rows_added=0,
+            original_size=0,
+            extended_size=0,
+            method_used="failed",
+            generator_type=None,
+            summary=f"Service error ({str(e)[:100]}). Original data unchanged.",
+            message=f"Row extension failed. Original dataset returned.",
+            trace=[f"FATAL_ERROR: {e}", "Fallback: Input data returned"]
+        )
 
 
 @router.get("/health")

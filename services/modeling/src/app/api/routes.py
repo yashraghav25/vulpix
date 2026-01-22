@@ -110,7 +110,17 @@ async def predict_with_model(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        # GRACEFUL FALLBACK: Return input dataset unchanged
+        # Note: Predictions won't be added, but workflow continues
+        logger.error(f"Prediction failed catastrophically: {e}")
+        return PredictResponse(
+            dataset_id="input-passthrough",
+            dataset_url=request.dataset_url,
+            rows_predicted=0,
+            message=f"Prediction failed. Original dataset returned without predictions.",
+            summary=f"Service error ({str(e)[:100]}). Original data unchanged.",
+            trace=[f"FATAL_ERROR: {e}", "Fallback: Input data returned"]
+        )
 
 
 @router.get("/health")

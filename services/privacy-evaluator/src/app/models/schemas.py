@@ -21,3 +21,6 @@ class PrivacyEvalResponse(BaseModel):
     recommendation: str  # Human-readable advice
     metrics: Dict[str, Any]  # Detailed privacy metrics
     message: str
+    summary: Optional[str] = None  # LLM-generated summary (future-proofing)
+    trace: Optional[list] = []  # Execution trace for debugging
+

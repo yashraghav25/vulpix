@@ -51,9 +51,21 @@ async def balance_dataset(
             trace=result.get("trace", [])
         )
     except ValueError as e:
+        # Validation errors (missing target column, etc.) - these are user errors
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        # GRACEFUL FALLBACK: Return input dataset unchanged with error context
+        # This ensures the workflow continues even if balancing completely fails
+        logger.error(f"Balancing failed catastrophically: {e}")
+        return BalanceResponse(
+            dataset_id="input-passthrough",
+            dataset_url=request.dataset_url,  # Return input unchanged
+            original_counts={},
+            new_counts={},
+            message=f"Balancing failed. Original dataset returned unchanged.",
+            summary=f"Service encountered an error ({str(e)[:100]}). Workflow continues with original data.",
+            trace=[f"FATAL_ERROR: {e}", "Fallback: Returning input dataset unchanged"]
+        )
 
 
 @router.get("/health")

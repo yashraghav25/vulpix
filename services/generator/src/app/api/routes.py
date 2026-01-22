@@ -114,7 +114,14 @@ async def sample_generator(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        # NOTE: Generator/sample creates NEW data, so there's no "input dataset" to return
+        # Best we can do is return an error with helpful context
+        logger.error(f"Generator sampling failed catastrophically: {e}")
+        # Return 400 instead of 500 to indicate the operation couldn't complete
+        raise HTTPException(
+            status_code=400, 
+            detail=f"Generator sampling failed: {str(e)[:200]}. Please check generator status or retrain."
+        )
 
 
 @router.get("/generators/{generator_id}", response_model=GeneratorStatusResponse)

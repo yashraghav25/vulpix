@@ -56,7 +56,17 @@ async def impute_dataset(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        # GRACEFUL FALLBACK: Return input dataset unchanged
+        logger.error(f"Imputation failed catastrophically: {e}")
+        return ImputeResponse(
+            dataset_id="input-passthrough",
+            dataset_url=request.dataset_url,
+            cells_imputed=0,
+            missing_before={},
+            message=f"Imputation failed. Original dataset returned with missing values.",
+            summary=f"Service error ({str(e)[:100]}). Original data unchanged.",
+            trace=[f"FATAL_ERROR: {e}", "Fallback: Input data returned"]
+        )
 
 
 @router.get("/health")
