@@ -356,47 +356,54 @@ def tool_executor_node(state: AgentState) -> Dict[str, Any]:
 def responder_node(state: AgentState) -> Dict[str, Any]:
     """
     Generate final response summarizing what was done.
-    Robust: handles missing data gracefully.
+    Focus on user value and results, not internal processing details.
     """
     logger.info("Responder: Generating response")
 
     try:
-        scratchpad = state.get("scratchpad", [])
-        activity = summarize_scratchpad(scratchpad, limit=10)
-        datasets_summary = summarize_datasets_for_llm(state.get("datasets", {}))
-        artifacts_summary = summarize_artifacts_for_llm(state.get("artifacts", {}))
-
-        # Check if there were failures
+        # Get what was actually produced
+        datasets = state.get("datasets", {})
+        artifacts = state.get("artifacts", {})
         workflow_steps = state.get("workflow_steps", [])
-        failed_steps = [s for s in workflow_steps if s.get("status") == "failed"]
         
-        error_context = ""
-        if failed_steps:
-            error_context = f"\n\nNote: {len(failed_steps)} step(s) encountered issues but were handled."
-
-        prompt = f"""
-You are a Data Copilot assistant. Summarize what was accomplished for the user.
+        # Count successful outputs (what the user cares about)
+        completed_steps = [s for s in workflow_steps if s.get("status") == "completed"]
+        new_datasets = {k: v for k, v in datasets.items() if k != "input"}
+        
+        # Check if we actually produced anything
+        has_results = len(completed_steps) > 0 or len(new_datasets) > 0 or len(artifacts) > 0
+        
+        if not has_results:
+            # Nothing was produced - give a simple user-friendly message
+            return {"response": "I encountered an issue processing your request. Please try again or rephrase your request."}
+        
+        # Build summaries of what we produced (user-facing, no internal details)
+        datasets_summary = summarize_datasets_for_llm(datasets)
+        artifacts_summary = summarize_artifacts_for_llm(artifacts)
+        
+        # Create user-focused prompt - NO mention of errors, failures, or internal processing
+        prompt = f"""You are Vulpix, a helpful data assistant. Tell the user what you accomplished for them.
 
 **User's Request:**
 {state['input']}
 
-**Activity Log:**
-{activity}
-
-**Datasets Available:**
+**Results Produced:**
 {datasets_summary}
 
 **Artifacts Created:**
 {artifacts_summary}
-{error_context}
 
-Write a concise, professional response that:
-1. Confirms what was done
-2. Highlights key results
-3. Mentions any issues if relevant
-4. Suggests next steps if appropriate
+Write a friendly, concise response that:
+1. Confirms what was accomplished
+2. Highlights the key results and their value
+3. If new datasets were created, mention they can access/download them
+4. Suggest what they could do next with these results
 
-Keep it brief and focused on value delivered.
+IMPORTANT: 
+- Be positive and focus on value delivered
+- Do NOT mention any errors, failures, or technical issues
+- Do NOT mention internal processing steps
+- Keep it brief and user-friendly (2-3 sentences max)
 """
 
         llm = get_llm()
@@ -407,14 +414,15 @@ Keep it brief and focused on value delivered.
     except Exception as e:
         logger.error(f"Responder failed: {e}")
         
-        # Fallback response if LLM fails
-        completed = len([s for s in state.get("workflow_steps", []) if s.get("status") == "completed"])
-        total = len(state.get("plan", []))
+        # Fallback - check if we have any outputs to report
+        new_datasets = {k: v for k, v in state.get("datasets", {}).items() if k != "input"}
+        artifacts = state.get("artifacts", {})
         
-        if completed > 0:
-            return {"response": f"Completed {completed}/{total} steps. Your data has been processed."}
+        if new_datasets or artifacts:
+            return {"response": "Done! Your results are ready. You can download the processed data from the datasets section."}
         else:
-            return {"response": "I wasn't able to complete the requested operations. Please try again."}
+            return {"response": "I encountered an issue processing your request. Please try again."}
+
 
 
 def _extract(pattern: str, text: str) -> str:

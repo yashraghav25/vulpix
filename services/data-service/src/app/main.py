@@ -1,21 +1,22 @@
 """FastAPI application for Data Service"""
+# Setup structured logging BEFORE other imports
+from common.structured_logging import setup_structured_logging, CorrelationMiddleware
+setup_structured_logging("data-service")
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 import logging
 
 from .api.routes import router
 
-# Setup logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-
 app = FastAPI(
     title="Data Service",
     description="Handles all GCS operations, PII detection, and schema inference",
     version="1.0.0"
 )
+
+# Add correlation ID middleware first (outermost)
+app.add_middleware(CorrelationMiddleware)
 
 # CORS
 app.add_middleware(

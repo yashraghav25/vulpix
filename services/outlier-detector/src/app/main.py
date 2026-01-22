@@ -5,21 +5,23 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+# Setup structured logging BEFORE other imports
+from common.structured_logging import setup_structured_logging, CorrelationMiddleware
+setup_structured_logging("outlier-detector")
+
 import logging
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from .api.routes import router
-
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
 
 app = FastAPI(
     title="Outlier Detector Service",
     description="Detect and handle outliers in datasets",
     version="1.0.0"
 )
+
+# Add correlation ID middleware first (outermost)
+app.add_middleware(CorrelationMiddleware)
 
 app.add_middleware(
     CORSMiddleware,

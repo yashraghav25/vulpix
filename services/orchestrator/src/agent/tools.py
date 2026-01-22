@@ -1,8 +1,9 @@
 """Tool Definitions wrapping Microservices - GCS URL Pattern"""
 import os
+import json
 import requests
 import logging
-from typing import Dict, Any
+from typing import Dict, Any, List
 
 logger = logging.getLogger(__name__)
 
@@ -19,12 +20,29 @@ EXTENSION_URL = os.getenv("EXTENSION_URL", "http://row-extension:8012/v1")
 VISUALIZATION_URL = os.getenv("VISUALIZATION_URL", "http://visualization-service:8010/v1")
 
 
-# --- HTTP Helpers ---
+# --- HTTP Helpers with Correlation ID Propagation ---
+
+def _get_correlation_headers() -> Dict[str, str]:
+    """Get headers for propagating correlation ID and trace context."""
+    headers = {}
+    try:
+        from common.structured_logging import get_request_id, get_trace
+        request_id = get_request_id()
+        if request_id and request_id != 'no-request-id':
+            headers["X-Request-ID"] = request_id
+        trace = get_trace()
+        if trace:
+            headers["X-Trace-Context"] = json.dumps(trace)
+    except ImportError:
+        pass  # structured_logging not available
+    return headers
+
 
 def _post(url: str, payload: Dict[str, Any]) -> Dict[str, Any]:
-    """POST request with error handling."""
+    """POST request with error handling and correlation ID propagation."""
     try:
-        resp = requests.post(url, json=payload, timeout=120)
+        headers = _get_correlation_headers()
+        resp = requests.post(url, json=payload, timeout=120, headers=headers)
         resp.raise_for_status()
         return resp.json()
     except requests.exceptions.RequestException as e:
@@ -33,9 +51,10 @@ def _post(url: str, payload: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _get(url: str, params: Dict[str, Any] = None) -> Dict[str, Any]:
-    """GET request with error handling."""
+    """GET request with error handling and correlation ID propagation."""
     try:
-        resp = requests.get(url, params=params, timeout=60)
+        headers = _get_correlation_headers()
+        resp = requests.get(url, params=params, timeout=60, headers=headers)
         resp.raise_for_status()
         return resp.json()
     except requests.exceptions.RequestException as e:

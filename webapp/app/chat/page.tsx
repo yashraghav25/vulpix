@@ -1,11 +1,12 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Sidebar } from '@/components/sidebar/Sidebar';
 import { Header } from '@/components/header/Header';
 import { ChatInput } from '@/components/chat/ChatInput';
 import { MessageBubble } from '@/components/chat/MessageBubble';
+import { LiveSteps } from '@/components/chat/LiveSteps';
 import { Conversation, Dataset, Artifact, Message } from '@/lib/types';
 import { chatService } from '@/lib/chatService';
 import { auth } from '@/firebase/firebaseClient';
@@ -14,13 +15,20 @@ export default function ChatPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const conversationId = searchParams.get('id');
-  
+
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [datasets, setDatasets] = useState<Dataset[]>([]);
   const [artifacts, setArtifacts] = useState<Artifact[]>([]);
   const [currentConversation, setCurrentConversation] = useState<Conversation | null>(null);
   const [isLoading, setIsLoading] = useState(false);
-  
+  const [isStreaming, setIsStreaming] = useState(false);
+  const [streamingRequest, setStreamingRequest] = useState<{
+    userId: string;
+    threadId: string;
+    prompt: string;
+    datasetUrl?: string;
+  } | null>(null);
+
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   // Auto-scroll to bottom when messages change
@@ -35,7 +43,7 @@ export default function ChatPage() {
         setIsLoading(true);
         try {
           const history = await chatService.getHistory(conversationId);
-          
+
           const messages: Message[] = history.messages.map((m: any) => ({
             id: m.id,
             role: m.role,
@@ -49,7 +57,7 @@ export default function ChatPage() {
             messages: messages,
             updatedAt: new Date()
           };
-          
+
           setCurrentConversation(conversation);
         } catch (error) {
           console.error("Failed to fetch history:", error);
@@ -159,67 +167,80 @@ export default function ChatPage() {
     });
 
     setIsLoading(true);
-
-    try {
-      const response = await chatService.sendMessage({
-        userId: user.uid,
-        threadId: conversationId,
-        prompt: content,
-        datasetUrl: datasetUrl, // Pass uploaded file URL to orchestrator
-      });
-
-      // Parse datasets and artifacts from response
-      const responseDatasets = response.datasets ? Object.values(response.datasets) : [];
-      const responseArtifacts = response.artifacts ? Object.values(response.artifacts) : [];
-
-      // Add assistant response to UI with datasets and artifacts
-      const assistantMessage: Message = {
-        id: Date.now().toString(),
-        role: 'assistant',
-        content: response.content,
-        timestamp: new Date(),
-        datasets: responseDatasets.length > 0 ? responseDatasets : undefined,
-        artifacts: responseArtifacts.length > 0 ? responseArtifacts : undefined,
-      };
-
-      // Update datasets in sidebar (append new ones)
-      if (responseDatasets.length > 0) {
-        setDatasets((prev) => [...prev, ...responseDatasets]);
-      }
-
-      // Update artifacts in sidebar (append new ones)
-      if (responseArtifacts.length > 0) {
-        setArtifacts((prev) => [...prev, ...responseArtifacts]);
-      }
-
-      setCurrentConversation((prev) => {
-        if (!prev) return null;
-        return {
-          ...prev,
-          messages: [...prev.messages, assistantMessage],
-          updatedAt: new Date(),
-        };
-      });
-    } catch (error) {
-      console.error("Chat Error:", error);
-      const errorMessage: Message = {
-        id: 'error-' + Date.now(),
-        role: 'assistant',
-        content: 'Sorry, I encountered an error processing your request.',
-        timestamp: new Date(),
-      };
-      setCurrentConversation((prev) => {
-        if (!prev) return null;
-        return {
-          ...prev,
-          messages: [...prev.messages, errorMessage],
-        };
-      });
-    } finally {
-      setIsLoading(false);
-    }
+    setIsStreaming(true);
+    setStreamingRequest({
+      userId: user.uid,
+      threadId: conversationId,
+      prompt: content,
+      datasetUrl: datasetUrl,
+    });
   };
 
+  // Handle streaming completion
+  const handleStreamComplete = useCallback((response: {
+    content: string;
+    thread_id: string;
+    datasets?: Record<string, any>;
+    artifacts?: Record<string, any>;
+  }) => {
+    setIsStreaming(false);
+    setStreamingRequest(null);
+    setIsLoading(false);
+
+    // Parse datasets and artifacts from response
+    const responseDatasets = response.datasets ? Object.values(response.datasets) : [];
+    const responseArtifacts = response.artifacts ? Object.values(response.artifacts) : [];
+
+    // Add assistant response to UI with datasets and artifacts
+    const assistantMessage: Message = {
+      id: Date.now().toString(),
+      role: 'assistant',
+      content: response.content,
+      timestamp: new Date(),
+      datasets: responseDatasets.length > 0 ? responseDatasets : undefined,
+      artifacts: responseArtifacts.length > 0 ? responseArtifacts : undefined,
+    };
+
+    // Update datasets in sidebar (append new ones)
+    if (responseDatasets.length > 0) {
+      setDatasets((prev: Dataset[]) => [...prev, ...responseDatasets]);
+    }
+
+    // Update artifacts in sidebar (append new ones)
+    if (responseArtifacts.length > 0) {
+      setArtifacts((prev: Artifact[]) => [...prev, ...responseArtifacts]);
+    }
+
+    setCurrentConversation((prev: Conversation | null) => {
+      if (!prev) return null;
+      return {
+        ...prev,
+        messages: [...prev.messages, assistantMessage],
+        updatedAt: new Date(),
+      };
+    });
+  }, []);
+
+  // Handle streaming error
+  const handleStreamError = useCallback((error: string) => {
+    setIsStreaming(false);
+    setStreamingRequest(null);
+    setIsLoading(false);
+
+    const errorMessage: Message = {
+      id: 'error-' + Date.now(),
+      role: 'assistant',
+      content: error || 'Sorry, I encountered an error processing your request.',
+      timestamp: new Date(),
+    };
+    setCurrentConversation((prev: Conversation | null) => {
+      if (!prev) return null;
+      return {
+        ...prev,
+        messages: [...prev.messages, errorMessage],
+      };
+    });
+  }, []);
   const handleSelectConversation = (id: string) => {
     router.push(`/chat?id=${id}`);
   };
@@ -238,19 +259,29 @@ export default function ChatPage() {
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col bg-white">
-        <Header 
-          title={currentConversation?.title || 'New Chat'} 
+        <Header
+          title={currentConversation?.title || 'New Chat'}
         />
 
         {/* Chat Messages */}
         <main className="flex-1 overflow-y-auto px-8 py-6 bg-white">
           <div className="max-w-4xl mx-auto">
-            {currentConversation?.messages.map((message) => (
+            {currentConversation?.messages.map((message: Message) => (
               <MessageBubble key={message.id} message={message} />
             ))}
-            
-            {/* Loading Message */}
-            {isLoading && (
+
+            {/* Live Streaming Progress (replaces static loading) */}
+            {isStreaming && streamingRequest && (
+              <LiveSteps
+                isActive={isStreaming}
+                requestPayload={streamingRequest}
+                onComplete={handleStreamComplete}
+                onError={handleStreamError}
+              />
+            )}
+
+            {/* Fallback loading when not streaming */}
+            {isLoading && !isStreaming && (
               <MessageBubble
                 message={{
                   id: 'loading',
@@ -261,7 +292,7 @@ export default function ChatPage() {
                 isLoading={true}
               />
             )}
-            
+
             <div ref={messagesEndRef} />
           </div>
         </main>

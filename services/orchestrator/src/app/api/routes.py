@@ -1,9 +1,12 @@
-"""FastAPI Routes for Orchestrator - Smart Routing + Fixed Persistence"""
+"""FastAPI Routes for Orchestrator - Smart Routing + Fixed Persistence + SSE Streaming"""
 import os
 import uuid
+import json
 import logging
+import asyncio
 from datetime import datetime
 from fastapi import APIRouter, HTTPException, Depends
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from langchain_openai import ChatOpenAI
 
@@ -361,3 +364,181 @@ def _convert_workflow_steps(steps: list) -> list:
 @router.get("/health")
 def health_check():
     return {"status": "healthy", "service": "orchestrator"}
+
+
+# ============================================================================
+# SSE STREAMING ENDPOINT
+# ============================================================================
+
+@router.post("/chat/stream")
+async def chat_stream_endpoint(
+    request: AgentRequest,
+    db: Session = Depends(get_db)
+):
+    """
+    Stream agent execution to frontend via Server-Sent Events.
+    
+    Emits events:
+    - {"type": "status", "message": "..."} - Status updates
+    - {"type": "plan", "steps": [...]} - Execution plan
+    - {"type": "step", "step_index": N, "tool_name": "...", "status": "..."} - Step execution
+    - {"type": "trace", "message": "..."} - Trace messages
+    - {"type": "response", "content": "...", "datasets": {...}, "artifacts": {...}} - Final response
+    """
+    
+    async def event_generator():
+        conv_manager = ConversationManager(db)
+        thread_id = request.thread_id or str(uuid.uuid4())
+        
+        try:
+            # Emit: Starting
+            yield f"data: {json.dumps({'type': 'status', 'message': 'Initializing...'})}\n\n"
+            await asyncio.sleep(0.01)  # Allow event to flush
+            
+            # Load state
+            chat_history = conv_manager.get_chat_history(thread_id, limit=10)
+            persistent_state = conv_manager.get_persistent_state(thread_id)
+            
+            datasets = persistent_state.get("datasets", {})
+            artifacts = persistent_state.get("artifacts", {})
+            
+            # Handle new dataset
+            if request.dataset_url:
+                dataset_id = request.dataset_id or f"input_{str(uuid.uuid4())[:8]}"
+                datasets["input"] = {
+                    "id": dataset_id,
+                    "url": request.dataset_url,
+                    "name": request.dataset_name or "Uploaded Dataset",
+                    "description": "Original dataset uploaded by user",
+                    "source_tool": "upload",
+                    "row_count": None,
+                    "column_count": None,
+                    "created_at": datetime.utcnow().isoformat()
+                }
+                yield f"data: {json.dumps({'type': 'status', 'message': 'Dataset received'})}\n\n"
+            
+            # Intent detection
+            yield f"data: {json.dumps({'type': 'status', 'message': 'Understanding your request...'})}\n\n"
+            await asyncio.sleep(0.01)
+            
+            intent = detect_intent(request.input, bool(datasets), chat_history)
+            
+            if intent == "chat_only":
+                yield f"data: {json.dumps({'type': 'status', 'message': 'Generating response...'})}\n\n"
+                response_text = await handle_chat_only(request.input, chat_history, datasets, artifacts)
+                
+                yield f"data: {json.dumps({'type': 'response', 'content': response_text, 'thread_id': thread_id})}\n\n"
+                return
+            
+            # Tool execution path
+            yield f"data: {json.dumps({'type': 'status', 'message': 'Planning execution...'})}\n\n"
+            await asyncio.sleep(0.01)
+            
+            # Build initial state
+            initial_state = {
+                "input": request.input,
+                "thread_id": thread_id,
+                "user_id": request.user_id,
+                "chat_history": chat_history,
+                "datasets": datasets,
+                "artifacts": artifacts,
+                "workflow_steps": [],
+                "plan": [],
+                "current_step_index": 0,
+                "run_config": {},
+                "scratchpad": []
+            }
+            
+            # Import node functions for step-by-step execution
+            from ...agent.nodes import planner_node, tool_executor_node, responder_node
+            
+            # Run planner
+            plan_result = planner_node(initial_state)
+            initial_state.update(plan_result)
+            
+            plan = initial_state.get("plan", [])
+            
+            if plan:
+                # Emit plan
+                plan_summary = [{"tool_name": s.get("tool_name", ""), "description": s.get("description", "")} for s in plan]
+                yield f"data: {json.dumps({'type': 'plan', 'steps': plan_summary, 'total_steps': len(plan)})}\n\n"
+                await asyncio.sleep(0.01)
+                
+                # Execute each step
+                current_state = initial_state.copy()
+                
+                while current_state.get("current_step_index", 0) < len(plan):
+                    idx = current_state["current_step_index"]
+                    step = plan[idx]
+                    
+                    # Emit step start
+                    yield f"data: {json.dumps({'type': 'step', 'step_index': idx, 'total_steps': len(plan), 'tool_name': step.get('tool_name', ''), 'description': step.get('description', ''), 'status': 'running'})}\n\n"
+                    await asyncio.sleep(0.01)
+                    
+                    # Execute step
+                    step_result = tool_executor_node(current_state)
+                    current_state.update(step_result)
+                    
+                    # Emit step complete
+                    workflow_steps = current_state.get("workflow_steps", [])
+                    last_step = workflow_steps[-1] if workflow_steps else {}
+                    
+                    yield f"data: {json.dumps({'type': 'step', 'step_index': idx, 'total_steps': len(plan), 'tool_name': step.get('tool_name', ''), 'status': last_step.get('status', 'completed'), 'output_summary': last_step.get('output_summary', '')})}\n\n"
+                    
+                    # Emit trace if available
+                    scratchpad = current_state.get("scratchpad", [])
+                    if scratchpad:
+                        last_trace = scratchpad[-1] if scratchpad else ""
+                        if last_trace:
+                            yield f"data: {json.dumps({'type': 'trace', 'message': str(last_trace)})}\n\n"
+                    
+                    await asyncio.sleep(0.01)
+                
+                # Run responder
+                yield f"data: {json.dumps({'type': 'status', 'message': 'Generating summary...'})}\n\n"
+                final_result = responder_node(current_state)
+                current_state.update(final_result)
+                
+            else:
+                # No plan - just use responder
+                final_result = responder_node(initial_state)
+                current_state = initial_state
+                current_state.update(final_result)
+            
+            # Save to database
+            try:
+                conv_manager.save_conversation(
+                    thread_id=thread_id,
+                    user_id=request.user_id,
+                    user_message=request.input,
+                    assistant_response=current_state.get("response", ""),
+                    state_snapshot=current_state,
+                    is_chat_only=False
+                )
+            except Exception as e:
+                logger.warning(f"Failed to save conversation: {e}")
+            
+            # Emit final response
+            final_datasets = current_state.get("datasets", {})
+            final_artifacts = current_state.get("artifacts", {})
+            
+            # Convert to JSON-serializable format
+            datasets_json = {k: dict(v) for k, v in final_datasets.items()}
+            artifacts_json = {k: dict(v) for k, v in final_artifacts.items()}
+            
+            yield f"data: {json.dumps({'type': 'response', 'content': current_state.get('response', ''), 'thread_id': thread_id, 'datasets': datasets_json, 'artifacts': artifacts_json})}\n\n"
+            
+        except Exception as e:
+            logger.error(f"SSE stream error: {e}")
+            yield f"data: {json.dumps({'type': 'error', 'message': 'An error occurred. Please try again.'})}\n\n"
+    
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no"
+        }
+    )
+
