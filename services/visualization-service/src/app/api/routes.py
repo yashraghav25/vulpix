@@ -45,12 +45,20 @@ async def create_visualization(
         chart_type = request.chart_type or decision.get("chart_type", "auto")
         columns = request.columns or decision.get("columns", [])
         
+        # Get suggested charts from LLM if available
+        suggested_charts = decision.get("suggested_charts", [])
+        
+        # Update config with suggested charts
+        config = request.config or {}
+        if suggested_charts:
+            config["suggested_charts"] = suggested_charts
+        
         result = service.create_visualization(
             dataset_url=request.dataset_url,
             user_id=request.user_id,
             chart_type=chart_type,
             columns=columns if columns else None,
-            config=request.config,
+            config=config,
             thread_id=x_thread_id
         )
         

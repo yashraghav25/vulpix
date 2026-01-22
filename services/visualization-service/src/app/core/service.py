@@ -52,7 +52,7 @@ class VisualizationService:
         if gemini_key:
             try:
                 from langchain_google_genai import ChatGoogleGenerativeAI
-                return ChatGoogleGenerativeAI(model="gemini-1.5-flash", google_api_key=gemini_key, temperature=0.3)
+                return ChatGoogleGenerativeAI(model="gemini-1.5-flash-latest", google_api_key=gemini_key, temperature=0.3)
             except ImportError:
                 return None
         return None
@@ -161,20 +161,28 @@ class VisualizationService:
                 trace.append("Generating ALL applicable chart types.")
                 generated_artifacts = []
                 
-                # Determine applicable charts
-                candidates = ['histogram', 'boxplot', 'scatter', 'correlation', 'bar', 'pie', 'kde']
-                numeric_cols = df.select_dtypes(include=[np.number]).columns
-                cat_cols = df.select_dtypes(include=['object', 'category']).columns
+                # Check if LLM suggested specific charts
+                suggested_charts = config.get('suggested_charts', [])
                 
-                final_charts = []
-                for cand in candidates:
-                    if cand in ['scatter', 'correlation'] and len(numeric_cols) < 2:
-                        continue
-                    if cand in ['pie', 'bar'] and len(cat_cols) == 0:
-                        continue
-                    final_charts.append(cand)
-                
-                trace.append(f"Selected charts for 'all' mode: {final_charts}")
+                if suggested_charts:
+                    # Use LLM's intelligent selection
+                    final_charts = suggested_charts
+                    trace.append(f"Using LLM-suggested charts: {final_charts}")
+                else:
+                    # Fallback: Filter candidates based on data types
+                    candidates = ['histogram', 'boxplot', 'scatter', 'correlation', 'bar', 'pie', 'kde']
+                    numeric_cols = df.select_dtypes(include=[np.number]).columns
+                    cat_cols = df.select_dtypes(include=['object', 'category']).columns
+                    
+                    final_charts = []
+                    for cand in candidates:
+                        if cand in ['scatter', 'correlation'] and len(numeric_cols) < 2:
+                            continue
+                        if cand in ['pie', 'bar'] and len(cat_cols) == 0:
+                            continue
+                        final_charts.append(cand)
+                    
+                    trace.append(f"Auto-selected charts: {final_charts}")
                 
                 output_format = config.get('output_format', 'png')
                 interactive = config.get('interactive', False)
@@ -436,85 +444,186 @@ Output a single "Revolutionary" sentence impacting the viewer."""
         chart_type: str,
         config: Dict[str, Any]
     ) -> plt.Figure:
-        """Create matplotlib/seaborn chart"""
+        """Create matplotlib/seaborn chart with comprehensive validation"""
         title = config.get('title', f'{chart_type.replace("_", " ").title()} Chart')
         figsize = config.get('figsize', (10, 6))
         
         fig, ax = plt.subplots(figsize=figsize)
         
         try:
+            # ====== COMPREHENSIVE VALIDATION ======
+            # Validate DataFrame is not empty
+            if df.empty or len(df) == 0:
+                ax.text(0.5, 0.5, 'No data available to visualize',
+                       ha='center', va='center', fontsize=14, color='red')
+                ax.set_title(title)
+                plt.tight_layout()
+                return fig
+            
+            # Get numeric and categorical columns
+            numeric_cols = df.select_dtypes(include=[np.number]).columns.tolist()
+            cat_cols = df.select_dtypes(include=['object', 'category']).columns.tolist()
+            
+            # ====== CHART GENERATION WITH VALIDATION ======
             if chart_type == 'histogram':
-                col = df.select_dtypes(include=[np.number]).columns[0]
-                ax.hist(df[col].dropna(), bins=30, edgecolor='black', alpha=0.7)
-                ax.set_xlabel(col)
-                ax.set_ylabel('Frequency')
-                ax.set_title(f'Histogram of {col}')
+                if len(numeric_cols) == 0:
+                    ax.text(0.5, 0.5, 'No numeric columns found for histogram',
+                           ha='center', va='center', fontsize=12)
+                else:
+                    col = numeric_cols[0]
+                    data = df[col].dropna()
+                    if len(data) == 0:
+                        ax.text(0.5, 0.5, f'All values in {col} are NaN',
+                               ha='center', va='center', fontsize=12)
+                    elif len(data) == 1:
+                        # Single value - show as bar
+                        ax.bar([col], [1], color='steelblue')
+                        ax.set_ylabel('Count')
+                        ax.set_title(f'Single value: {data.iloc[0]:.2f}')
+                    else:
+                        bins = min(30, len(data) // 2) if len(data) > 2 else 2
+                        ax.hist(data, bins=bins, edgecolor='black', alpha=0.7, color='steelblue')
+                        ax.set_xlabel(col)
+                        ax.set_ylabel('Frequency')
+                        ax.set_title(f'Histogram of {col}')
             
             elif chart_type == 'kde':
-                col = df.select_dtypes(include=[np.number]).columns[0]
-                df[col].dropna().plot.kde(ax=ax)
-                ax.set_xlabel(col)
-                ax.set_ylabel('Density')
-                ax.set_title(f'KDE Plot of {col}')
+                if len(numeric_cols) == 0:
+                    ax.text(0.5, 0.5, 'No numeric columns for KDE plot',
+                           ha='center', va='center', fontsize=12)
+                else:
+                    col = numeric_cols[0]
+                    data = df[col].dropna()
+                    if len(data) < 2:
+                        ax.text(0.5, 0.5, f'Insufficient data for KDE (need ≥2 points, have {len(data)})',
+                               ha='center', va='center', fontsize=12)
+                    else:
+                        data.plot.kde(ax=ax, color='steelblue', linewidth=2)
+                        ax.set_xlabel(col)
+                        ax.set_ylabel('Density')
+                        ax.set_title(f'KDE Plot of {col}')
             
             elif chart_type == 'boxplot':
-                numeric_df = df.select_dtypes(include=[np.number])
-                numeric_df.boxplot(ax=ax)
-                ax.set_title('Box Plot')
+                if len(numeric_cols) == 0:
+                    ax.text(0.5, 0.5, 'No numeric columns for boxplot',
+                           ha='center', va='center', fontsize=12)
+                else:
+                    numeric_df = df[numeric_cols].dropna(how='all')
+                    if numeric_df.empty:
+                        ax.text(0.5, 0.5, 'All numeric values are NaN',
+                               ha='center', va='center', fontsize=12)
+                    else:
+                        numeric_df.boxplot(ax=ax)
+                        ax.set_title('Box Plot - Distribution of Numeric Columns')
+                        plt.xticks(rotation=45, ha='right')
             
             elif chart_type == 'scatter':
-                numeric_cols = df.select_dtypes(include=[np.number]).columns
-                if len(numeric_cols) >= 2:
+                if len(numeric_cols) < 2:
+                    ax.text(0.5, 0.5, f'Need ≥2 numeric columns for scatter (have {len(numeric_cols)})',
+                           ha='center', va='center', fontsize=12)
+                else:
                     col1, col2 = numeric_cols[0], numeric_cols[1]
-                    ax.scatter(df[col1], df[col2], alpha=0.5)
-                    ax.set_xlabel(col1)
-                    ax.set_ylabel(col2)
-                    ax.set_title(f'{col1} vs {col2}')
+                    # Drop rows with NaN in either column
+                    plot_df = df[[col1, col2]].dropna()
+                    if len(plot_df) == 0:
+                        ax.text(0.5, 0.5, f'All values in {col1} or {col2} are NaN',
+                               ha='center', va='center', fontsize=12)
+                    elif len(plot_df) == 1:
+                        # Single point
+                        ax.scatter(plot_df[col1], plot_df[col2], s=100, alpha=0.7, color='steelblue')
+                        ax.set_xlabel(col1)
+                        ax.set_ylabel(col2)
+                        ax.set_title(f'{col1} vs {col2} (Single Point)')
+                    else:
+                        ax.scatter(plot_df[col1], plot_df[col2], alpha=0.6, s=50, color='steelblue')
+                        ax.set_xlabel(col1)
+                        ax.set_ylabel(col2)
+                        ax.set_title(f'{col1} vs {col2}')
             
             elif chart_type == 'correlation':
-                numeric_df = df.select_dtypes(include=[np.number])
-                if len(numeric_df.columns) > 1:
-                    corr = numeric_df.corr()
-                    sns.heatmap(corr, annot=True, fmt='.2f', cmap='coolwarm', ax=ax)
-                    ax.set_title('Correlation Heatmap')
+                if len(numeric_cols) < 2:
+                    ax.text(0.5, 0.5, f'Need ≥2 numeric columns for correlation (have {len(numeric_cols)})',
+                           ha='center', va='center', fontsize=12)
+                else:
+                    numeric_df = df[numeric_cols].dropna()
+                    if len(numeric_df) < 2:
+                        ax.text(0.5, 0.5, 'Insufficient data for correlation (need ≥2 complete rows)',
+                               ha='center', va='center', fontsize=12)
+                    else:
+                        corr = numeric_df.corr()
+                        sns.heatmap(corr, annot=True, fmt='.2f', cmap='coolwarm', ax=ax, cbar=True)
+                        ax.set_title('Correlation Heatmap')
+                        plt.xticks(rotation=45, ha='right')
+                        plt.yticks(rotation=0)
             
             elif chart_type == 'bar':
-                col = df.columns[0]
-                value_counts = df[col].value_counts().head(10)
-                value_counts.plot.bar(ax=ax)
-                ax.set_xlabel(col)
-                ax.set_ylabel('Count')
-                ax.set_title(f'Top 10 {col} Values')
-                plt.xticks(rotation=45, ha='right')
-                ax.set_title(f'Top 10 {col} Values')
-                plt.xticks(rotation=45, ha='right')
+                if df.empty:
+                    ax.text(0.5, 0.5, 'No data for bar chart',
+                           ha='center', va='center', fontsize=12)
+                else:
+                    # Prefer categorical columns, fallback to first column
+                    col = cat_cols[0] if len(cat_cols) > 0 else df.columns[0]
+                    value_counts = df[col].value_counts().head(10)
+                    if len(value_counts) == 0:
+                        ax.text(0.5, 0.5, f'No values found in {col}',
+                               ha='center', va='center', fontsize=12)
+                    else:
+                        value_counts.plot.bar(ax=ax, color='steelblue')
+                        ax.set_xlabel(col)
+                        ax.set_ylabel('Count')
+                        ax.set_title(f'Top {min(10, len(value_counts))} {col} Values')
+                        plt.xticks(rotation=45, ha='right')
             
             elif chart_type == 'pie':
-                cat_cols = df.select_dtypes(include=['object', 'category']).columns
-                if len(cat_cols) > 0:
-                    col = cat_cols[0]
+                if df.empty:
+                    ax.text(0.5, 0.5, 'No data for pie chart',
+                           ha='center', va='center', fontsize=12)
                 else:
-                    col = df.columns[0] # Fallback
-                counts = df[col].value_counts().head(10)
-                ax.pie(counts, labels=counts.index, autopct='%1.1f%%')
-                ax.set_title(f'Pie Chart of {col}')
+                    # Prefer categorical, fallback to first column
+                    col = cat_cols[0] if len(cat_cols) > 0 else df.columns[0]
+                    counts = df[col].value_counts().head(10)
+                    if len(counts) == 0:
+                        ax.text(0.5, 0.5, f'No values in {col}',
+                               ha='center', va='center', fontsize=12)
+                    else:
+                        ax.pie(counts, labels=counts.index, autopct='%1.1f%%', startangle=90)
+                        ax.set_title(f'Distribution of {col}')
             
             elif chart_type == 'qq_plot':
-                col = df.select_dtypes(include=[np.number]).columns[0]
-                stats.probplot(df[col].dropna(), dist="norm", plot=ax)
-                ax.set_title(f'Q-Q Plot of {col}')
+                if len(numeric_cols) == 0:
+                    ax.text(0.5, 0.5, 'No numeric columns for Q-Q plot',
+                           ha='center', va='center', fontsize=12)
+                else:
+                    col = numeric_cols[0]
+                    data = df[col].dropna()
+                    if len(data) < 3:
+                        ax.text(0.5, 0.5, f'Insufficient data for Q-Q plot (need ≥3 points, have {len(data)})',
+                               ha='center', va='center', fontsize=12)
+                    else:
+                        stats.probplot(data, dist="norm", plot=ax)
+                        ax.set_title(f'Q-Q Plot of {col}')
             
             else:
-                ax.text(0.5, 0.5, f'Chart type "{chart_type}" - generating basic histogram',
-                       ha='center', va='center', fontsize=12)
-                # Fallback to histogram
-                numeric_cols = df.select_dtypes(include=[np.number]).columns
+                # Unknown chart type - fallback to histogram
+                ax.text(0.5, 0.5, f'Chart type "{chart_type}" not recognized. Showing histogram...',
+                       ha='center', va='center', fontsize=10, color='orange')
                 if len(numeric_cols) > 0:
-                    ax.hist(df[numeric_cols[0]].dropna(), bins=30)
-                    
+                    col = numeric_cols[0]
+                    data = df[col].dropna()
+                    if len(data) > 1:
+                        bins = min(30, len(data) // 2)
+                        ax.hist(data, bins=bins, alpha=0.7, color='gray')
+                        ax.set_xlabel(col)
+                        ax.set_ylabel('Frequency')
+                        
         except Exception as e:
-            ax.text(0.5, 0.5, f'Error creating chart: {str(e)[:50]}',
-                   ha='center', va='center', fontsize=12)
+            # Catch-all for any unexpected errors
+            logger.error(f"Error creating {chart_type} chart: {e}")
+            ax.clear()
+            ax.text(0.5, 0.5, f'Error creating chart:\n{str(e)[:100]}',
+                   ha='center', va='center', fontsize=10, color='red',
+                   bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.5))
+            ax.set_title(f'{chart_type} (Error)')
         
         plt.tight_layout()
         return fig
@@ -525,58 +634,138 @@ Output a single "Revolutionary" sentence impacting the viewer."""
         chart_type: str,
         config: Dict[str, Any]
     ) -> go.Figure:
-        """Create interactive plotly chart"""
+        """Create interactive plotly chart with comprehensive validation"""
         title = config.get('title', f'{chart_type.replace("_", " ").title()} Chart')
         
         try:
+            # ====== COMPREHENSIVE VALIDATION ======
+            if df.empty or len(df) == 0:
+                fig = go.Figure()
+                fig.add_annotation(
+                    text='No Data Available',
+                    xref="paper", yref="paper",
+                    x=0.5, y=0.5,
+                    showarrow=False,
+                    font=dict(size=16, color='red')
+                )
+                fig.update_layout(title=title)
+                return fig
+            
+            # Get column types
+            numeric_cols = df.select_dtypes(include=[np.number]).columns.tolist()
+            cat_cols = df.select_dtypes(include=['object', 'category']).columns.tolist()
+            
+            # ====== CHART GENERATION WITH VALIDATION =====
             if chart_type == 'histogram':
-                col = df.select_dtypes(include=[np.number]).columns[0]
-                fig = px.histogram(df, x=col, title=title)
+                if len(numeric_cols) == 0:
+                    fig = go.Figure()
+                    fig.add_annotation(text='No numeric columns for histogram',
+                                     xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False)
+                else:
+                    col = numeric_cols[0]
+                    data = df[col].dropna()
+                    if len(data) == 0:
+                        fig = go.Figure()
+                        fig.add_annotation(text=f'All values in {col} are NaN',
+                                         xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False)
+                    else:
+                        fig = px.histogram(df.dropna(subset=[col]), x=col, title=title)
             
             elif chart_type == 'scatter':
-                numeric_cols = df.select_dtypes(include=[np.number]).columns
-                if len(numeric_cols) >= 2:
-                    fig = px.scatter(df, x=numeric_cols[0], y=numeric_cols[1], title=title)
-                else:
+                if len(numeric_cols) < 2:
                     fig = go.Figure()
+                    fig.add_annotation(text=f'Need ≥2 numeric columns for scatter (have {len(numeric_cols)})',
+                                     xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False)
+                else:
+                    col1, col2 = numeric_cols[0], numeric_cols[1]
+                    plot_df = df[[col1, col2]].dropna()
+                    if len(plot_df) == 0:
+                        fig = go.Figure()
+                        fig.add_annotation(text=f'All values are NaN',
+                                         xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False)
+                    else:
+                        fig = px.scatter(plot_df, x=col1, y=col2, title=title)
             
             elif chart_type == 'correlation':
-                numeric_df = df.select_dtypes(include=[np.number])
-                corr = numeric_df.corr()
-                fig = px.imshow(corr, text_auto=True, title=title, color_continuous_scale='RdBu_r')
+                if len(numeric_cols) < 2:
+                    fig = go.Figure()
+                    fig.add_annotation(text=f'Need ≥2 numeric columns for correlation (have {len(numeric_cols)})',
+                                     xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False)
+                else:
+                    numeric_df = df[numeric_cols].dropna()
+                    if len(numeric_df) < 2:
+                        fig = go.Figure()
+                        fig.add_annotation(text='Insufficient data for correlation',
+                                         xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False)
+                    else:
+                        corr = numeric_df.corr()
+                        fig = px.imshow(corr, text_auto=True, title=title, color_continuous_scale='RdBu_r')
             
             elif chart_type == 'bar':
-                col = df.columns[0]
-                value_counts = df[col].value_counts().head(10).reset_index()
-                value_counts.columns = [col, 'count']
-                value_counts.columns = [col, 'count']
-                fig = px.bar(value_counts, x=col, y='count', title=title)
+                if df.empty:
+                    fig = go.Figure()
+                    fig.add_annotation(text='No data for bar chart',
+                                     xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False)
+                else:
+                    col = cat_cols[0] if len(cat_cols) > 0 else df.columns[0]
+                    value_counts = df[col].value_counts().head(10)
+                    if len(value_counts) == 0:
+                        fig = go.Figure()
+                        fig.add_annotation(text=f'No values in {col}',
+                                         xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False)
+                    else:
+                        value_counts_df = value_counts.reset_index()
+                        value_counts_df.columns = [col, 'count']
+                        fig = px.bar(value_counts_df, x=col, y='count', title=title)
 
             elif chart_type == 'pie':
-                cat_cols = df.select_dtypes(include=['object', 'category']).columns
-                if len(cat_cols) > 0:
-                    col = cat_cols[0]
+                if df.empty:
+                    fig = go.Figure()
+                    fig.add_annotation(text='No data for pie chart',
+                                     xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False)
                 else:
-                    col = df.columns[0]
-                counts = df[col].value_counts().head(10).reset_index()
-                counts.columns = [col, 'count']
-                fig = px.pie(counts, values='count', names=col, title=title)
+                    col = cat_cols[0] if len(cat_cols) > 0 else df.columns[0]
+                    counts = df[col].value_counts().head(10)
+                    if len(counts) == 0:
+                        fig = go.Figure()
+                        fig.add_annotation(text=f'No values in {col}',
+                                         xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False)
+                    else:
+                        counts_df = counts.reset_index()
+                        counts_df.columns = [col, 'count']
+                        fig = px.pie(counts_df, values='count', names=col, title=title)
             
             elif chart_type == 'boxplot':
-                fig = px.box(df, title=title)
+                if len(numeric_cols) == 0:
+                    fig = go.Figure()
+                    fig.add_annotation(text='No numeric columns for boxplot',
+                                     xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False)
+                else:
+                    numeric_df = df[numeric_cols].dropna(how='all')
+                    if numeric_df.empty:
+                        fig = go.Figure()
+                        fig.add_annotation(text='All numeric values are NaN',
+                                         xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False)
+                    else:
+                        fig = px.box(numeric_df, title=title)
             
             else:
+                # Unknown chart type
                 fig = go.Figure()
-                fig.add_annotation(text=f'Chart type "{chart_type}" - fallback',
+                fig.add_annotation(text=f'Chart type "{chart_type}" not recognized',
                                  xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False)
             
             fig.update_layout(title=title)
             return fig
             
         except Exception as e:
+            # Catch-all error handler
+            logger.error(f"Error creating plotly {chart_type} chart: {e}")
             fig = go.Figure()
-            fig.add_annotation(text=f'Error: {str(e)[:50]}',
-                             xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False)
+            fig.add_annotation(text=f'Error: {str(e)[:100]}',
+                             xref="paper", yref="paper", x=0.5, y=0.5,
+                             showarrow=False, font=dict(color='red'))
+            fig.update_layout(title=f'{title} (Error)')
             return fig
 
     def _save_matplotlib_chart(self, fig: plt.Figure, output_format: str) -> bytes:

@@ -24,7 +24,7 @@ def get_llm():
     if gemini_key:
         try:
             from langchain_google_genai import ChatGoogleGenerativeAI
-            return ChatGoogleGenerativeAI(model="gemini-1.5-flash", google_api_key=gemini_key, temperature=0.1)
+            return ChatGoogleGenerativeAI(model="gemini-1.5-flash-latest", google_api_key=gemini_key, temperature=0.1)
         except ImportError:
             logger.warning("langchain_google_genai not installed, falling back to heuristics")
             return None
@@ -81,7 +81,7 @@ class VisualizationToolAgent:
                 nunique = df[col].nunique()
                 columns_info.append(f"- {col}: {dtype}, {nunique} unique values")
             
-            prompt = f"""You are a data visualization expert. Decide the best chart type.
+            prompt = f"""You are a data visualization expert. Analyze the dataset and determine ALL relevant chart types that would provide valuable insights.
 
 ## User Request
 "{user_specification}"
@@ -90,25 +90,33 @@ class VisualizationToolAgent:
 {chr(10).join(columns_info)}
 
 ## Available Chart Types
-- histogram: Distribution of a single numeric column
-- scatter: Relationship between two numeric columns
-- bar: Comparison of categorical values or counts
-- correlation: Heatmap of correlations between all numeric columns
-- boxplot: Distribution and outliers
-- kde: Kernel density estimation
-- auto: Let system decide
+- histogram: Distribution of numeric columns
+- boxplot: Distribution and outliers for numeric columns
+- scatter: Relationship between two numeric columns (if ≥2 numeric)
+- correlation: Heatmap of correlations (if ≥2 numeric)
+- bar: Comparison of categorical values
+- pie: Categorical distribution (if categorical columns exist)
+- kde: Kernel density estimation for numeric columns
 
-## Rules
-1. If user asks for "distribution" or "histogram" → histogram
-2. If user asks for "relationship" or "vs" → scatter
-3. If user mentions two numeric columns → scatter
-4. If user asks for "correlation" or "heatmap" → correlation
-5. If user mentions a categorical column → bar
-6. Extract column names that user refers to
+## Your Task
+Return an ARRAY of ALL chart types that would be useful for this dataset.
 
-## Output
+## Decision Logic
+1. **If user explicitly asks for specific chart(s)**: Return only those
+2. **If user asks for "all", "comprehensive", "every chart"**: Return ALL applicable charts based on data types
+3. **If user asks general question**: Return the 2-3 most relevant charts
+
+## Data Type Rules
+- If dataset has numeric columns → Include: histogram, boxplot, kde
+- If dataset has ≥2 numeric columns → Also include: scatter, correlation
+- If dataset has categorical columns → Include: bar, pie
+- If user mentions specific chart type → Include it first
+
+## Output Format
 Respond with ONLY a JSON object (no markdown):
-{{"chart_type": "histogram", "columns": ["column_name"]}}
+{{"chart_types": ["histogram", "boxplot", "scatter", "correlation", "bar"], "columns": []}}
+
+**Note: Return multiple chart types in the array, not just "all"**
 """
             
             response = self.llm.invoke(prompt)
@@ -122,7 +130,23 @@ Respond with ONLY a JSON object (no markdown):
                     content = content[4:]
             
             result = json.loads(content)
-            result.setdefault("chart_type", "auto")
+            
+            # Handle both old format (chart_type) and new format (chart_types)
+            if "chart_types" in result:
+                # New format - array of types
+                chart_types = result["chart_types"]
+                # If array, use "all" mode and store the list
+                if isinstance(chart_types, list) and len(chart_types) > 1:
+                    result["chart_type"] = "all"
+                    result["suggested_charts"] = chart_types
+                elif isinstance(chart_types, list) and len(chart_types) == 1:
+                    result["chart_type"] = chart_types[0]
+                else:
+                    result["chart_type"] = "auto"
+            else:
+                # Old format - single type
+                result.setdefault("chart_type", "auto")
+            
             result.setdefault("columns", [])
             
             # Validate columns exist
@@ -146,7 +170,17 @@ Respond with ONLY a JSON object (no markdown):
         
         # Determine chart type from keywords
         chart_type = "auto"
-        if "histogram" in spec_lower or "distribution" in spec_lower:
+        
+        # Check for "all charts" request FIRST (highest priority)
+        if any(keyword in spec_lower for keyword in [
+            "all charts", "all graph", "all plot", "all visual",
+            "every chart", "every graph", "every plot",
+            "multiple chart", "multiple graph", "multiple plot",
+            "comprehensive", "full analysis", "complete analysis",
+            "generate all", "create all", "show all"
+        ]):
+            chart_type = "all"
+        elif "histogram" in spec_lower or "distribution" in spec_lower:
             chart_type = "histogram"
         elif "scatter" in spec_lower or " vs " in spec_lower or "relationship" in spec_lower:
             chart_type = "scatter"
@@ -154,8 +188,12 @@ Respond with ONLY a JSON object (no markdown):
             chart_type = "correlation"
         elif "bar" in spec_lower or "count" in spec_lower:
             chart_type = "bar"
+        elif "pie" in spec_lower:
+            chart_type = "pie"
         elif "box" in spec_lower or "outlier" in spec_lower:
             chart_type = "boxplot"
+        elif "kde" in spec_lower or "density" in spec_lower:
+            chart_type = "kde"
         
         # Try to extract column names
         columns = []

@@ -44,7 +44,7 @@ def get_llm():
     if gemini_key:
         try:
             from langchain_google_genai import ChatGoogleGenerativeAI
-            return ChatGoogleGenerativeAI(model="gemini-1.5-flash", google_api_key=gemini_key, temperature=0.1)
+            return ChatGoogleGenerativeAI(model="gemini-1.5-flash-latest", google_api_key=gemini_key, temperature=0.1)
         except ImportError:
             raise ValueError("langchain-google-genai not installed. Run: pip install langchain-google-genai")
     
