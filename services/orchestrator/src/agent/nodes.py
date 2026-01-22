@@ -198,7 +198,11 @@ def tool_executor_node(state: AgentState) -> Dict[str, Any]:
     for k, v in tool_args.items():
         if isinstance(v, str) and v in datasets:
             try:
-                tool_args[k] = datasets[v]["url"]
+                url = datasets[v]["url"]
+                # Fix: If URL is localhost (from frontend), rewrite to internal gcs host for docker
+                if "localhost:4443" in url:
+                    url = url.replace("localhost:4443", "gcs:4443")
+                tool_args[k] = url
             except (KeyError, TypeError):
                 logger.warning(f"Could not resolve dataset '{v}'")
 
