@@ -4,7 +4,7 @@ import re
 import uuid
 import logging
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Optional
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -97,12 +97,9 @@ def generate_public_url(blob) -> str:
         encoded_name = blob.name.replace("/", "%2F")
         return f"{storage_emulator_host}/download/storage/v1/b/{blob.bucket.name}/o/{encoded_name}?alt=media"
     else:
-        # Production: Generate signed URL
-        return blob.generate_signed_url(
-            version="v2",
-            expiration=timedelta(days=365),
-            method="GET"
-        )
+        # Production: Use standard public URL (since bucket is public via IAM)
+        # Signed URLs are unnecessary and prone to signature errors if key is not perfect
+        return f"https://storage.googleapis.com/{blob.bucket.name}/{blob.name}"
 
 
 def validate_user_id(user_id: str) -> str:
