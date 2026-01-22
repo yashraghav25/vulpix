@@ -57,13 +57,11 @@ services:
       context: .
       dockerfile: services/profile-service/Dockerfile
     environment:
-      - STORAGE_EMULATOR_HOST=http://gcs:4443
       - DATA_SERVICE_URL=http://data-service:8009/v1
       - GEMINI_API_KEY=${GEMINI_API_KEY}
     ports:
       - "8002:8002"
     depends_on:
-      - gcs
       - data-service
 
   data-service:
@@ -74,100 +72,84 @@ services:
       - GCS_BUCKET=${GCS_BUCKET:-vulpix-beta-datasets}
       - GCS_SERVICE_ACCOUNT_KEY=/secrets/gcs-key.json
       - GENUITY_LICENSE_KEY=${GENUITY_LICENSE_KEY}
-      - STORAGE_EMULATOR_HOST=http://gcs:4443
     ports:
       - "8009:8009"
     volumes:
       - ./secrets:/secrets:ro
-    depends_on:
-      - gcs
 
   # --- Tool Services ---
   balancing:
     build: { context: ., dockerfile: services/balancing/Dockerfile }
     environment:
-      - STORAGE_EMULATOR_HOST=http://gcs:4443
       - DATA_SERVICE_URL=http://data-service:8009/v1
     ports: ["8005:8005"]
-    depends_on: [gcs, data-service]
+    depends_on: [data-service]
 
   generator:
     build:
       context: .
       dockerfile: services/generator/Dockerfile
     environment:
-      - STORAGE_EMULATOR_HOST=http://gcs:4443
       - DATA_SERVICE_URL=http://data-service:8009/v1
     ports: ["8003:8003"]
-    depends_on: [gcs, data-service]
+    depends_on: [data-service]
 
   column-llm-adder:
     build: { context: ., dockerfile: services/column-llm-adder/Dockerfile }
     environment:
-      - STORAGE_EMULATOR_HOST=http://gcs:4443
       - DATA_SERVICE_URL=http://data-service:8009/v1
       - GEMINI_API_KEY=${GEMINI_API_KEY}
     ports: ["8006:8006"]
-    depends_on: [gcs, data-service]
+    depends_on: [data-service]
 
   imputer:
     build: { context: ., dockerfile: services/imputer/Dockerfile }
     environment:
       - GENUITY_LICENSE_KEY=${GENUITY_LICENSE_KEY}
-      - STORAGE_EMULATOR_HOST=http://gcs:4443
       - DATA_SERVICE_URL=http://data-service:8009/v1
     ports:
       - "8007:8007"
     depends_on:
-      - gcs
       - data-service
 
   outlier-detector:
     build: { context: ., dockerfile: services/outlier-detector/Dockerfile }
     environment:
-      - STORAGE_EMULATOR_HOST=http://gcs:4443
       - DATA_SERVICE_URL=http://data-service:8009/v1
     ports:
       - "8008:8008"
     depends_on:
-      - gcs
       - data-service
 
   visualization-service:
     build: { context: ., dockerfile: services/visualization-service/Dockerfile }
     environment:
-      - STORAGE_EMULATOR_HOST=http://gcs:4443
       - DATA_SERVICE_URL=http://data-service:8009/v1
     ports: ["8010:8010"]
-    depends_on: [gcs, data-service]
+    depends_on: [data-service]
 
   modeling:
     build: { context: ., dockerfile: services/modeling/Dockerfile }
     environment:
-      - STORAGE_EMULATOR_HOST=http://gcs:4443
       - DATA_SERVICE_URL=http://data-service:8009/v1
     ports:
       - "8011:8011"
     depends_on:
-      - gcs
       - data-service
 
   row-extension:
     build: { context: ., dockerfile: services/row-extension/Dockerfile }
     environment:
-      - STORAGE_EMULATOR_HOST=http://gcs:4443
       - DATA_SERVICE_URL=http://data-service:8009/v1
     ports: ["8012:8012"]
-    depends_on: [gcs, data-service]
+    depends_on: [data-service]
 
   privacy-evaluator:
     build:
       context: .
       dockerfile: services/privacy-evaluator/Dockerfile
-    environment:
-      - STORAGE_EMULATOR_HOST=http://gcs:4443
+
     ports: ["8013:8013"]
-    depends_on: [gcs]
 
   # --- Vulpix Frontend ---
   vulpix-backend:
@@ -179,7 +161,6 @@ services:
       - DATA_SERVICE_URL=http://data-service:8009/v1
       - GOOGLE_APPLICATION_CREDENTIALS=/app/secrets/gcs-key.json
       - GCS_BUCKET=${GCS_BUCKET}
-      - STORAGE_EMULATOR_HOST=http://gcs:4443
     ports:
       - "3000:3000"
     volumes:
@@ -188,7 +169,6 @@ services:
     depends_on:
       - orchestrator
       - data-service
-      - gcs
 
   vulpix-ui:
     build:

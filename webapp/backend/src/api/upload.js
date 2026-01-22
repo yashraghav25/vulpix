@@ -69,7 +69,9 @@ async function uploadToGCS(file, userId) {
       publicUrl = `http://localhost:4443/download/storage/v1/b/${bucketName}/o/${encodeURIComponent(filename)}?alt=media`;
     } else {
       // Production GCS
-      await blob.makePublic();
+      // NOTE: We do NOT call blob.makePublic() because it fails if "Uniform Bucket-Level Access" is enabled.
+      // The user must configure the bucket to be public via IAM (Storage Object Viewer -> allUsers) 
+      // or use Signed URLs if privacy is required.
       publicUrl = `https://storage.googleapis.com/${bucketName}/${filename}`;
     }
 

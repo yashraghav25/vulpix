@@ -209,7 +209,19 @@ export default function ChatPage() {
 
     // Update datasets in sidebar (append new ones)
     if (responseDatasets.length > 0) {
-      setDatasets((prev: Dataset[]) => [...prev, ...responseDatasets]);
+      setDatasets((prev: Dataset[]) => {
+        // Filter out duplicates based on ID
+        const newDatasets = responseDatasets.map((d: any) => ({
+             ...d, 
+             rows: d.row_count || d.rows, // Map row_count to rows
+             type: d.type || 'dataset'
+        }));
+        
+        const existingIds = new Set(prev.map(d => d.id));
+        const uniqueNewDatasets = newDatasets.filter((d: any) => !existingIds.has(d.id));
+        
+        return [...prev, ...uniqueNewDatasets];
+      });
     }
 
     // Update artifacts in sidebar (append new ones)
