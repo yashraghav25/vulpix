@@ -19,6 +19,6 @@ RUN pip install \
 RUN pip install --no-cache-dir --no-deps genuity==1.0.0
 
 RUN python - <<EOF
-import torch, pandas, genuity
-print("ML runtime OK, torch:", torch.__version__)
+import torch, numpy, pandas, genuity
+print("OK → torch:", torch.__version__, "numpy:", numpy.__version__)
 EOF
