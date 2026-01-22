@@ -2,33 +2,7 @@ const db = require('../db');
 const orchestrator = require('../clients/orchestrator');
 const { v4: uuidv4 } = require('uuid');
 
-/**
- * Rewrite internal Docker GCS URLs to localhost URLs for browser access
- */
-function rewriteGcsUrls(obj) {
-  if (!obj) return obj;
-  
-  // If it's a string URL, replace it
-  if (typeof obj === 'string') {
-    return obj.replace(/http:\/\/gcs:4443/g, 'http://localhost:4443');
-  }
-  
-  // If it's an array, map over it
-  if (Array.isArray(obj)) {
-    return obj.map(item => rewriteGcsUrls(item));
-  }
-  
-  // If it's an object, recursively rewrite
-  if (typeof obj === 'object') {
-    const rewritten = {};
-    for (const [key, value] of Object.entries(obj)) {
-      rewritten[key] = rewriteGcsUrls(value);
-    }
-    return rewritten;
-  }
-  
-  return obj;
-}
+
 
 const chatController = {
   validateAuth: async (req, res) => {
@@ -91,6 +65,7 @@ const chatController = {
       });
 
       // 4. Call Orchestrator
+      // Real GCS URLs are universally accessible, no need to rewrite for internal network
       const agentResponse = await orchestrator.chat({ userId, threadId, prompt, datasetUrl });
 
       // 5. Save assistant message
@@ -113,7 +88,11 @@ const chatController = {
             name: art.name,
             type: art.type || 'artifact',
             url: art.url,
-            description: art.description || ''
+            description: art.description || '',
+            metadata: art.metadata ? JSON.stringify(art.metadata) : null,
+            row_count: art.row_count || null,
+            column_count: art.column_count || null,
+            source_tool: art.source_tool || null
           });
         });
       }
@@ -126,7 +105,11 @@ const chatController = {
             name: ds.name,
             type: 'dataset',
             url: ds.url,
-            description: ds.description || ''
+            description: ds.description || '',
+            metadata: ds.metadata ? JSON.stringify(ds.metadata) : null, // Datasets might also have metadata
+            row_count: ds.row_count || null,
+            column_count: ds.column_count || null,
+            source_tool: ds.source_tool || null
           });
         });
       }
@@ -135,12 +118,12 @@ const chatController = {
         await db('artifacts').insert(itemsToInsert).onConflict('id').merge();
       }
 
-      // 7. Return clean response to frontend with rewritten URLs
+      // 7. Return clean response
       res.json({
         content: agentResponse.response,
         threadId,
-        datasets: rewriteGcsUrls(agentResponse.datasets),
-        artifacts: rewriteGcsUrls(agentResponse.artifacts),
+        datasets: agentResponse.datasets,
+        artifacts: agentResponse.artifacts,
         workflow_steps: agentResponse.workflow_steps
       });
 
