@@ -379,7 +379,8 @@ async def upload_dataset(
 async def upload_artifact(
     user_id: str = Form(...),
     file: UploadFile = File(...),
-    artifact_type: str = Form("file")
+    artifact_type: str = Form("file"),
+    thread_id: Optional[str] = Form(None)
 ):
     """
     Upload any type of artifact (JPG, pickle, joblib, etc.)
@@ -427,6 +428,17 @@ async def upload_artifact(
         blob_path = f"artifacts/{user_id}/{artifact_type}/{artifact_id}/{safe_filename}"
         bucket = storage_client.bucket(GCS_BUCKET)
         blob = bucket.blob(blob_path)
+        
+        # Add metadata (thread_id, timestamp)
+        metadata = {
+            "timestamp": datetime.utcnow().isoformat(),
+            "original_filename": file.filename or "unknown"
+        }
+        if thread_id:
+            metadata["thread_id"] = thread_id
+            
+        blob.metadata = metadata
+        
         upload_to_gcs_with_retry(blob, content, content_type)
         
         # 8. Generate URL (emulator-safe)
@@ -439,7 +451,8 @@ async def upload_artifact(
             "artifact_url": artifact_url,
             "artifact_type": artifact_type,
             "filename": safe_filename,
-            "size_bytes": len(content)
+            "size_bytes": len(content),
+            "metadata": metadata
         }
         
     except DataServiceError as e:

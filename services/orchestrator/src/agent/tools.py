@@ -38,10 +38,12 @@ def _get_correlation_headers() -> Dict[str, str]:
     return headers
 
 
-def _post(url: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+def _post(url: str, payload: Dict[str, Any], thread_id: str = None) -> Dict[str, Any]:
     """POST request with error handling and correlation ID propagation."""
     try:
         headers = _get_correlation_headers()
+        if thread_id:
+            headers["X-Thread-ID"] = thread_id
         resp = requests.post(url, json=payload, timeout=120, headers=headers)
         resp.raise_for_status()
         return resp.json()
@@ -297,7 +299,7 @@ def extend_dataset(dataset_url: str, user_id: str, user_specification: str) -> s
 # TOOL 10: VISUALIZATION SERVICE
 # ==============================================================================
 
-def visualize_dataset(dataset_url: str, user_id: str, user_specification: str) -> str:
+def visualize_dataset(dataset_url: str, user_id: str, user_specification: str, thread_id: str = None) -> str:
     """
     Generate visualizations/charts for a dataset.
     The service agent will determine chart type (histogram, scatter, correlation, etc).
@@ -307,10 +309,26 @@ def visualize_dataset(dataset_url: str, user_id: str, user_specification: str) -
         "user_id": user_id,
         "user_specification": user_specification
     }
-    resp = _post(f"{VISUALIZATION_URL}/visualize", payload)
+    resp = _post(f"{VISUALIZATION_URL}/visualize", payload, thread_id=thread_id)
     if "error" in resp:
         return f"Error: {resp['error']}"
-    return f"Visualization created. Summary: {resp.get('summary', 'No summary')}. Artifact ID: {resp.get('artifact_id')}. Artifact URL: {resp.get('artifact_url')}. Type: {resp.get('chart_type')}. Trace: {resp.get('trace', [])}"
+    
+    # Handle multiple artifacts (e.g. from 'all' mode)
+    artifacts = resp.get('artifacts')
+    if artifacts:
+        # Format list of artifacts
+        artifacts_desc = "; ".join([f"{a['type']} (ID: {a['artifact_id']})" for a in artifacts])
+        return (
+            f"Visualizations created. Mode: {resp.get('chart_type')}. "
+            f"Summary: {resp.get('summary', 'No summary')}. "
+            f"Artifacts Created: [{artifacts_desc}]. "
+            f"Trace: {resp.get('trace', [])}"
+        )
+
+    metadata = resp.get('metadata', {})
+    meta_str = f"Timestamp: {metadata.get('timestamp')}. Thread ID: {metadata.get('thread_id')}."
+    
+    return f"Visualization created. Summary: {resp.get('summary', 'No summary')}. Artifact ID: {resp.get('artifact_id')}. Artifact URL: {resp.get('artifact_url')}. Type: {resp.get('chart_type')}. {meta_str} Trace: {resp.get('trace', [])}"
 
 
 # ==============================================================================
@@ -481,12 +499,13 @@ TOOL_REGISTRY = [
     # 10. VISUALIZATION SERVICE - Chart and plot generation
     # ─────────────────────────────────────────────────────────────────────────
     {
-        "name": "visualize_dataset",
+            "name": "visualize_dataset",
         "description": (
             "Create visualizations and charts from dataset. "
-            "Types: histogram, scatter plot, correlation heatmap, box plot, distribution comparison. "
-            "Returns image artifact (JPG/PNG). "
-            "Args: dataset_url, user_id, user_specification (chart type, columns to visualize, title, colors)."
+            "Types: histogram, scatter, correlation, box plot, pie, bar, distribution comparison. "
+            "Can set user_specification to 'generate all charts' to create a comprehensive suite of visualizations at once. "
+            "Returns image artifact(s) (JPG/PNG). "
+            "Args: dataset_url, user_id, user_specification (chart type, columns to visualize, title, flavors)."
         ),
         "func": visualize_dataset
     }

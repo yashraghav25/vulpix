@@ -33,6 +33,7 @@ class ArtifactInfo(TypedDict):
     description: str
     source_tool: str
     parameters_used: Dict[str, Any]
+    metadata: Optional[Dict[str, Any]]
     created_at: str
 
 
@@ -336,7 +337,8 @@ def create_artifact_info(
     artifact_type: str,
     filename: str,
     description: str = "",
-    parameters: Optional[Dict] = None
+    parameters: Optional[Dict] = None,
+    metadata: Optional[Dict] = None
 ) -> ArtifactInfo:
     """
     Factory function to create an ArtifactInfo with defaults.
@@ -350,5 +352,6 @@ def create_artifact_info(
         "description": description or f"Created by {tool_name}",
         "source_tool": tool_name,
         "parameters_used": parameters or {},
+        "metadata": metadata or {},
         "created_at": datetime.utcnow().isoformat()
     }

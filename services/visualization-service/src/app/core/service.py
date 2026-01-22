@@ -29,7 +29,7 @@ class VisualizationService:
     CHART_TYPES = [
         'auto', 'histogram', 'kde', 'boxplot', 'violin',
         'scatter', 'line', 'bar', 'correlation', 'pairplot',
-        'qq_plot', 'distribution_comparison'
+        'qq_plot', 'distribution_comparison', 'pie', 'all'
     ]
     
     def __init__(self):
@@ -86,7 +86,8 @@ class VisualizationService:
         user_id: str,
         chart_type: str = 'auto',
         columns: Optional[List[str]] = None,
-        config: Dict[str, Any] = None
+        config: Dict[str, Any] = None,
+        thread_id: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Create visualization for dataset.
@@ -155,7 +156,74 @@ class VisualizationService:
                 chart_type = self._auto_select_chart_type(df, columns)
                 trace.append(f"Auto-selected chart type: {chart_type}")
             
-            # 4. Generate visualization
+            # --- HANDLE 'ALL' MODE ---
+            if chart_type == 'all':
+                trace.append("Generating ALL applicable chart types.")
+                generated_artifacts = []
+                
+                # Determine applicable charts
+                candidates = ['histogram', 'boxplot', 'scatter', 'correlation', 'bar', 'pie', 'kde']
+                numeric_cols = df.select_dtypes(include=[np.number]).columns
+                cat_cols = df.select_dtypes(include=['object', 'category']).columns
+                
+                final_charts = []
+                for cand in candidates:
+                    if cand in ['scatter', 'correlation'] and len(numeric_cols) < 2:
+                        continue
+                    if cand in ['pie', 'bar'] and len(cat_cols) == 0:
+                        continue
+                    final_charts.append(cand)
+                
+                trace.append(f"Selected charts for 'all' mode: {final_charts}")
+                
+                output_format = config.get('output_format', 'png')
+                interactive = config.get('interactive', False)
+                
+                for c_type in final_charts:
+                    try:
+                        # Temporary config for title
+                        sub_config = config.copy()
+                        sub_config['title'] = f"{c_type.title()} (All Mode)"
+                        
+                        if interactive:
+                            fig = self._create_plotly_chart(df, c_type, sub_config)
+                            viz_data = self._save_plotly_chart(fig, output_format)
+                        else:
+                            fig = self._create_matplotlib_chart(df, c_type, sub_config)
+                            viz_data = self._save_matplotlib_chart(fig, output_format)
+                        
+                        filename = f"{c_type}_chart.{output_format}"
+                        res = self._upload_artifact(viz_data, user_id, filename, output_format, thread_id)
+                        generated_artifacts.append({
+                            "type": c_type,
+                            "artifact_id": res["artifact_id"],
+                            "artifact_url": res["artifact_url"],
+                            "metadata": res.get("metadata", {})
+                        })
+                    except Exception as loop_e:
+                        trace.append(f"Failed to generate {c_type} in 'all' mode: {loop_e}")
+                
+                if not generated_artifacts:
+                    raise ValueError("Failed to generate any charts in 'all' mode.")
+                
+                # Use the first one as primary
+                primary = generated_artifacts[0]
+                
+                summary = self._generate_summary(trace, "Multiple Charts (All Mode)", columns_used)
+                
+                return {
+                    "artifact_id": primary["artifact_id"],
+                    "artifact_url": primary["artifact_url"],
+                    "artifacts": generated_artifacts,
+                    "chart_type": "all",
+                    "columns_used": columns_used,
+                    "message": f"Generated {len(generated_artifacts)} charts: {[a['type'] for a in generated_artifacts]}",
+                    "summary": summary,
+                    "trace": trace,
+                    "revolutionary_context": f"Comprehensive visual analysis generated {len(generated_artifacts)} perspectives."
+                }
+
+            # 4. Generate visualization (Standard Single Mode)
             output_format = config.get('output_format', 'png')
             interactive = config.get('interactive', False)
             
@@ -170,7 +238,7 @@ class VisualizationService:
             
             # 5. Upload to Data Service /upload-artifact
             filename = f"{chart_type}_chart.{output_format}"
-            result = self._upload_artifact(viz_data, user_id, filename, output_format)
+            result = self._upload_artifact(viz_data, user_id, filename, output_format, thread_id)
             
             # 6. Generate Summary
             summary = self._generate_summary(trace, chart_type, columns_used)
@@ -183,7 +251,7 @@ class VisualizationService:
                 "message": f"Created {chart_type} chart visualizing {len(columns_used)} column(s)",
                 "summary": summary,
                 "trace": trace,
-                "chart_type": chart_type,
+                "metadata": result.get("metadata", {}),
                 "revolutionary_context": f"Visualized {len(columns_used)} dimensions using {chart_type} logic to reveal hidden patterns."
             }
             
@@ -219,7 +287,7 @@ class VisualizationService:
                         
                     # Upload
                     filename = f"fallback_{fallback_chart}.{output_format}"
-                    result = self._upload_artifact(viz_data, user_id, filename, output_format)
+                    result = self._upload_artifact(viz_data, user_id, filename, output_format, thread_id)
                     
                     summary = self._generate_summary(trace, f"Fallback {fallback_chart.title()} Chart")
                     
@@ -256,7 +324,7 @@ class VisualizationService:
                 
                 # Upload
                 filename = f"error_fallback.{output_format}"
-                result = self._upload_artifact(viz_data, user_id, filename, output_format)
+                result = self._upload_artifact(viz_data, user_id, filename, output_format, thread_id)
                 
                 return {
                     "artifact_id": result["artifact_id"],
@@ -296,7 +364,8 @@ Output a single "Revolutionary" sentence impacting the viewer."""
         data: bytes,
         user_id: str,
         filename: str,
-        output_format: str
+        output_format: str,
+        thread_id: Optional[str] = None
     ) -> Dict[str, Any]:
         """Upload visualization to Data Service with retries"""
         content_type = self._get_content_type(output_format)
@@ -313,7 +382,8 @@ Output a single "Revolutionary" sentence impacting the viewer."""
                     f"{DATA_SERVICE_URL}/upload-artifact",
                     data={
                         "user_id": user_id,
-                        "artifact_type": "visualization"
+                        "artifact_type": "visualization",
+                        "thread_id": thread_id
                     },
                     files={
                         "file": (filename, f, content_type)
@@ -329,7 +399,8 @@ Output a single "Revolutionary" sentence impacting the viewer."""
             
             return {
                 "artifact_id": result["artifact_id"],
-                "artifact_url": result["artifact_url"]
+                "artifact_url": result["artifact_url"],
+                "metadata": result.get("metadata", {})
             }
             
         except requests.exceptions.RequestException as e:
@@ -415,6 +486,18 @@ Output a single "Revolutionary" sentence impacting the viewer."""
                 ax.set_ylabel('Count')
                 ax.set_title(f'Top 10 {col} Values')
                 plt.xticks(rotation=45, ha='right')
+                ax.set_title(f'Top 10 {col} Values')
+                plt.xticks(rotation=45, ha='right')
+            
+            elif chart_type == 'pie':
+                cat_cols = df.select_dtypes(include=['object', 'category']).columns
+                if len(cat_cols) > 0:
+                    col = cat_cols[0]
+                else:
+                    col = df.columns[0] # Fallback
+                counts = df[col].value_counts().head(10)
+                ax.pie(counts, labels=counts.index, autopct='%1.1f%%')
+                ax.set_title(f'Pie Chart of {col}')
             
             elif chart_type == 'qq_plot':
                 col = df.select_dtypes(include=[np.number]).columns[0]
@@ -466,7 +549,18 @@ Output a single "Revolutionary" sentence impacting the viewer."""
                 col = df.columns[0]
                 value_counts = df[col].value_counts().head(10).reset_index()
                 value_counts.columns = [col, 'count']
+                value_counts.columns = [col, 'count']
                 fig = px.bar(value_counts, x=col, y='count', title=title)
+
+            elif chart_type == 'pie':
+                cat_cols = df.select_dtypes(include=['object', 'category']).columns
+                if len(cat_cols) > 0:
+                    col = cat_cols[0]
+                else:
+                    col = df.columns[0]
+                counts = df[col].value_counts().head(10).reset_index()
+                counts.columns = [col, 'count']
+                fig = px.pie(counts, values='count', names=col, title=title)
             
             elif chart_type == 'boxplot':
                 fig = px.box(df, title=title)

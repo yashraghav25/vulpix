@@ -25,6 +25,7 @@ class ArtifactInfo(BaseModel):
     description: str
     source_tool: str
     parameters_used: Dict[str, Any] = {}
+    metadata: Optional[Dict[str, Any]] = None  # Added: timestamp, thread_id
     created_at: str
 
 

@@ -1,5 +1,6 @@
 """FastAPI routes for Visualization Service - Synced with Orchestrator"""
-from fastapi import APIRouter, HTTPException, Depends
+from typing import Optional
+from fastapi import APIRouter, HTTPException, Depends, Header
 from ..models.schemas import VisualizationRequest, VisualizationResponse
 from ..core.service import VisualizationService
 from ..core.tool_agent import VisualizationToolAgent
@@ -14,6 +15,7 @@ def get_service():
 @router.post("/visualize", response_model=VisualizationResponse)
 async def create_visualization(
     request: VisualizationRequest,
+    x_thread_id: Optional[str] = Header(None, alias="X-Thread-ID"),
     service: VisualizationService = Depends(get_service)
 ):
     """
@@ -48,17 +50,20 @@ async def create_visualization(
             user_id=request.user_id,
             chart_type=chart_type,
             columns=columns if columns else None,
-            config=request.config
+            config=request.config,
+            thread_id=x_thread_id
         )
         
         return VisualizationResponse(
-            artifact_id=result["artifact_id"],
-            artifact_url=result["artifact_url"],
+            artifact_id=result.get("artifact_id"),
+            artifact_url=result.get("artifact_url"),
+            artifacts=result.get("artifacts"),
             chart_type=result["chart_type"],
             columns_used=result["columns_used"],
             message=result["message"],
             summary=result.get("summary", result["message"]),
-            trace=result.get("trace", [])
+            trace=result.get("trace", []),
+            metadata=result.get("metadata", {})
         )
         
     except ValueError as e:

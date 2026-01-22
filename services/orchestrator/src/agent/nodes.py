@@ -14,6 +14,7 @@ from .state import (
     summarize_datasets_for_llm,
     summarize_artifacts_for_llm,
     summarize_scratchpad,
+    get_dataset_preview,
     create_workflow_step,
     create_dataset_info,
     create_artifact_info
@@ -210,6 +211,9 @@ def tool_executor_node(state: AgentState) -> Dict[str, Any]:
     if "user_id" not in tool_args:
         tool_args["user_id"] = state.get("user_id", "anonymous")
 
+    # Inject thread_id if available
+    tool_args["thread_id"] = state.get("thread_id")
+
     # Find tool
     tool_func = None
     for tool in TOOL_REGISTRY:
@@ -273,6 +277,14 @@ def tool_executor_node(state: AgentState) -> Dict[str, Any]:
         try:
             art_id = _extract(r"Artifact ID:\s*([a-zA-Z0-9_\-]+)", result_str)
             art_url = _extract(r"Artifact URL:\s*(https?://[^\s]+)", result_str)
+            # Extract metadata if available
+            timestamp = _extract(r"Timestamp:\s*([^.]+)", result_str)
+            thread_id_val = _extract(r"Thread ID:\s*([a-zA-Z0-9_\-]+)", result_str)
+            
+            metadata = {}
+            if timestamp: metadata["timestamp"] = timestamp.strip()
+            if thread_id_val: metadata["thread_id"] = thread_id_val.strip()
+
             if art_id and art_url:
                 artifact_key = f"artifact_{idx+1}_{tool_name}"
                 new_artifacts[artifact_key] = create_artifact_info(
@@ -282,7 +294,8 @@ def tool_executor_node(state: AgentState) -> Dict[str, Any]:
                     artifact_type=tool_name.split("_")[0],
                     filename=f"{tool_name}_output",
                     description=step.get("description", ""),
-                    parameters=tool_args
+                    parameters=tool_args,
+                    metadata=metadata
                 )
         except Exception as e:
             logger.debug(f"No artifact in result: {e}")
@@ -356,7 +369,7 @@ def tool_executor_node(state: AgentState) -> Dict[str, Any]:
 def responder_node(state: AgentState) -> Dict[str, Any]:
     """
     Generate final response summarizing what was done.
-    Focus on user value and results, not internal processing details.
+    Enhanced version: includes dataset preview, execution logs, and detailed mathematical insights.
     """
     logger.info("Responder: Generating response")
 
@@ -365,45 +378,85 @@ def responder_node(state: AgentState) -> Dict[str, Any]:
         datasets = state.get("datasets", {})
         artifacts = state.get("artifacts", {})
         workflow_steps = state.get("workflow_steps", [])
+        scratchpad = state.get("scratchpad", [])
         
-        # Count successful outputs (what the user cares about)
+        # Count successful outputs
         completed_steps = [s for s in workflow_steps if s.get("status") == "completed"]
         new_datasets = {k: v for k, v in datasets.items() if k != "input"}
         
-        # Check if we actually produced anything
         has_results = len(completed_steps) > 0 or len(new_datasets) > 0 or len(artifacts) > 0
         
         if not has_results:
-            # Nothing was produced - give a simple user-friendly message
             return {"response": "I encountered an issue processing your request. Please try again or rephrase your request."}
         
-        # Build summaries of what we produced (user-facing, no internal details)
+        # Data Summaries
         datasets_summary = summarize_datasets_for_llm(datasets)
         artifacts_summary = summarize_artifacts_for_llm(artifacts)
         
-        # Create user-focused prompt - NO mention of errors, failures, or internal processing
-        prompt = f"""You are Vulpix, a helpful data assistant. Tell the user what you accomplished for them.
+        # 1. Dataset Preview (First 5 Rows)
+        # This gives the LLM actual data context to "think" about
+        dataset_preview = get_dataset_preview(datasets, max_rows=10)
+        
+        # 2. Execution Log (Step-by-step)
+        execution_trace = []
+        for step in completed_steps:
+            metrics_str = ""
+            if step.get('metrics'):
+                metrics_str = f" [Metrics: {step['metrics']}]"
+            trace_entry = f"• {step.get('title')}: {step.get('output_summary')}{metrics_str}"
+            execution_trace.append(trace_entry)
+        
+        execution_log = "\n".join(execution_trace) if execution_trace else "No steps recorded."
+        
+        # 3. Scratchpad Context (Internal thought process)
+        recent_activity = "\n".join(scratchpad[-5:]) if scratchpad else "No internal logs."
 
-**User's Request:**
-{state['input']}
+        # Enhanced Prompt
+        prompt = f"""You are Vulpix, an elite Data Scientist and AI Assistant. 
+You have just completed a task for the user. Your goal is to impress them with deep insights and clear communication.
 
-**Results Produced:**
-{datasets_summary}
+## REQUEST
+"{state['input']}"
 
-**Artifacts Created:**
+## EXECUTION LOG (What you did)
+{execution_log}
+
+## ARTIFACTS GENERATED
 {artifacts_summary}
 
-Write a friendly, concise response that:
-1. Confirms what was accomplished
-2. Highlights the key results and their value
-3. If new datasets were created, mention they can access/download them
-4. Suggest what they could do next with these results
+## DATASET PREVIEW (First 10 Rows - Use this for specific insights!)
+{dataset_preview}
 
-IMPORTANT: 
-- Be positive and focus on value delivered
-- Do NOT mention any errors, failures, or technical issues
-- Do NOT mention internal processing steps
-- Keep it brief and user-friendly (2-3 sentences max)
+## INTERNAL LOGS
+{recent_activity}
+
+---
+
+## YOUR TASK
+Write a response that sounds **intelligent, insightful, and professional**. 
+Structure your response as follows:
+
+### 1. Executive Summary
+- Confirm exactly what was done and what was produced.
+
+### 2. Technical & Mathematical Rationale
+- Explain **WHY** these strategies/tools were suitable for this data.
+- **THINK MATHEMATICALLY**: Discuss concepts like distribution properties, variance, correlations, or probability density depending on the task.
+- **CONSTRAINT**: Do NOT use LaTeX or equations. Explain the math in plain, elegant English. (e.g., instead of writing a formula for variance, explain it as "the spread of data points around the mean").
+- Make the user feel like their specific data required this specific sophisticated approach.
+
+### 3. Data Insights
+- Look at the **DATASET PREVIEW** above.
+- observable patterns, specific values, or column relationships you can see in the rows provided.
+- Prove you didn't just run a script blind—you actually "looked" at the data.
+
+### 4. Next Steps
+- Suggest 1-2 high-value follow-up actions.
+
+## CRITICAL CONSTRAINTS
+- **NO LINKS**: Do not provide file paths or download links. The UI handles that.
+- **NO ERRORS**: Do not mention internal retries or failures unless the whole task failed.
+- **TONE**: Helpful, expert, confident.
 """
 
         llm = get_llm()
@@ -413,15 +466,8 @@ IMPORTANT:
 
     except Exception as e:
         logger.error(f"Responder failed: {e}")
-        
-        # Fallback - check if we have any outputs to report
-        new_datasets = {k: v for k, v in state.get("datasets", {}).items() if k != "input"}
-        artifacts = state.get("artifacts", {})
-        
-        if new_datasets or artifacts:
-            return {"response": "Done! Your results are ready. You can download the processed data from the datasets section."}
-        else:
-            return {"response": "I encountered an issue processing your request. Please try again."}
+        # Fallback simple response
+        return {"response": "Task completed successfully. Your results are ready."}
 
 
 

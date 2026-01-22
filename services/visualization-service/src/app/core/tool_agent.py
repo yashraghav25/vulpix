@@ -41,7 +41,7 @@ class VisualizationToolAgent:
     def analyze_and_decide(
         self,
         dataset_url: str,
-        user_specification: str
+        user_specification: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Analyze dataset and user specification to determine:
@@ -55,13 +55,13 @@ class VisualizationToolAgent:
             df = pd.read_csv(io.StringIO(response.text), nrows=500)
             
             # Try LLM-based decision first
-            if self.llm:
+            if self.llm and user_specification:
                 llm_result = self._llm_analyze(user_specification, df)
                 if llm_result:
                     return llm_result
             
             # Fall back to heuristics
-            return self._heuristic_analyze(user_specification, df)
+            return self._heuristic_analyze(user_specification or "", df)
             
         except Exception as e:
             logger.warning(f"Analysis failed ({e}), using auto")

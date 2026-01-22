@@ -332,6 +332,7 @@ def _convert_artifacts(artifacts: dict) -> dict:
                 description=v.get("description", ""),
                 source_tool=v.get("source_tool", ""),
                 parameters_used=v.get("parameters_used", {}),
+                metadata=v.get("metadata", {}),
                 created_at=v.get("created_at", datetime.utcnow().isoformat())
             )
         except Exception as e:
