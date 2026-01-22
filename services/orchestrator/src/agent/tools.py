@@ -40,6 +40,10 @@ def _get_correlation_headers() -> Dict[str, str]:
 
 def _post(url: str, payload: Dict[str, Any], thread_id: str = None) -> Dict[str, Any]:
     """POST request with error handling and correlation ID propagation."""
+    # Ensure user_specification is a string (LLMs often send JSON objects)
+    if "user_specification" in payload and isinstance(payload["user_specification"], (dict, list)):
+        payload["user_specification"] = json.dumps(payload["user_specification"])
+
     try:
         headers = _get_correlation_headers()
         if thread_id:
