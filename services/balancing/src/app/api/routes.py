@@ -46,8 +46,9 @@ async def balance_dataset(
             dataset_url=result["dataset_url"],
             original_counts={str(k): v for k, v in result["original_counts"].items()},
             new_counts={str(k): v for k, v in result["new_counts"].items()},
-            strategy_used=strategy,
-            message=f"Dataset balanced using {strategy} on column '{target_column}'"
+            message=result.get("message", "Dataset balanced successfully"),
+            summary=result.get("summary", "Balancing completed"),
+            trace=result.get("trace", [])
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))

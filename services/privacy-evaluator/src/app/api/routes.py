@@ -42,7 +42,9 @@ async def evaluate_privacy(
             privacy_score=result["privacy_score"],
             recommendation=result["recommendation"],
             metrics=result["metrics"],
-            message=result["message"]
+            message=result["message"],
+            summary=result.get("summary", "Privacy evaluation completed"),
+            trace=result.get("trace", [])
         )
         
     except ValueError as e:

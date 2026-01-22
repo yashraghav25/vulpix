@@ -63,7 +63,9 @@ async def train_model(
             task_type=result["task_type"],
             model_type=result["model_type"],
             target_column=result["target_column"],
-            message=result["message"]
+            message=result["message"],
+            summary=result.get("summary", "Model training completed"),
+            trace=result.get("trace", [])
         )
         
     except ValueError as e:
@@ -100,7 +102,9 @@ async def predict_with_model(
             dataset_id=result["dataset_id"],
             dataset_url=result["dataset_url"],
             rows_predicted=result["rows_predicted"],
-            message=result["message"]
+            message=result["message"],
+            summary=result.get("summary", "Predictions completed"),
+            trace=result.get("trace", [])
         )
         
     except ValueError as e:

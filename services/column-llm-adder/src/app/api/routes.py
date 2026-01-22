@@ -55,7 +55,8 @@ async def add_column_endpoint(
             column_added=result["column_added"],
             rows_generated=result["rows_generated"],
             message=result["message"],
-            summary=result["summary"]
+            summary=result["summary"],
+            trace=result.get("trace", [])
         )
         
     except ValueError as e:

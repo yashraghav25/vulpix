@@ -8,7 +8,7 @@ class TrainRequest(BaseModel):
     """Request to train a generator - uses dataset_url (GCS signed URL)"""
     dataset_url: str  # GCS signed URL (from orchestrator)
     user_id: str  # For GCS upload path
-    user_specification: str  # Natural language - agent infers model_type, epochs, etc.
+    user_specification: Optional[str] = None  # Natural language - agent infers model_type, epochs, etc.
     model_type: Optional[str] = None
     epochs: Optional[int] = None
     batch_size: Optional[int] = None
@@ -25,7 +25,7 @@ class SampleRequest(BaseModel):
     """Request to sample from a generator"""
     generator_id: str
     user_id: str  # For GCS upload path
-    user_specification: str  # Natural language - agent infers num_rows
+    user_specification: Optional[str] = None  # Natural language - agent infers num_rows
     num_rows: Optional[int] = None
 
 

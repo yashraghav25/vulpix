@@ -7,7 +7,7 @@ class ImputeRequest(BaseModel):
     """Request to impute missing values - uses dataset_url (GCS signed URL)"""
     dataset_url: str  # GCS signed URL (from orchestrator)
     user_id: str  # For GCS upload path
-    user_specification: str  # Natural language - agent infers strategy
+    user_specification: Optional[str] = None  # Natural language - agent infers strategy
     strategy: Optional[str] = None  # Optional override
 
 

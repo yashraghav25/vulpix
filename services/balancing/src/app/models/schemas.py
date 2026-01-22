@@ -7,7 +7,7 @@ class BalanceRequest(BaseModel):
     """Request to balance a dataset"""
     dataset_url: str  # GCS signed URL to download data
     user_id: str  # For GCS upload path
-    user_specification: str  # Natural language - service agent infers target_column and strategy
+    user_specification: Optional[str] = None  # Natural language - service agent infers target_column and strategy
 
 
 class BalanceResponse(BaseModel):

@@ -7,7 +7,7 @@ class OutlierRequest(BaseModel):
     """Request to detect outliers - uses dataset_url (GCS signed URL)"""
     dataset_url: str  # GCS signed URL (from orchestrator)
     user_id: str  # For GCS upload path
-    user_specification: str  # Natural language - agent infers method
+    user_specification: Optional[str] = None  # Natural language - agent infers method
     # Optional overrides
     method: Optional[str] = None  # iqr, zscore, isolation_forest
     threshold: Optional[float] = None  # e.g., 1.5 for IQR, 3.0 for z-score

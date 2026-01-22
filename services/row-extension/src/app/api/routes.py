@@ -63,7 +63,8 @@ async def extend_dataset(
             method_used=result["method_used"],
             generator_type=result.get("generator_type", generator_type),
             summary=result.get("summary", result["message"]),
-            message=result["message"]
+            message=result["message"],
+            trace=result.get("trace", [])
         )
         
     except ValueError as e:

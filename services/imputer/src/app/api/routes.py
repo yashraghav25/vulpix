@@ -48,7 +48,9 @@ async def impute_dataset(
             dataset_url=result["dataset_url"],
             cells_imputed=result["cells_imputed"],
             missing_before=result["missing_before"],
-            message=result["message"]
+            message=result["message"],
+            summary=result.get("summary", "Imputation completed"),
+            trace=result.get("trace", [])
         )
         
     except ValueError as e:

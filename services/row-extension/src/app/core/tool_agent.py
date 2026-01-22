@@ -39,7 +39,7 @@ class RowExtensionToolAgent:
     def analyze_and_decide(
         self,
         dataset_url: str,
-        user_specification: str
+        user_specification: Optional[str]
     ) -> Dict[str, Any]:
         """
         Analyze dataset and user specification to determine:
@@ -47,6 +47,7 @@ class RowExtensionToolAgent:
         2. method - bootstrap, noise, hybrid, generator
         3. noise_level - for noise methods
         """
+        user_specification = user_specification or ""
         try:
             # Download sample for analysis
             response = requests.get(dataset_url, timeout=60)
@@ -56,7 +57,7 @@ class RowExtensionToolAgent:
             current_size = len(df)
             
             # Try LLM-based decision first
-            if self.llm:
+            if self.llm and user_specification:
                 llm_result = self._llm_analyze(user_specification, df, current_size)
                 if llm_result:
                     return llm_result

@@ -41,7 +41,7 @@ class GeneratorToolAgent:
     def analyze_and_decide(
         self,
         dataset_url: str,
-        user_specification: str
+        user_specification: Optional[str]
     ) -> Dict[str, Any]:
         """
         Analyze dataset and user specification to determine:
@@ -50,6 +50,7 @@ class GeneratorToolAgent:
         3. batch_size - batch size
         4. num_rows - for sampling (if applicable)
         """
+        user_specification = user_specification or ""
         try:
             # Download sample for analysis
             response = requests.get(dataset_url, timeout=60)
@@ -57,7 +58,7 @@ class GeneratorToolAgent:
             df = pd.read_csv(io.StringIO(response.text), nrows=1000)
             
             # Try LLM-based decision first
-            if self.llm:
+            if self.llm and user_specification:
                 llm_result = self._llm_analyze(user_specification, df)
                 if llm_result:
                     return llm_result
@@ -193,9 +194,9 @@ Respond with ONLY a JSON object (no markdown):
             "num_rows": num_rows
         }
 
-    def _default_params(self, user_specification: str) -> Dict[str, Any]:
+    def _default_params(self, user_specification: Optional[str]) -> Dict[str, Any]:
         """Default parameters when we can't analyze data"""
-        spec_lower = user_specification.lower()
+        spec_lower = (user_specification or "").lower()
         
         model_type = "ctgan"
         if "copula" in spec_lower:

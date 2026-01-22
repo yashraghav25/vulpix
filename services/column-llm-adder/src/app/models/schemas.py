@@ -7,7 +7,7 @@ class AddColumnRequest(BaseModel):
     """Request to generate a new TEXT column via LLM - uses dataset_url (GCS signed URL)"""
     dataset_url: str  # GCS signed URL (from orchestrator)
     user_id: str  # For GCS upload path
-    user_specification: str  # Natural language describing what column to add
+    user_specification: Optional[str] = None  # Natural language describing what column to add
     # Optional overrides (agent infers if not provided)
     new_column_name: Optional[str] = None
     context_columns: Optional[List[str]] = None  # Which columns to use as context

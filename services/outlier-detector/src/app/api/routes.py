@@ -61,7 +61,9 @@ async def detect_outliers(
             outlier_percentage=result["outlier_percentage"],
             outliers_by_column=result["outliers_by_column"],
             action_taken=result["action_taken"],
-            message=result["message"]
+            message=result["message"],
+            summary=result.get("summary", "Outlier detection completed"),
+            trace=result.get("trace", [])
         )
         
     except ValueError as e:

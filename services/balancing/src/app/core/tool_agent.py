@@ -40,13 +40,14 @@ class BalancingToolAgent:
     def analyze_and_decide(
         self,
         dataset_url: str,
-        user_specification: str
+        user_specification: Optional[str]
     ) -> Dict[str, Any]:
         """
         Analyze dataset and user specification to determine:
         1. target_column - which column to balance (LLM-based)
         2. strategy - which balancing approach to use
         """
+        user_specification = user_specification or ""
         try:
             # Download sample for analysis
             df = pd.read_csv(dataset_url, nrows=1000)

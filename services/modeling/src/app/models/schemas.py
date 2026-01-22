@@ -11,7 +11,7 @@ class TrainRequest(BaseModel):
     """Request to train a model - uses dataset_url (GCS signed URL)"""
     dataset_url: str  # GCS signed URL (from orchestrator)
     user_id: str  # For GCS upload path
-    user_specification: str  # Natural language - agent infers target, task_type, model
+    user_specification: Optional[str] = None  # Natural language - agent infers target, task_type, model
     # Optional overrides
     target_column: Optional[str] = None  # Agent infers from specification
     task_type: Optional[str] = None  # classification, regression

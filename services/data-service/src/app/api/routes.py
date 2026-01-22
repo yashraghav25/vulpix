@@ -165,10 +165,9 @@ async def validate_file_size_streaming(file: UploadFile) -> int:
     """
     # FastAPI's UploadFile uses SpooledTemporaryFile
     # We can seek to end to get size without loading into memory
-    await file.seek(0, 2)  # Seek to end
-    size = await file.seek(0, 0)  # Get position (size) and reset
-    
-    # Actually, seek returns None in async. Let's use a different approach.
+    # FastAPI's UploadFile uses SpooledTemporaryFile
+    # We use size check via underlying file object
+
     # Read in chunks to count size
     file.file.seek(0, 2)  # Seek to end
     size = file.file.tell()

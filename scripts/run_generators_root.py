@@ -69,7 +69,7 @@ def run_generators_local():
             
             try:
                 # 1. Start Training
-                gid = service.start_training(filename, "user_123", model, epochs=2) # Low epochs for speed
+                gid = service.start_training(filename, "user_123", model, epochs=500) # Low epochs for speed
                 print(f"  Job Started: {gid}")
                 
                 # 2. Train (Sync)

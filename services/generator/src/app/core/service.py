@@ -65,7 +65,7 @@ class GeneratorService:
         dataset_url: str,
         user_id: str,
         model_type: str = "ctgan",
-        epochs: int = 100,
+        epochs: int = 500,
         batch_size: int = 500
     ) -> str:
         """Initialize training job and return generator_id"""

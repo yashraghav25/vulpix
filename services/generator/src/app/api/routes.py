@@ -41,7 +41,7 @@ async def train_generator(
 
         # Merge decision with request (request overrides if specified)
         model_type = request.model_type or decision.get("model_type", "ctgan")
-        epochs = request.epochs or decision.get("epochs", 100)
+        epochs = request.epochs or decision.get("epochs", 500)
         batch_size = request.batch_size or decision.get("batch_size", 500)
 
         # Start training
@@ -59,7 +59,9 @@ async def train_generator(
         return TrainResponse(
             generator_id=generator_id,
             status="pending",
-            message=f"Training started with {model_type} ({epochs} epochs)"
+            message=f"Training started with {model_type} ({epochs} epochs)",
+            summary=f"Generator training initiated using {model_type}",
+            trace=[f"Model: {model_type}", f"Epochs: {epochs}", f"Batch: {batch_size}"]
         )
         
     except ValueError as e:
@@ -104,7 +106,9 @@ async def sample_generator(
             dataset_id=result["dataset_id"],
             dataset_url=result["dataset_url"],
             rows_generated=result["row_count"],
-            message=result["message"]
+            message=result["message"],
+            summary=result.get("summary", "Sampling completed"),
+            trace=result.get("trace", [])
         )
         
     except ValueError as e:

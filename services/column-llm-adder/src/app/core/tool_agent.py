@@ -39,7 +39,7 @@ class ColumnLLMToolAgent:
     def analyze_and_decide(
         self,
         dataset_url: str,
-        user_specification: str
+        user_specification: Optional[str]
     ) -> Dict[str, Any]:
         """
         Analyze dataset and user specification to determine:
@@ -48,6 +48,7 @@ class ColumnLLMToolAgent:
         
         Note: We only generate TEXT columns now.
         """
+        user_specification = user_specification or ""
         try:
             # Download sample for analysis
             response = requests.get(dataset_url, timeout=60)
@@ -55,7 +56,7 @@ class ColumnLLMToolAgent:
             df = pd.read_csv(io.StringIO(response.text), nrows=50)
             
             # Try LLM-based decision first
-            if self.llm:
+            if self.llm and user_specification:
                 llm_result = self._llm_analyze(user_specification, df)
                 if llm_result:
                     return llm_result

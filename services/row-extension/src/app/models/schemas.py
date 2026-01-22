@@ -7,7 +7,7 @@ class ExtendRequest(BaseModel):
     """Request to extend dataset - uses dataset_url (GCS signed URL)"""
     dataset_url: str  # GCS signed URL (from orchestrator)
     user_id: str  # For GCS upload path
-    user_specification: str  # Natural language - agent infers parameters
+    user_specification: Optional[str] = None  # Natural language - agent infers parameters
     # Optional overrides
     target_size: Optional[int] = None  # Target total rows (must be > current)
     method: Optional[str] = None  # bootstrap, noise, hybrid, generator
