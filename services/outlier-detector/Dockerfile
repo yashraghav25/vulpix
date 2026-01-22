@@ -5,6 +5,9 @@ WORKDIR /app
 COPY services/outlier-detector/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 
+COPY libs/common /libs/common
+RUN pip install /libs/common
+
 COPY services/outlier-detector/src /app
 
 ENV PYTHONPATH=/app

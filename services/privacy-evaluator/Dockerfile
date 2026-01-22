@@ -2,10 +2,13 @@ FROM vulpix/python-genuity-runtime:latest
 
 WORKDIR /app
 
-COPY requirements.txt ./requirements.txt
+COPY services/privacy-evaluator/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY src /app
+COPY libs/common /libs/common
+RUN pip install /libs/common
+
+COPY services/privacy-evaluator/src /app
 
 ENV PYTHONPATH=/app
 

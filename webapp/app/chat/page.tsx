@@ -187,9 +187,14 @@ export default function ChatPage() {
     setStreamingRequest(null);
     setIsLoading(false);
 
+    console.log('[ChatPage] handleStreamComplete called with:', response);
+
     // Parse datasets and artifacts from response
     const responseDatasets = response.datasets ? Object.values(response.datasets) : [];
     const responseArtifacts = response.artifacts ? Object.values(response.artifacts) : [];
+
+    console.log('[ChatPage] Parsed datasets:', responseDatasets);
+    console.log('[ChatPage] Parsed artifacts:', responseArtifacts);
 
     // Add assistant response to UI with datasets and artifacts
     const assistantMessage: Message = {
@@ -199,6 +204,7 @@ export default function ChatPage() {
       timestamp: new Date(),
       datasets: responseDatasets.length > 0 ? responseDatasets : undefined,
       artifacts: responseArtifacts.length > 0 ? responseArtifacts : undefined,
+      animate: true,
     };
 
     // Update datasets in sidebar (append new ones)

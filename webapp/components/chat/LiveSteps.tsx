@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { CheckCircle, Loader2, AlertCircle, Circle, ChevronRight } from 'lucide-react';
 
 interface Step {
@@ -124,6 +124,9 @@ export function LiveSteps({ isActive, requestPayload, onComplete, onError }: Liv
                                 break;
 
                             case 'response':
+                                console.log('[LiveSteps] Received response:', data);
+                                console.log('[LiveSteps] Datasets:', data.datasets);
+                                console.log('[LiveSteps] Artifacts:', data.artifacts);
                                 setIsConnected(false);
                                 onComplete({
                                     content: data.content,
@@ -150,11 +153,22 @@ export function LiveSteps({ isActive, requestPayload, onComplete, onError }: Liv
         }
     }, [requestPayload, onComplete, onError]);
 
+    // Use ref to prevent re-triggering connection on re-renders
+    const hasConnected = useRef(false);
+
     useEffect(() => {
-        if (isActive && requestPayload) {
+        if (isActive && requestPayload && !hasConnected.current) {
+            hasConnected.current = true;
             connectSSE();
-        }
-    }, [isActive, requestPayload, connectSSE]);
+        } 
+        
+        // Reset on unmount or when isActive becomes false
+        return () => {
+            if (!isActive) {
+                hasConnected.current = false;
+            }
+        };
+    }, [isActive, requestPayload]); // Removed connectSSE from dependencies
 
     if (!isActive || !isConnected) return null;
 

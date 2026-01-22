@@ -6,6 +6,8 @@ COPY libs /app/libs
 
 COPY services/orchestrator/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
+
+
 RUN pip install -e /app/libs/common
 
 COPY services/orchestrator/src /app/src

@@ -5,6 +5,9 @@ WORKDIR /app
 COPY services/modeling/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 
+COPY libs/common /libs/common
+RUN pip install /libs/common
+
 COPY services/modeling/src /app
 
 ENV PYTHONPATH=/app

@@ -162,7 +162,8 @@ services:
 
   privacy-evaluator:
     build:
-      context: ./services/privacy-evaluator
+      context: .
+      dockerfile: services/privacy-evaluator/Dockerfile
     environment:
       - STORAGE_EMULATOR_HOST=http://gcs:4443
     ports: ["8013:8013"]

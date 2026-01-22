@@ -4,6 +4,7 @@ import { Message } from '@/lib/types';
 import Image from 'next/image';
 import { DatasetCard, ArtifactCard } from './DatasetArtifactCards';
 import { ExternalLink, Paperclip } from 'lucide-react';
+import { useState, useEffect, useRef } from 'react';
 
 interface MessageBubbleProps {
   message: Message;
@@ -73,9 +74,7 @@ export function MessageBubble({ message, isLoading = false }: MessageBubbleProps
           </div>
         ) : (
           <>
-            <div className="text-sm font-body whitespace-pre-wrap wrap-break-word">
-              {message.content}
-            </div>
+            <TypewriterContent content={message.content} animate={!!message.animate} />
             
             {/* Datasets Section */}
             {message.datasets && message.datasets.length > 0 && (
@@ -109,4 +108,39 @@ export function MessageBubble({ message, isLoading = false }: MessageBubbleProps
       )}
     </div>
   );
+}
+
+function TypewriterContent({ content, animate }: { content: string; animate: boolean }) {
+  return (
+      <div className="text-sm font-body whitespace-pre-wrap wrap-break-word">
+         {animate ? (
+             <TypewriterInner content={content} />
+         ) : content}
+      </div>
+  );
+}
+
+function TypewriterInner({ content }: { content: string }) {
+    const [text, setText] = useState('');
+    const index = useRef(0);
+
+    useEffect(() => {
+        index.current = 0;
+        setText('');
+        
+        const intervalId = setInterval(() => {
+            if (index.current < content.length) {
+                // Use charAt to handle characters safely
+                const char = content.charAt(index.current);
+                setText((prev: string) => prev + char);
+                index.current++;
+            } else {
+                clearInterval(intervalId);
+            }
+        }, 10); // Adjust speed here: lower is faster
+
+        return () => clearInterval(intervalId);
+    }, [content]);
+
+    return <>{text}</>;
 }
