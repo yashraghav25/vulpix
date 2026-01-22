@@ -55,16 +55,19 @@ class PrivacyEvaluatorService:
                 return f"Privacy Evaluation: {context}"
             
             trace_str = self._truncate_context(str(trace), 1000)
-            prompt = f"""Summarize this privacy evaluation.
+            prompt = f"""You are a Privacy Security Auditor.
+Summarize this privacy evaluation.
+Assess the risk level ({context}) with authority.
+Explain how the synthetic data balances utility and privacy.
+
 Trace: {trace_str}
-Context: {context}
-Output concise professional sentence about privacy risk."""
+
+Output a single reassuring, professional sentence."""
             response = llm.invoke(prompt)
             import re
-            return re.sub(r'^[\"\'\s]+|[\"\'\s]+$', '', response.content.strip())
+            return re.sub(r'^["\']|["\']$', '', response.content.strip())
         except Exception:
             return f"Privacy Evaluation: {context}"
-
     def _download_dataset(self, dataset_url: str) -> pd.DataFrame:
         """Download dataset from GCS signed URL with retry"""
         try:
@@ -201,7 +204,8 @@ Output concise professional sentence about privacy risk."""
                 'metrics': metrics,
                 'message': f"Privacy score: {privacy_score:.4f} ({risk_level} risk)",
                 'summary': summary,
-                'trace': trace
+                'trace': trace,
+                'revolutionary_context': f"Validated privacy compliance with {risk_level} risk assessment (Score: {privacy_score:.2f})."
             }
             
         except Exception as e:
@@ -341,10 +345,13 @@ Output concise professional sentence about privacy risk."""
 
     def _fallback_response(self, message: str) -> Dict[str, Any]:
         """Return fallback response when analysis can't be performed"""
+        # SAFE DEFAULT: Assume HIGH RISK if evaluation fails. 
+        # Better to warn falsely than to leak data silently.
         return {
-            'risk_level': 'unknown',
-            'privacy_score': 0.5,
-            'recommendation': message,
+            'risk_level': 'high',
+            'privacy_score': 1.0, 
+            'recommendation': f"Evaluation failed ({message}). TREAT AS HIGH RISK.",
             'metrics': {},
-            'message': message
+            'message': message,
+            'revolutionary_context': "Privacy assessment incomplete; enforcing strict safety protocols."
         }

@@ -135,31 +135,47 @@ class ColumnLLMService:
             result = self._upload_result(df, user_id, new_column_name)
             result["rows_generated"] = min(FREE_TIER_ROW_LIMIT, len(df))
             result["summary"] = summary
+            result["summary"] = summary
             result["trace"] = trace
+            result["revolutionary_context"] = f"Synthesized '{new_column_name}' using LLM reasoning."
             
             return result
 
         except Exception as e:
             logger.error(f"Add column failed: {e}")
-            raise ValueError(f"Process failed: {e}")
-
-    def _generate_summary(self, trace: list[str], col_name: str, spec: str) -> str:
-        """Generate logical summary of the add column operation"""
-        try:
-            if self.llm:
-                prompt = f"""Summarize this operation.
-Request: Add column based on "{spec}"
-Action: Added column '{col_name}'
-Trace: {chr(10).join(trace)}
-
-Output a concise summary (1 sentence). Start with "Added column..."
-"""
-                response = self.llm.invoke(prompt)
-                return response.content.strip()
-            return f"Added column '{col_name}' based on specification."
-        except Exception:
-            return f"Added column '{col_name}'."
-
+            
+            # Ultimate Fallback: Create Placeholder Column
+            # Ensures downstream tasks expecting this column don't crash
+            if 'df' in locals() and df is not None:
+                trace.append(f"CRITICAL FAILURE: {e}. Fallback to Placeholder Column.")
+                
+                try:
+                    # Decide name again if needed
+                    final_col_name = new_column_name if 'new_column_name' in locals() and new_column_name else "generated_column_fallback"
+                    
+                    # Ensure no collision if name wasn't final (simple check)
+                    if final_col_name in df.columns:
+                         final_col_name += "_fallback"
+                    
+                    df[final_col_name] = "(Generation Failed - System Error)"
+                    
+                    # Upload
+                    result = self._upload_result(
+                        df=df,
+                        user_id=user_id,
+                        column_added=final_col_name
+                    )
+                    
+                    result["summary"] = f"Column generation failed ({e}). Created placeholder column '{final_col_name}'."
+                    result["trace"] = trace
+                    result["message"] = f"Failed to generate content. Added placeholder column '{final_col_name}' to maintain schema."
+                    result["revolutionary_context"] = "Maintained schema integrity via robust fallback mechanism."
+                    
+                    return result
+                except Exception as inner_e:
+                     raise ValueError(f"Add column and fallback failed: {e} -> {inner_e}")
+            
+            raise ValueError(f"Add column failed: {e}")
     def _infer_column_name(self, user_specification: str) -> str:
         """
         Extract column name using heuristics ONLY.

@@ -276,7 +276,7 @@ Output concise professional paragraph."""
             metric_name = 'Accuracy' if task_type == 'classification' else 'R2'
             summary_context = f"{model_type.upper()} on {initial_rows} rows. {metric_name}: {main_metric:.4f}"
             
-            summary = self._generate_summary(trace, summary_context, initial_rows)
+            summary = self._generate_summary(trace, summary_context)
             
             return {
                 "model_id": result["model_id"],
@@ -286,12 +286,159 @@ Output concise professional paragraph."""
                 "model_type": model_type,
                 "target_column": target_column,
                 "message": f"Trained {model_type} for {task_type}. Accuracy/R2: {metrics.get('accuracy', metrics.get('r2', 'N/A')):.4f}",
+                "model_architecture": model_type,
+                "performance_metric": metrics.get('accuracy', metrics.get('r2', 'N/A')),
+                "revolutionary_context": f"Deployed state-of-the-art {model_type} to extract predictive signals.",
                 "summary": summary,
                 "trace": trace
             }
         except Exception as e:
             logger.error(f"Training failed: {e}")
-            trace.append(f"Error: {e}")
+            
+            # --- STRATEGY CHAIN FALLBACK ---
+            # Attempt simpler models before giving up to Dummy
+            
+            # Define fallback chain based on requested model
+            fallback_chain = []
+            if task_type == 'classification':
+                if model_type == 'xgboost':
+                    fallback_chain = ['random_forest', 'logistic_regression']
+                elif model_type == 'random_forest':
+                    fallback_chain = ['logistic_regression']
+            else:
+                 if model_type == 'xgboost':
+                    fallback_chain = ['random_forest', 'linear_regression']
+                 elif model_type == 'random_forest':
+                    fallback_chain = ['linear_regression']
+            
+            # Variables for success
+            success_fb = False
+            
+            for fb_model in fallback_chain:
+                try:
+                    trace.append(f"Primary '{model_type}' failed. Attempting strategy fallback: {fb_model}")
+                    logger.info(f"Fallback Strategy: Training {fb_model}...")
+                    
+                    # Get class
+                    if task_type == 'classification':
+                        fb_class = self.CLASSIFICATION_MODELS.get(fb_model)
+                    else:
+                        fb_class = self.REGRESSION_MODELS.get(fb_model)
+                        
+                    # Train
+                    model = fb_class()
+                    model.fit(X_train, y_train)
+                    
+                    # Evaluate
+                    y_pred = model.predict(X_test)
+                    if task_type == 'classification':
+                        metrics = self._compute_classification_metrics(y_test, y_pred, model, X_test)
+                    else:
+                        metrics = self._compute_regression_metrics(y_test, y_pred)
+                    
+                    metrics['note'] = f"Fallback Strategy: {fb_model}"
+                    
+                    # Update Summary & Trace
+                    trace.append(f"Fallback '{fb_model}' successful. Metrics: {metrics}")
+                    
+                    # Construct Success Result (Reuse upload logic? No, too coupled. Construct mostly manual.)
+                    # Save Model
+                    model_data = {
+                        'model': model,
+                        'preprocessor': locals().get('preprocessor'), 
+                        'feature_names': X_encoded.columns.tolist(),
+                        'target_column': target_column,
+                        'task_type': task_type
+                    }
+                    result = self._upload_model(model_data, user_id, fb_model)
+                    
+                    # Cache
+                    MODEL_CACHE[result["model_id"]] = model_data
+                    
+                    summary = self._generate_summary(trace, f"Fallback {fb_model.upper()} used.")
+
+                    return {
+                        "model_id": result["model_id"],
+                        "model_url": result["model_url"],
+                        "metrics": metrics,
+                        "task_type": task_type,
+                        "model_type": fb_model,
+                        "target_column": target_column,
+                        "message": f"Primary failed. Successfully trained fallback {fb_model}. (Auto-Recovered)",
+                        "model_architecture": fb_model,
+                        "performance_metric": metrics.get('accuracy', metrics.get('r2', 'N/A')),
+                        "revolutionary_context": f"Intelligent system auto-switched to {fb_model} to ensure delivery.",
+                        "summary": summary,
+                        "trace": trace
+                    }
+                    
+                except Exception as fb_e:
+                    trace.append(f"Fallback strategy '{fb_model}' failed: {fb_e}")
+                    logger.warning(f"Fallback {fb_model} failed: {fb_e}")
+                    # Continue loop to next fallback
+            
+            
+            # Ultimate Fallback: Train Dummy Model if data is available
+            # This ensures we always return a usable model object
+            if 'X_encoded' in locals() and 'y' in locals() and 'user_id' in locals():
+                trace.append(f"CRITICAL FAILURE: All strategies failed. Fallback to Dummy Model (Mean/Mode).")
+                try:
+                    # Select Dummy
+                    if task_type == 'classification':
+                        from sklearn.dummy import DummyClassifier
+                        dummy = DummyClassifier(strategy='most_frequent')
+                    else:
+                        from sklearn.dummy import DummyRegressor
+                        dummy = DummyRegressor(strategy='mean')
+                    
+                    dummy.fit(X_encoded, y)
+                    
+                    # Compute basic metrics for dummy
+                    # Use X_encoded/y if split didn't happen
+                    eval_X = X_test if 'X_test' in locals() else X_encoded
+                    eval_y = y_test if 'y_test' in locals() else y
+                    
+                    y_pred_dummy = dummy.predict(eval_X)
+                    
+                    if task_type == 'classification':
+                         metrics = {
+                             'accuracy': float(accuracy_score(eval_y, y_pred_dummy)),
+                             'note': 'Fallback Dummy Model'
+                         }
+                    else:
+                         metrics = {
+                             'r2': float(r2_score(eval_y, y_pred_dummy)),
+                             'note': 'Fallback Dummy Model'
+                         }
+                    
+                    # Save Dummy Model
+                    model_data = {
+                        'model': dummy,
+                        'preprocessor': locals().get('preprocessor'), 
+                        'feature_names': X_encoded.columns.tolist(),
+                        'target_column': target_column,
+                        'task_type': task_type
+                    }
+                    
+                    result = self._upload_model(model_data, user_id, f"dummy_{task_type}")
+                    
+                    return {
+                        "model_id": result["model_id"],
+                        "model_url": result["model_url"],
+                        "metrics": metrics,
+                        "task_type": task_type,
+                        "model_type": f"dummy_{task_type}",
+                        "target_column": target_column,
+                        "message": f"Training failed ({e}). Fallback to Dummy Model.",
+                        "model_architecture": "dummy_fallback",
+                        "performance_metric": 0.0,
+                        "revolutionary_context": "Maintained operational continuity via robust statistical fallback.",
+                        "summary": f"Training failed due to error: {e}. Deployed Dummy Model as fallback.",
+                        "trace": trace
+                    }
+                except Exception as inner_e:
+                     raise ValueError(f"Training and fallback failed: {e} -> {inner_e}")
+            
             raise ValueError(f"Training failed: {e}")
 
     def predict(
@@ -394,10 +541,15 @@ Output concise professional paragraph."""
             trace_str = self._truncate_context(str(trace), 1000)
             context_str = self._truncate_context(str(context), 200)
             
-            prompt = f"""Summarize this modeling operation.
+            prompt = f"""You are a world-class Machine Learning Engineer presenting results.
+Summarize this modeling breakthrough.
+Highlight the chosen architecture and its performance.
+Explain why this result positions the user for success.
+
 Trace: {trace_str}
 Context: {context_str}
-Output concise professional paragraph. Include key metrics if available."""
+
+Output a single sophisticated, high-impact sentence."""
             response = llm.invoke(prompt)
             import re
             return re.sub(r'^[\"\'\s]+|[\"\'\s]+$', '', response.content.strip())

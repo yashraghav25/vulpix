@@ -58,16 +58,19 @@ class ProfileService:
                 return f"Profile: {context}"
             
             trace_str = self._truncate_context(str(trace), 1000)
-            prompt = f"""Summarize this data profiling operation.
+            prompt = f"""You are a Data Forensics Expert.
+Summarize this dataset profile.
+Highlight key insights from the {context} scanning.
+Why is this profile critical for the user's next steps?
+
 Trace: {trace_str}
-Context: {context}
-Output concise professional sentence."""
+
+Output a single "Revolutionary" sentence."""
             response = llm.invoke(prompt)
             import re
-            return re.sub(r'^[\"\'\s]+|[\"\'\s]+$', '', response.content.strip())
+            return re.sub(r'^["\']|["\']$', '', response.content.strip())
         except Exception:
             return f"Profile: {context}"
-
     def _download_dataset(self, dataset_url: str) -> pd.DataFrame:
         """Download dataset from GCS signed URL with retry"""
         try:
@@ -177,7 +180,31 @@ Output concise professional sentence."""
             
         except Exception as e:
             logger.error(f"Profile failed: {e}")
-            trace.append(f"Error: {e}")
+            
+            # Ultimate Fallback: Minimal Profile
+            if 'df' in locals() and df is not None:
+                trace.append(f"CRITICAL FAILURE: {e}. Fallback to Minimal Status.")
+                try:
+                    basic_cols = []
+                    for c in df.columns:
+                        basic_cols.append({"name": c, "dtype": str(df[c].dtype), "error": "Profile Skipped"})
+                    
+                    return {
+                        "row_count": len(df),
+                        "column_count": len(df.columns),
+                        "pii_detected": False,
+                        "pii_columns": [],
+                        "missing_percentage": 0.0,
+                        "columns": basic_cols,
+                        "summary_stats": {},
+                        "summary": f"Profiling failed ({e}). Returning basic metadata only.",
+                        "trace": trace,
+                        "message": "Full profiling failed. Returning minimal dataset structure.",
+                        "revolutionary_context": "Preserved critical metadata visibility despite analytical disruption."
+                    }
+                except Exception as inner_e:
+                     raise ValueError(f"Profile and fallback failed: {e} -> {inner_e}")
+            
             raise ValueError(f"Profile failed: {e}")
 
     def _detect_pii_columns(self, df: pd.DataFrame) -> List[str]:

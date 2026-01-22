@@ -22,6 +22,14 @@ _generators: Dict[str, Dict[str, Any]] = {}
 _models: Dict[str, Any] = {}
 
 
+class BootstrapModel:
+    """Simple bootstrap resampling model for fallback"""
+    def __init__(self, df):
+        self.df = df
+    def sample(self, num_rows):
+        return self.df.sample(n=num_rows, replace=True)
+
+
 class GeneratorService:
     """Service for training and sampling generative models - uses GCS URLs"""
     
@@ -173,11 +181,13 @@ class GeneratorService:
             
             fallback_models = []
             if model_type == "ctgan":
-                fallback_models = ["tvae", "copula"]
+                fallback_models = ["tvae", "copula", "bootstrap"]
             elif model_type == "tvae":
-                fallback_models = ["copula"]
+                fallback_models = ["copula", "bootstrap"]
             elif model_type == "tabudiff":
-                fallback_models = ["tvae", "copula"]
+                fallback_models = ["tvae", "copula", "bootstrap"]
+            else:
+                 fallback_models = ["bootstrap"]
             
             success_fallback = False
             for fb_type in fallback_models:
@@ -201,13 +211,20 @@ class GeneratorService:
                 meta["summary"] = self._generate_summary(trace, meta.get("model_type"), initial_rows)
             else:
                  meta["status"] = "failed"
-                 meta["error"] = f"All models failed. Primary: {e}"
+                 meta["error"] = f"All models failed including bootstrap. Primary: {e}"
                  meta["trace"].append("All fallbacks failed. Training aborted.")
             
 
 
     def _train_implementation(self, model_type, df, meta, generator_id):
         """Helper to train specific model type"""
+        if model_type == "bootstrap":
+            trace = meta.get("trace", [])
+            trace.append("Initializing Bootstrap Fallback Model")
+            model = BootstrapModel(df)
+            _models[generator_id] = model
+            return
+
         if model_type == "ctgan":
             from genuity.core_generator.ctgan import CTGANAPI
             from genuity.data_processor import TabularPreprocessor

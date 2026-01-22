@@ -53,10 +53,14 @@ class ImputerService:
             if not llm:
                  return f"Imputed {missing_count} cells using {strategy} strategy."
             
-            prompt = f"""Summarize this imputation task.
+            prompt = f"""You are a visionary AI Data Architect. 
+Summarize this imputation achievement. Verify the robustness of the {strategy} strategy chosen.
+Explain how recovering {missing_count} missing cells unlocks hidden value in the data.
+
 Trace: {trace}
 Task: {strategy} imputation on {missing_count} missing cells.
-Output concise professional paragraph."""
+
+Output a single professional sentence."""
             response = llm.invoke(prompt)
             import re
             return re.sub(r'^["\']|["\']$', '', response.content.strip())
@@ -163,6 +167,7 @@ Output concise professional paragraph."""
             summary = self._generate_summary(trace, final_strategy, total_missing)
             
             # 4. Upload to Data Service and return
+            # 4. Upload to Data Service and return
             return self._upload_and_return(
                 df=imputed_df,
                 user_id=user_id,
@@ -170,12 +175,42 @@ Output concise professional paragraph."""
                 missing_before={k: int(v) for k, v in missing_before.items() if v > 0},
                 message=f"Imputation complete using '{final_strategy}' strategy",
                 summary=summary,
-                trace=trace
+                trace=trace,
+                strategy=final_strategy
             )
             
         except Exception as e:
             logger.error(f"Imputation process failed: {e}")
-            raise ValueError(f"Imputation process failed: {e}")
+            
+            # Ultimate Fallback
+            if 'df' in locals() and df is not None:
+                trace.append(f"CRITICAL: {e}. Fallback to Dropping Missing Values.")
+                
+                try:
+                    # Fallback 1: Drop Missing
+                    imputed_df = df.dropna()
+                    final_strategy = "drop_missing_fallback"
+                    
+                    if imputed_df.empty:
+                        # Fallback 2: Original Data
+                        trace.append("Dropping resulted in empty df. Reverting to Original Data.")
+                        imputed_df = df
+                        final_strategy = "original_data_fallback"
+                        
+                    return self._upload_and_return(
+                        df=imputed_df,
+                        user_id=user_id,
+                        cells_imputed=0,
+                        missing_before=locals().get('missing_before', {}),
+                        message=f"Imputation fallback: {final_strategy}",
+                        summary=f"Imputation failed ({e}). Reverted to {final_strategy}.",
+                        trace=trace,
+                        strategy=final_strategy
+                    )
+                except Exception as inner_e:
+                     raise ValueError(f"Imputation and fallback failed: {e} -> {inner_e}")
+            else:
+                raise ValueError(f"Imputation process failed (No Data): {e}")
 
     def _simple_impute(self, df: pd.DataFrame) -> pd.DataFrame:
         """Simple fallback imputation: mean for numeric, mode for categorical"""
@@ -198,7 +233,8 @@ Output concise professional paragraph."""
         missing_before: Dict[str, int],
         message: str,
         summary: str,
-        trace: list
+        trace: list,
+        strategy: str
     ) -> Dict[str, Any]:
         """Upload dataframe to Data Service and return response for orchestrator"""
         csv_data = df.to_csv(index=False)
@@ -225,7 +261,9 @@ Output concise professional paragraph."""
                 "missing_before": missing_before,
                 "message": message,
                 "summary": summary,
-                "trace": trace
+                "trace": trace,
+                "strategy_used": strategy,
+                "revolutionary_context": "Imputation ensures data integrity by intelligently recovering lost information."
             }
             
         except requests.exceptions.RequestException as e:

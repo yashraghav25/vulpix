@@ -182,25 +182,109 @@ class VisualizationService:
                 "columns_used": columns_used,
                 "message": f"Created {chart_type} chart visualizing {len(columns_used)} column(s)",
                 "summary": summary,
-                "trace": trace
+                "trace": trace,
+                "chart_type": chart_type,
+                "revolutionary_context": f"Visualized {len(columns_used)} dimensions using {chart_type} logic to reveal hidden patterns."
             }
             
         except Exception as e:
             logger.error(f"Visualization failed: {e}")
-            trace.append(f"Error: {e}")
-            raise ValueError(f"Visualization failed: {e}")
+            
+            # --- STRATEGY CHAIN FALLBACK ---
+            # Attempt simpler charts before giving up to Error Image
+            
+            trace.append(f"Primary chart '{chart_type}' failed. Attempting strategy fallback.")
+            
+            # Define fallback: simpler chart type
+            fallback_chart = 'histogram' # Default simplest univariate
+            if chart_type == 'histogram':
+                 fallback_chart = 'bar' # Try bar if hist fails
+            
+            try:
+                # Only attempt fallback if we haven't already tried it
+                if chart_type != fallback_chart:
+                    logger.info(f"Fallback Strategy: Creating {fallback_chart}...")
+                    
+                    # Force simplest config
+                    config = config or {}
+                    config['title'] = f"Fallback: {fallback_chart.title()} of Data"
+                    
+                    # Generate simple chart fallback
+                    if interactive:
+                        fig = self._create_plotly_chart(df, fallback_chart, config)
+                        viz_data = self._save_plotly_chart(fig, output_format)
+                    else:
+                        fig = self._create_matplotlib_chart(df, fallback_chart, config)
+                        viz_data = self._save_matplotlib_chart(fig, output_format)
+                        
+                    # Upload
+                    filename = f"fallback_{fallback_chart}.{output_format}"
+                    result = self._upload_artifact(viz_data, user_id, filename, output_format)
+                    
+                    summary = self._generate_summary(trace, f"Fallback {fallback_chart.title()} Chart")
+                    
+                    return {
+                        "artifact_id": result["artifact_id"],
+                        "artifact_url": result["artifact_url"],
+                        "chart_type": fallback_chart,
+                        "columns_used": columns_used,
+                        "message": f"Primary chart failed. Created {fallback_chart} as fallback.",
+                        "summary": summary,
+                        "trace": trace,
+                        "chart_type": fallback_chart,
+                        "revolutionary_context": f"Simulated alternative visual perspective ({fallback_chart}) to maintain insight flow."
+                    }
+                    
+            except Exception as fb_e:
+                trace.append(f"Fallback chart '{fallback_chart}' failed: {fb_e}")
+                logger.warning(f"Fallback chart {fallback_chart} failed: {fb_e}")
+            
+            
+            # Ultimate Fallback: Error Placeholder Image
+            trace.append(f"CRITICAL FAILURE: {e}. Fallback to Error Image.")
+            
+            try:
+                # Generate simple "Error" image
+                fig = plt.figure(figsize=(6, 4))
+                plt.text(0.5, 0.5, f"Visualization Failed\n{str(e)[:50]}...", 
+                         ha='center', va='center', color='red', wrap=True)
+                plt.axis('off')
+                
+                # Save
+                output_format = config.get('output_format', 'png') if config else 'png'
+                viz_data = self._save_matplotlib_chart(fig, output_format)
+                
+                # Upload
+                filename = f"error_fallback.{output_format}"
+                result = self._upload_artifact(viz_data, user_id, filename, output_format)
+                
+                return {
+                    "artifact_id": result["artifact_id"],
+                    "artifact_url": result["artifact_url"],
+                    "chart_type": "error_fallback",
+                    "columns_used": [],
+                    "message": f"Visualization generation failed ({e}). Returned placeholder.",
+                    "summary": f"Visualization failed due to error: {e}.",
+                    "trace": trace,
+                    "revolutionary_context": "Maintained interface continuity via error-handling visualization fallback."
+                }
+            except Exception as inner_e:
+                 logger.error(f"Fallback failed: {inner_e}")
+                 raise ValueError(f"Visualization and fallback failed: {e} -> {inner_e}")
 
     def _generate_summary(self, trace: list, chart_type: str, columns: list) -> str:
         """Generate logical summary of the visualization"""
         try:
             if self.llm:
                 col_str = ", ".join(columns[:5])
-                prompt = f"""Summarize this visualization operation.
-Action: Created {chart_type} chart for columns: {col_str}
+                prompt = f"""You are a Data Visualization Virtuoso.
+Summarize this visualization.
+Explain how the {chart_type} chart illuminates relationships in the columns: {col_str}.
+Why does this visual unlock new understanding?
+
 Trace: {chr(10).join(trace)}
 
-Output a concise summary (1 sentence). Start with "Created {chart_type} chart..."
-"""
+Output a single "Revolutionary" sentence impacting the viewer."""
                 response = self.llm.invoke(prompt)
                 return response.content.strip()
             return f"Created {chart_type} chart for {len(columns)} columns."

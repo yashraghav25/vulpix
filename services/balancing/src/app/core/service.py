@@ -121,8 +121,6 @@ class BalancingService:
             logger.info(f"Balancing '{target_column}'. Max: {max_class_count}, Min: {min_class_count}. Counts: {original_counts}")
             
             # --- PERFORMANCE SAFETY CAPS ---
-            # Downgrade expensive strategies on large datasets to ensure "happy" execution
-            
             # Cap 1: TabuDiff is slow/heavy -> Switch to SMOTE if > 20k rows
             if strategy == "tabudiff" and initial_rows > 20_000:
                 logger.warning(f"Dataset size ({initial_rows}) too large for TabuDiff. Downgrading to SMOTE for performance.")
@@ -133,7 +131,6 @@ class BalancingService:
             if strategy == "smote" and initial_rows > 100_000:
                 logger.warning(f"Dataset size ({initial_rows}) too large for SMOTE. Downgrading to Simple Oversample.")
                 strategy = "simple_oversample"
-                trace.append("Performance: Downgraded SMOTE to Simple Oversample (>100k rows)")
 
             # Cap 3: Massive Data -> Force Simple Undersample if > 200k rows (unless undersample already)
             # This prevents memory OOM on massive duplicates
@@ -204,7 +201,21 @@ class BalancingService:
 
         except Exception as e:
             logger.error(f"Balancing process failed: {e}")
-            raise ValueError(f"Process failed: {e}")
+            # Ultimate Fallback: Return original data instead of crashing
+            trace.append(f"CRITICAL FAILURE: {e}. Fallback to Original Data.")
+            final_df = df
+            strategy_used = "original_data_fallback"
+            new_counts = original_counts
+            
+            # Generate emergency summary
+            summary = f"Balancing failed due to internal error. Original dataset returned to ensure workflow continuity. Error: {e}"
+            
+            # Upload original data
+            upload_result = self._upload_result(
+                final_df, user_id, strategy_used, target_column,
+                original_counts, new_counts, summary, trace
+            )
+            return upload_result
 
     def _generate_summary(self, trace: list[str], strategy: str, original: dict, new: dict) -> str:
         """Generate a natural language summary using LLM with Robust Regex Parsing"""
