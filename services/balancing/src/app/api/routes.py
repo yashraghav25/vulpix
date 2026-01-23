@@ -1,8 +1,11 @@
 """FastAPI routes for Balancing Service - Simplified"""
+import logging
 from fastapi import APIRouter, HTTPException, Depends
 from ..models.schemas import BalanceRequest, BalanceResponse
 from ..core.service import BalancingService
 from ..core.tool_agent import BalancingToolAgent
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/v1", tags=["balancing"])
 

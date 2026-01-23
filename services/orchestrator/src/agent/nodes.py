@@ -194,18 +194,78 @@ def tool_executor_node(state: AgentState) -> Dict[str, Any]:
 
     logger.info(f"Executor: Step {idx+1}/{len(plan)} - {tool_name}")
 
-    # Resolve logical dataset references
+    # =========================================================================
+    # SMART DATASET CHAINING
+    # Logic: 
+    # 1. Try to resolve explicit reference (e.g., "input", "step_2_impute")
+    # 2. If reference is unresolved, find most recent dataset from PREVIOUS steps
+    # 3. Ultimate fallback: use "input" dataset
+    # =========================================================================
     datasets = state.get("datasets", {})
+    
+    def get_latest_dataset_url(before_step_idx: int) -> str:
+        """Get the URL of the most recent dataset created BEFORE the given step index."""
+        # Check steps in reverse order (most recent first)
+        for check_idx in range(before_step_idx - 1, -1, -1):
+            key = f"step_{check_idx + 1}_"
+            # Find any dataset key starting with this step prefix
+            matching_keys = [k for k in datasets.keys() if k.startswith(key)]
+            if matching_keys:
+                try:
+                    url = datasets[matching_keys[0]]["url"]
+                    if "localhost:4443" in url:
+                        url = url.replace("localhost:4443", "gcs:4443")
+                    return url
+                except (KeyError, TypeError):
+                    continue
+        
+        # No previous step created a dataset, use input
+        if "input" in datasets:
+            try:
+                url = datasets["input"]["url"]
+                if "localhost:4443" in url:
+                    url = url.replace("localhost:4443", "gcs:4443")
+                return url
+            except (KeyError, TypeError):
+                pass
+        
+        return None
+    
     for k, v in tool_args.items():
-        if isinstance(v, str) and v in datasets:
+        if not isinstance(v, str):
+            continue
+            
+        # Skip if already a valid URL
+        if v.startswith("http://") or v.startswith("https://"):
+            # Just fix localhost for docker
+            if "localhost:4443" in v:
+                tool_args[k] = v.replace("localhost:4443", "gcs:4443")
+            continue
+        
+        # Case 1: Explicit reference exists in datasets dict
+        if v in datasets:
             try:
                 url = datasets[v]["url"]
-                # Fix: If URL is localhost (from frontend), rewrite to internal gcs host for docker
                 if "localhost:4443" in url:
                     url = url.replace("localhost:4443", "gcs:4443")
                 tool_args[k] = url
+                logger.debug(f"Resolved '{v}' -> {url[:60]}...")
+                continue
             except (KeyError, TypeError):
-                logger.warning(f"Could not resolve dataset '{v}'")
+                pass
+        
+        # Case 2: Reference looks like a step output but doesn't exist
+        # OR it's just "input" which should resolve
+        if v.startswith("step_") or v == "input" or "_dataset" in v.lower():
+            logger.warning(f"Dataset reference '{v}' not found directly. Searching chain...")
+            
+            # Find the most recent dataset from previous steps
+            fallback_url = get_latest_dataset_url(idx)
+            if fallback_url:
+                tool_args[k] = fallback_url
+                logger.info(f"Chain resolution: Using latest available dataset for step {idx + 1}")
+            else:
+                logger.error(f"No dataset available for step {idx + 1}. Cannot resolve '{v}'.")
 
     # Ensure user_id
     if "user_id" not in tool_args:

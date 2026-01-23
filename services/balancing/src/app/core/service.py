@@ -202,7 +202,18 @@ class BalancingService:
         except Exception as e:
             logger.error(f"Balancing process failed: {e}")
             # Ultimate Fallback: Return original data instead of crashing
-            trace.append(f"CRITICAL FAILURE: {e}. Fallback to Original Data.")
+            # But we need to check if df was ever defined (download might have failed)
+            trace.append(f"CRITICAL FAILURE: {e}. Attempting fallback.")
+            
+            # If df was never downloaded, we can't return it - must re-raise
+            if 'df' not in locals() or df is None:
+                raise ValueError(f"Balancing failed before data could be loaded: {e}")
+            
+            # If original_counts wasn't computed, compute it now
+            if 'original_counts' not in locals():
+                original_counts = {str(k): int(v) for k, v in df[target_column].value_counts().to_dict().items()}
+            
+            trace.append("Fallback: Returning original dataset unchanged")
             final_df = df
             strategy_used = "original_data_fallback"
             new_counts = original_counts
