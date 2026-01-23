@@ -176,6 +176,17 @@ class ColumnLLMService:
                      raise ValueError(f"Add column and fallback failed: {e} -> {inner_e}")
             
             raise ValueError(f"Add column failed: {e}")
+    def _generate_summary(self, trace: List[str], column_name: str, user_spec: str) -> str:
+        """Generate a user-friendly summary of the operation"""
+        if any("FATAL_ERROR" in t for t in trace):
+            return f"Failed to generate column '{column_name}'. See trace for details."
+            
+        return (
+            f"Successfully added column '{column_name}' based on '{user_spec}'. "
+            f"First {FREE_TIER_ROW_LIMIT} rows generated. "
+            f"Steps taken: {len(trace)} internal operations performed."
+        )
+
     def _infer_column_name(self, user_specification: str) -> str:
         """
         Extract column name using heuristics ONLY.
