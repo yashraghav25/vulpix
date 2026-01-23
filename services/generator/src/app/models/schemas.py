@@ -1,55 +1,25 @@
-"""Pydantic schemas for Generator Service - Synced with Orchestrator"""
-from typing import Optional, Dict, Any
+"""Pydantic schemas for Generator Service - Unified Generate Endpoint"""
+from typing import Optional
 from pydantic import BaseModel
-from datetime import datetime
 
 
-class TrainRequest(BaseModel):
-    """Request to train a generator - uses dataset_url (GCS signed URL)"""
+class GenerateRequest(BaseModel):
+    """Request for unified generate endpoint (train + sample in one call)"""
     dataset_url: str  # GCS signed URL (from orchestrator)
     user_id: str  # For GCS upload path
-    user_specification: Optional[str] = None  # Natural language - agent infers model_type, epochs, etc.
-    model_type: Optional[str] = None
-    epochs: Optional[int] = None
-    batch_size: Optional[int] = None
+    user_specification: Optional[str] = None  # Natural language - agent infers all params
+    model_type: Optional[str] = None  # ctgan, tvae, copula, tabudiff
+    epochs: Optional[int] = None  # Training epochs (default: 500)
+    batch_size: Optional[int] = None  # Batch size (default: 500)
+    num_rows: Optional[int] = None  # Number of synthetic rows to generate (default: 1000)
 
 
-class TrainResponse(BaseModel):
-    """Response for train request"""
-    generator_id: str
-    status: str  # pending, running, ready, failed
-    message: str
-
-
-class SampleRequest(BaseModel):
-    """Request to sample from a generator"""
-    generator_id: str
-    user_id: str  # For GCS upload path
-    user_specification: Optional[str] = None  # Natural language - agent infers num_rows
-    num_rows: Optional[int] = None
-
-
-class SampleResponse(BaseModel):
-    """Response for sample request - returns dataset_id AND dataset_url"""
-    dataset_id: str
+class GenerateResponse(BaseModel):
+    """Response for unified generate endpoint - returns synthetic dataset directly"""
+    dataset_id: str  # ID of generated synthetic dataset
     dataset_url: str  # GCS signed URL for orchestrator to track
-    rows_generated: int  # Matches orchestrator parsing
-    message: str
-    summary: Optional[str] = None
-    trace: Optional[list] = None
-
-
-class GeneratorStatusRequest(BaseModel):
-    """Request to check generator status"""
-    generator_id: str
-
-
-class GeneratorStatusResponse(BaseModel):
-    """Response with generator status"""
-    generator_id: str
-    status: str  # pending, running, ready, failed
-    model_type: Optional[str] = None
-    error: Optional[str] = None
-    created_at: Optional[str] = None
-    summary: Optional[str] = None
-    trace: Optional[list] = None
+    rows_generated: int  # Number of synthetic rows created
+    model_type: str  # Which model was used (may differ from request due to auto-downgrade)
+    message: str  # Human-readable message
+    summary: Optional[str] = None  # LLM-generated summary
+    trace: Optional[list] = None  # Execution trace for debugging

@@ -496,3 +496,160 @@ Output concise professional paragraph."""
         except Exception as e:
             logger.error(f"Failed to upload synthetic data: {e}")
             raise ValueError(f"Failed to upload synthetic data: {e}")
+
+    def generate(
+        self,
+        dataset_url: str,
+        user_id: str,
+        model_type: str = "ctgan",
+        epochs: int = 500,
+        batch_size: int = 500,
+        num_rows: int = 1000
+    ) -> Dict[str, Any]:
+        """
+        Unified generate: Train model and sample synthetic data in one call.
+        This is the preferred endpoint - combines train + sample synchronously.
+        """
+        trace = []
+        
+        # 1. Start training metadata
+        generator_id = str(uuid.uuid4())
+        _generators[generator_id] = {
+            "generator_id": generator_id,
+            "dataset_url": dataset_url,
+            "user_id": user_id,
+            "model_type": model_type,
+            "epochs": epochs,
+            "batch_size": batch_size,
+            "status": "running",
+            "created_at": datetime.utcnow().isoformat(),
+            "error": None,
+            "summary": None,
+            "trace": trace
+        }
+        meta = _generators[generator_id]
+        
+        try:
+            # 2. Download dataset
+            trace.append("Downloading dataset...")
+            logger.info(f"[Generate] Downloading dataset for {generator_id}")
+            response = self._request_with_retry("GET", dataset_url, timeout=120)
+            df = pd.read_csv(io.StringIO(response.text))
+            
+            initial_rows = len(df)
+            trace.append(f"Loaded {initial_rows} rows, {len(df.columns)} columns")
+            logger.info(f"[Generate] Loaded dataset: {initial_rows} rows")
+            
+            # 3. Sanitize
+            df.dropna(axis=1, how='all', inplace=True)
+            
+            # 4. Performance caps (auto-downgrade for large datasets)
+            if model_type == "ctgan" and initial_rows > 20_000:
+                trace.append("Auto-downgrade: CTGAN → TVAE (>20k rows)")
+                model_type = "tvae"
+                meta["model_type"] = "tvae"
+            if model_type == "tvae" and initial_rows > 50_000:
+                trace.append("Auto-downgrade: TVAE → Copula (>50k rows)")
+                model_type = "copula"
+                meta["model_type"] = "copula"
+            
+            # 5. Train model
+            trace.append(f"Training {model_type.upper()} model...")
+            self._train_implementation(model_type, df, meta, generator_id)
+            trace.append(f"Training complete ({model_type})")
+            meta["status"] = "ready"
+            
+        except Exception as e:
+            # Fallback chain
+            trace.append(f"Primary model failed: {e}")
+            logger.warning(f"[Generate] Primary {model_type} failed, attempting fallback")
+            
+            fallback_chain = {
+                "ctgan": ["tvae", "copula", "bootstrap"],
+                "tvae": ["copula", "bootstrap"],
+                "tabudiff": ["tvae", "copula", "bootstrap"],
+            }.get(model_type, ["bootstrap"])
+            
+            success = False
+            for fb_type in fallback_chain:
+                try:
+                    trace.append(f"Fallback: {fb_type}...")
+                    self._train_implementation(fb_type, df, meta, generator_id)
+                    model_type = fb_type
+                    meta["model_type"] = fb_type
+                    trace.append(f"Fallback {fb_type} successful")
+                    meta["status"] = "ready"
+                    success = True
+                    break
+                except Exception as fb_e:
+                    trace.append(f"Fallback {fb_type} failed: {fb_e}")
+            
+            if not success:
+                meta["status"] = "failed"
+                raise ValueError(f"All models failed: {e}")
+        
+        # 6. Sample synthetic data
+        trace.append(f"Generating {num_rows} synthetic rows...")
+        model = _models.get(generator_id)
+        preprocessor = _models.get(f"{generator_id}_preprocessor")
+        
+        if model_type == "tabudiff":
+            raw_syn = model.generate_dataframe(num_samples=num_rows)
+            if preprocessor:
+                if hasattr(preprocessor, 'feature_names_'):
+                    raw_syn.columns = preprocessor.feature_names_
+                from genuity.data_processor import TabularPostprocessor
+                post = TabularPostprocessor(preprocessor_object=preprocessor)
+                synthetic_df = post.inverse_transform_modified_data(raw_syn)
+            else:
+                synthetic_df = raw_syn
+                
+        elif model_type in ["ctgan", "copula"]:
+            raw_syn_numpy = model.generate(n_samples=num_rows)
+            if preprocessor and hasattr(preprocessor, 'feature_names_'):
+                raw_syn_df = pd.DataFrame(raw_syn_numpy, columns=preprocessor.feature_names_)
+                from genuity.data_processor import TabularPostprocessor
+                post = TabularPostprocessor(preprocessor_object=preprocessor)
+                synthetic_df = post.inverse_transform_modified_data(raw_syn_df)
+            else:
+                synthetic_df = pd.DataFrame(raw_syn_numpy)
+                
+        elif model_type == "tvae":
+            synthetic_df = model.generate(num_rows)
+        else:
+            synthetic_df = model.sample(num_rows)
+        
+        trace.append(f"Generated {len(synthetic_df)} rows")
+        
+        # 7. Upload to Data Service
+        csv_data = synthetic_df.to_csv(index=False)
+        response = self._request_with_retry(
+            "POST",
+            f"{DATA_SERVICE_URL}/upload",
+            data={
+                "user_id": user_id,
+                "data": csv_data,
+                "filename": f"synthetic_{model_type}_{num_rows}rows.csv"
+            },
+            timeout=120
+        )
+        result = response.json()
+        trace.append(f"Uploaded to Data Service: {result['dataset_id']}")
+        
+        # 8. Generate summary
+        summary = self._generate_summary(trace, model_type, initial_rows)
+        
+        # Cleanup
+        _models.pop(generator_id, None)
+        _models.pop(f"{generator_id}_preprocessor", None)
+        _generators.pop(generator_id, None)
+        
+        return {
+            "dataset_id": result["dataset_id"],
+            "dataset_url": result["dataset_url"],
+            "rows_generated": num_rows,
+            "model_type": model_type,
+            "message": f"Generated {num_rows} synthetic rows using {model_type.upper()}",
+            "summary": summary,
+            "trace": trace
+        }

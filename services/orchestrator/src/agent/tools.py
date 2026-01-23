@@ -109,47 +109,29 @@ def add_column_with_llm(dataset_url: str, user_id: str, user_specification: str)
 
 
 # ==============================================================================
-# TOOL 3: GENERATOR SERVICE
+# TOOL 3: GENERATOR SERVICE (UNIFIED)
 # ==============================================================================
 
-def train_generator(dataset_url: str, user_id: str, user_specification: str) -> str:
+def generate_synthetic_data(dataset_url: str, user_id: str, user_specification: str) -> str:
     """
-    Train a synthetic data generator model.
-    The service agent will select model type (CTGAN, TVAE, TabuDiff, Copula) and hyperparameters.
+    Generate synthetic data rows from a dataset in one call.
+    Trains a generator model and samples synthetic rows in a single synchronous operation.
+    The service agent will select model type (CTGAN, TVAE, TabuDiff, Copula), hyperparameters, and row count.
     """
     payload = {
         "dataset_url": dataset_url,
         "user_id": user_id,
         "user_specification": user_specification
     }
-    resp = _post(f"{GENERATOR_URL}/train", payload)
+    resp = _post(f"{GENERATOR_URL}/generate", payload)
     if "error" in resp:
         return f"Error: {resp['error']}"
-    return f"Generator training started. Generator ID: {resp.get('generator_id')}. Status: {resp.get('status')}"
-
-
-def sample_generator(generator_id: str, user_id: str, user_specification: str) -> str:
-    """
-    Generate synthetic data from a trained generator.
-    The service agent will determine number of rows to generate.
-    """
-    payload = {
-        "generator_id": generator_id,
-        "user_id": user_id,
-        "user_specification": user_specification
-    }
-    resp = _post(f"{GENERATOR_URL}/sample", payload)
-    if "error" in resp:
-        return f"Error: {resp['error']}"
-    return f"Data generated. Summary: {resp.get('summary', 'No summary')}. Dataset ID: {resp.get('dataset_id')}. URL: {resp.get('dataset_url')}. Rows: {resp.get('rows_generated')}. Trace: {resp.get('trace', [])}"
-
-
-def check_generator_status(generator_id: str) -> str:
-    """Check if generator training is complete."""
-    resp = _get(f"{GENERATOR_URL}/generators/{generator_id}")
-    if "error" in resp:
-        return f"Error: {resp['error']}"
-    return f"Status: {resp.get('status')}. Progress: {resp.get('progress', 'N/A')}"
+    return (
+        f"Synthetic data generated. Summary: {resp.get('summary', 'No summary')}. "
+        f"Dataset ID: {resp.get('dataset_id')}. URL: {resp.get('dataset_url')}. "
+        f"Rows: {resp.get('rows_generated')}. Model: {resp.get('model_type')}. "
+        f"Trace: {resp.get('trace', [])}"
+    )
 
 
 # ==============================================================================
@@ -367,35 +349,18 @@ TOOL_REGISTRY = [
     },
 
     # ─────────────────────────────────────────────────────────────────────────
-    # 3. GENERATOR SERVICE - Synthetic data generation
+    # 3. GENERATOR SERVICE - Synthetic data generation (UNIFIED)
     # ─────────────────────────────────────────────────────────────────────────
     {
-        "name": "train_generator",
+        "name": "generate_synthetic_data",
         "description": (
-            "Train a synthetic data generation model on a dataset. "
+            "Generate synthetic data rows from a dataset in one call. "
+            "Trains a generator model and samples synthetic rows in a single synchronous operation. "
             "Models available: CTGAN (tabular GAN), TVAE (variational autoencoder), TabuDiff (diffusion model), Copula (statistical). "
-            "After training, use sample_generator to create synthetic rows. "
-            "Args: dataset_url, user_id, user_specification (model type preference, quality level, training time budget)."
+            "Automatically selects best model based on dataset size. Returns synthetic dataset URL. "
+            "Args: dataset_url, user_id, user_specification (model type preference, number of rows, quality level)."
         ),
-        "func": train_generator
-    },
-    {
-        "name": "sample_generator",
-        "description": (
-            "Generate synthetic data rows from a trained generator model. "
-            "Use after train_generator has completed. Specify how many rows to generate. "
-            "Args: generator_id (from train_generator), user_id, user_specification (number of rows, constraints, conditions)."
-        ),
-        "func": sample_generator
-    },
-    {
-        "name": "check_generator_status",
-        "description": (
-            "Check if a generator model is still training or ready. "
-            "Use when train_generator was started and you need to verify completion before sampling. "
-            "Args: generator_id."
-        ),
-        "func": check_generator_status
+        "func": generate_synthetic_data
     },
 
     # ─────────────────────────────────────────────────────────────────────────

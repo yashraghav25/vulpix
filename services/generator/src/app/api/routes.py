@@ -1,12 +1,11 @@
-"""FastAPI routes for Generator Service - Synced with Orchestrator"""
-from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks
-from ..models.schemas import (
-    TrainRequest, TrainResponse,
-    SampleRequest, SampleResponse,
-    GeneratorStatusRequest, GeneratorStatusResponse
-)
+"""FastAPI routes for Generator Service - Unified Generate Endpoint"""
+import logging
+from fastapi import APIRouter, HTTPException, Depends
+from ..models.schemas import GenerateRequest, GenerateResponse
 from ..core.service import GeneratorService
 from ..core.tool_agent import GeneratorToolAgent
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/v1", tags=["generator"])
 
@@ -15,21 +14,43 @@ def get_service():
     return GeneratorService()
 
 
-@router.post("/train", response_model=TrainResponse)
-async def train_generator(
-    request: TrainRequest,
-    background_tasks: BackgroundTasks,
+@router.post("/generate", response_model=GenerateResponse)
+async def generate_synthetic_data(
+    request: GenerateRequest,
     service: GeneratorService = Depends(get_service)
 ):
     """
-    Start a generator training job.
+    Generate synthetic data in one call (train + sample combined).
+    
+    This endpoint trains a generator model on the provided dataset and
+    generates synthetic rows in a single synchronous request.
+    
+    Models available:
+    - CTGAN: Conditional Tabular GAN (default, best for mixed data)
+    - TVAE: Tabular Variational Autoencoder (good for smaller datasets)
+    - TabuDiff: Diffusion model (high quality, slower)
+    - Copula: Gaussian Copula (fast, statistical approach)
+    
+    Auto-downgrades:
+    - CTGAN → TVAE for datasets > 20k rows
+    - TVAE → Copula for datasets > 50k rows
     
     Args via request body:
-    - dataset_url: GCS signed URL to download data
-    - user_id: For tracking
-    - user_specification: Natural language request
+    - dataset_url: GCS signed URL to download real data
+    - user_id: For GCS upload path
+    - user_specification: Natural language - agent infers model type, rows, etc.
+    - model_type: Optional override (ctgan, tvae, copula, tabudiff)
+    - epochs: Optional override (default: 500)
+    - batch_size: Optional override (default: 500)
+    - num_rows: Number of synthetic rows to generate (default: 1000)
     
-    Returns generator_id immediately, training runs in background.
+    Returns:
+    - dataset_id: ID of the generated synthetic dataset
+    - dataset_url: GCS URL for the synthetic dataset
+    - rows_generated: Number of synthetic rows created
+    - model_type: Which model was actually used
+    - summary: Human-readable summary
+    - trace: Execution trace for debugging
     """
     try:
         # Tool agent analyzes dataset and decides hyperparameters
@@ -43,98 +64,33 @@ async def train_generator(
         model_type = request.model_type or decision.get("model_type", "ctgan")
         epochs = request.epochs or decision.get("epochs", 500)
         batch_size = request.batch_size or decision.get("batch_size", 500)
+        num_rows = request.num_rows or decision.get("num_rows", 1000)
 
-        # Start training
-        generator_id = service.start_training(
+        # Execute unified generate (train + sample)
+        result = service.generate(
             dataset_url=request.dataset_url,
             user_id=request.user_id,
             model_type=model_type,
             epochs=epochs,
-            batch_size=batch_size
-        )
-        
-        # Launch background training task
-        background_tasks.add_task(service.train_model, generator_id)
-        
-        return TrainResponse(
-            generator_id=generator_id,
-            status="pending",
-            message=f"Training started with {model_type} ({epochs} epochs)",
-            summary=f"Generator training initiated using {model_type}",
-            trace=[f"Model: {model_type}", f"Epochs: {epochs}", f"Batch: {batch_size}"]
-        )
-        
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@router.post("/sample", response_model=SampleResponse)
-async def sample_generator(
-    request: SampleRequest,
-    service: GeneratorService = Depends(get_service)
-):
-    """
-    Sample from a trained generator.
-    
-    Args via request body:
-    - generator_id: ID of trained generator
-    - user_id: For GCS upload path
-    - user_specification: Natural language (to extract num_rows)
-    
-    Returns dataset_id AND dataset_url for orchestrator to track.
-    """
-    try:
-        # Determine num_rows
-        num_rows = request.num_rows
-        if not num_rows:
-            agent = GeneratorToolAgent()
-            decision = agent.get_decision(
-                f"Extract num_rows from: '{request.user_specification}'. "
-                f"Return JSON: {{\"num_rows\": int}}. Default: 1000."
-            )
-            num_rows = decision.get("num_rows", 1000)
-
-        result = service.sample(
-            generator_id=request.generator_id,
-            user_id=request.user_id,
+            batch_size=batch_size,
             num_rows=num_rows
         )
         
-        return SampleResponse(
+        return GenerateResponse(
             dataset_id=result["dataset_id"],
             dataset_url=result["dataset_url"],
-            rows_generated=result["row_count"],
+            rows_generated=result["rows_generated"],
+            model_type=result["model_type"],
             message=result["message"],
-            summary=result.get("summary", "Sampling completed"),
+            summary=result.get("summary"),
             trace=result.get("trace", [])
         )
         
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        # NOTE: Generator/sample creates NEW data, so there's no "input dataset" to return
-        # Best we can do is return an error with helpful context
-        logger.error(f"Generator sampling failed catastrophically: {e}")
-        # Return 400 instead of 500 to indicate the operation couldn't complete
-        raise HTTPException(
-            status_code=400, 
-            detail=f"Generator sampling failed: {str(e)[:200]}. Please check generator status or retrain."
-        )
-
-
-@router.get("/generators/{generator_id}", response_model=GeneratorStatusResponse)
-async def get_generator_status(
-    generator_id: str,
-    service: GeneratorService = Depends(get_service)
-):
-    """Check training status of a generator"""
-    try:
-        result = service.get_status(generator_id)
-        return GeneratorStatusResponse(**result)
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        logger.error(f"Generate failed: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 @router.get("/health")
