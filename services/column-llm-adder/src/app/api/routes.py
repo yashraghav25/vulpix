@@ -3,6 +3,9 @@ from fastapi import APIRouter, HTTPException, Depends
 from ..models.schemas import AddColumnRequest, AddColumnResponse
 from ..core.service import ColumnLLMService
 from ..core.tool_agent import ColumnLLMToolAgent
+import logging
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/v1", tags=["column-llm"])
 
