@@ -7,14 +7,38 @@ interface ChatInputProps {
   onSend: (message: string, file?: File) => void;
   placeholder?: string;
   disabled?: boolean;
+  message?: string;
+  onMessageChange?: (message: string) => void;
 }
 
 export function ChatInput({
   onSend,
   placeholder = 'Generate a dataset calculating the weather...',
   disabled = false,
+  message = '',
+  onMessageChange
 }: ChatInputProps) {
-  const [message, setMessage] = useState('');
+  // Use controlled state from parent or internal state if not provided (but prefer controlled for this feature)
+  // For simplicity, let's assume if onMessageChange is provided, we use the prop 'message'.
+  // But hooks can't be conditional.
+  // Let's make it fully controlled or uncontrolled with initial value?
+  // User wants parent to set it.
+  
+  const [internalMessage, setInternalMessage] = useState('');
+  
+  // Decide which value to use
+  const isControlled = onMessageChange !== undefined;
+  const displayMessage = isControlled ? message : internalMessage;
+
+  const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+      const val = e.target.value;
+      if (isControlled) {
+          onMessageChange(val);
+      } else {
+          setInternalMessage(val);
+      }
+  };
+
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -26,13 +50,19 @@ export function ChatInput({
 
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, 96)}px`;
-  }, [message]);
+  }, [displayMessage]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if ((!message.trim() && !selectedFile) || disabled) return;
-    onSend(message.trim(), selectedFile || undefined);
-    setMessage('');
+    if ((!displayMessage.trim() && !selectedFile) || disabled) return;
+    onSend(displayMessage.trim(), selectedFile || undefined);
+    
+    if (isControlled) {
+        onMessageChange('');
+    } else {
+        setInternalMessage('');
+    }
+    
     setSelectedFile(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
@@ -96,8 +126,8 @@ export function ChatInput({
           <div className="flex items-start gap-3">
             <textarea
               ref={textareaRef}
-              value={message}
-              onChange={(e) => setMessage(e.target.value)}
+              value={displayMessage}
+              onChange={handleChange}
               onKeyDown={handleKeyDown}
               placeholder={placeholder}
               rows={1}
@@ -108,7 +138,7 @@ export function ChatInput({
             {/* Send Button */}
             <button
               type="submit"
-              disabled={(!message.trim() && !selectedFile) || disabled}
+              disabled={(!displayMessage.trim() && !selectedFile) || disabled}
               className="flex h-10 w-10 items-center justify-center rounded-full text-neutral-700 hover:bg-neutral-100 disabled:opacity-40"
               aria-label="Send"
             >

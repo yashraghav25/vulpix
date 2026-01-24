@@ -30,6 +30,7 @@ export default function HomePage() {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [datasets, setDatasets] = useState<Dataset[]>([]);
   const [artifacts, setArtifacts] = useState<Artifact[]>([]); // New State
+  const [inputMessage, setInputMessage] = useState('');
 
   // Fetch threads and datasets for the sidebar
   useEffect(() => {
@@ -158,7 +159,7 @@ function getRemainingTime(resetTimeStr: string) {
   };
 
   const handleSelectPrompt = (prompt: string) => {
-    handleSendMessage(prompt);
+    setInputMessage(prompt);
   };
 
   const handleSelectConversation = (id: string) => {
@@ -207,6 +208,8 @@ function getRemainingTime(resetTimeStr: string) {
               <ChatInput
                 onSend={handleSendMessage}
                 placeholder="Generate a dataset calculating the weather..."
+                message={inputMessage}
+                onMessageChange={setInputMessage}
               />
             </div>
 
