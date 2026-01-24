@@ -196,7 +196,7 @@ function getRemainingTime(resetTimeStr: string) {
             {/* Hero Text */}
             <div className="text-center mb-12">
               <h1 className="text-7xl font-bold text-neutral-900 mb-4 font-heading">
-                Vulpix
+                Vulpix &beta;
               </h1>
               <p className="text-xl text-neutral-600 font-body">
                 Do whatever you want to with data.
