@@ -57,6 +57,17 @@ router.post('/chat/stream', async (req, res) => {
 
     // 1. Save User Message
     if (thread_id && input) {
+        // Enforce Daily Limit (Strict)
+        const { count, oldestInWindow } = await chatController.db.getDailyChatCount(user_id || 'anonymous');
+        if (count >= 10) {
+            const resetTime = new Date(oldestInWindow.getTime() + 24 * 60 * 60 * 1000);
+            return res.status(429).json({ 
+                error: 'Daily limit reached', 
+                message: 'You have reached the daily limit. Please try again later.',
+                resetTime: resetTime.toISOString()
+            });
+        }
+
         try {
             await chatController.db.saveMessage(thread_id, 'user', input, 'text', { datasetUrl: dataset_url });
             

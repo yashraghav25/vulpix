@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Syne, Manrope } from "next/font/google";
 import "./globals.css";
 import { AuthProvider } from "../auth/AuthProvider";
+import { Toaster } from 'sonner';
 
 const syne = Syne({
   variable: "--font-syne",
@@ -36,6 +37,7 @@ export default function RootLayout({
         <AuthProvider>
           {children}
         </AuthProvider>
+        <Toaster position="top-center" richColors />
       </body>
     </html>
   );

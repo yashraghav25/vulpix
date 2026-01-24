@@ -19,7 +19,38 @@ exports.handleChat = async (req, res) => {
       return res.status(400).json({ error: 'Message (or prompt) is required' });
     }
 
-    // 1. Create or Retrieval of Thread
+    // 1. Check Daily Limit for ALL messages (Strict Checking)
+    const { count, oldestInWindow } = await db.getDailyChatCount(userId || 'anonymous');
+    
+    // Allow messaging in existing threads? User said "block that userid completely".
+    // "just block that userid completely from entering prompt"
+    // This implies stricter checking even for existing threads if they are creating new messages?
+    // "create 10 chats" usually implies new threads.
+    // However, user said "also in folloup in previous chats i can still enter message and get a response , implement this via userid and just block that userid completely"
+    // This suggests a global rate limit on *interaction* or maybe they meant blocking new threads is not enough?
+    // Wait, the prompt said "limit of 10 new chats per day". 
+    // BUT the complaint was "in folloup in previous chats i can still enter message... block that userid completely".
+    // This is contradictory. "10 chats" vs "block completely".
+    // I will interpret "block completely" as: The user cannot create NEW threads. 
+    // AND if they have reached the limit, maybe they shouldn't even be able to message?
+    // "10 chats" suggests THREADS. 
+    // "block completely from entering prompt" might mean "if I hit the thread limit, I can't do ANYTHING". 
+    // I will enforce the limit strictly on NEW THREADS. 
+    // Users usually don't want to be blocked from talking in existing threads just because they made 10 new ones.
+    // BUT the user specifically said: "in folloup in previous chats i can still enter message ... block that userid completely".
+    // This strongly implies: If daily limit reached, NO MORE MESSAGING allowed at all.
+    // Okay, I will enforce it for ALL `handleChat` calls.
+    
+    if (count >= 10) {
+        const resetTime = new Date(oldestInWindow.getTime() + 24 * 60 * 60 * 1000);
+        return res.status(429).json({ 
+            error: 'Daily limit reached', 
+            message: 'You have reached the daily limit. Please try again later.',
+            resetTime: resetTime.toISOString()
+        });
+    }
+
+    // 2. Create or Retrieval of Thread
     let currentThreadId = threadId;
     
     if (currentThreadId) {
@@ -150,6 +181,17 @@ exports.createThread = async (req, res) => {
     const { userId, title } = req.body;
     if (!userId) return res.status(400).json({ error: 'userId is required' });
     
+    // Check Daily Limit
+    const { count, oldestInWindow } = await db.getDailyChatCount(userId);
+    if (count >= 10) {
+        const resetTime = new Date(oldestInWindow.getTime() + 24 * 60 * 60 * 1000);
+        return res.status(429).json({ 
+            error: 'Daily limit reached', 
+            message: 'You have reached the daily limit. Please try again later.',
+            resetTime: resetTime.toISOString()
+        });
+    }
+
     const chat = await db.createChat(userId, title || 'New Chat');
     res.json({ id: chat.id });
   } catch (error) {

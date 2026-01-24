@@ -9,6 +9,21 @@ import { PromptSuggestions } from '@/components/chat/PromptSuggestions';
 import { Conversation, Dataset, Artifact } from '@/lib/types';
 import { chatService } from '@/lib/chatService';
 import { auth } from '@/firebase/firebaseClient';
+import { toast } from 'sonner';
+
+function getRemainingTime(resetTimeStr: string) {
+  const reset = new Date(resetTimeStr);
+  const now = new Date();
+  const diffMs = reset.getTime() - now.getTime();
+  
+  if (diffMs <= 0) return "soon";
+  
+  const hours = Math.floor(diffMs / (1000 * 60 * 60));
+  const minutes = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
+  
+  if (hours > 0) return `${hours}h ${minutes}m`;
+  return `${minutes}m`;
+}
 
 export default function HomePage() {
   const router = useRouter();
@@ -107,9 +122,38 @@ export default function HomePage() {
         
         router.push(`/chat?${params.toString()}`);
         
-    } catch (error) {
+
+
+// ... (imports)
+
+// Helper for formatting time remaining
+function getRemainingTime(resetTimeStr: string) {
+    const reset = new Date(resetTimeStr);
+    const now = new Date();
+    const diffMs = reset.getTime() - now.getTime();
+    
+    if (diffMs <= 0) return "soon";
+    
+    const hours = Math.floor(diffMs / (1000 * 60 * 60));
+    const minutes = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
+    
+    if (hours > 0) return `${hours}h ${minutes}m`;
+    return `${minutes}m`;
+}
+
+// ... inside handleSendMessage catch block ...
+    } catch (error: any) {
       console.error("Failed to start chat:", error);
-      alert("Failed to start conversation. Please try again.");
+      
+      if (error.status === 429 && error.data?.resetTime) {
+          const timeLeft = getRemainingTime(error.data.resetTime);
+          toast.error(`Daily limit reached`, {
+              description: `You have reached your daily chat limit. Please come back in ${timeLeft}.`,
+              duration: 5000,
+          });
+      } else {
+          toast.error("Failed to start conversation. Please try again.");
+      }
     }
   };
 

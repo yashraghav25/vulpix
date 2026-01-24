@@ -63,6 +63,9 @@ export function LiveSteps({ isActive, requestPayload, onComplete, onError }: Liv
             });
 
             if (!response.ok) {
+                if (response.status === 429) {
+                    throw new Error("Daily limit reached. Please try again later.");
+                }
                 throw new Error(`HTTP error! status: ${response.status}`);
             }
 

@@ -10,6 +10,22 @@ import { LiveSteps } from '@/components/chat/LiveSteps';
 import { Conversation, Dataset, Artifact, Message } from '@/lib/types';
 import { chatService } from '@/lib/chatService';
 import { auth } from '@/firebase/firebaseClient';
+import { toast } from 'sonner';
+
+// Helper for formatting time remaining
+function getRemainingTime(resetTimeStr: string) {
+    const reset = new Date(resetTimeStr);
+    const now = new Date();
+    const diffMs = reset.getTime() - now.getTime();
+    
+    if (diffMs <= 0) return "soon";
+    
+    const hours = Math.floor(diffMs / (1000 * 60 * 60));
+    const minutes = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
+    
+    if (hours > 0) return `${hours}h ${minutes}m`;
+    return `${minutes}m`;
+}
 
 export default function ChatPage() {
   const router = useRouter();
@@ -261,11 +277,19 @@ export default function ChatPage() {
             };
         });
 
-      } catch (error) {
+
+
+// ... inside component ...
+
+      } catch (error: any) {
         console.error('File upload failed:', error);
-        // ... Error handling same as before ...
+        
+        // Error handling for Upload (doesn't trigger chat limit but good to toast)
+        toast.error("File upload failed", { description: error.message });
+
         // Update message with error status
         setCurrentConversation(prev => {
+            // ... (keep existing cleanup logic)
             if (!prev) return null;
             return {
                 ...prev,
@@ -296,7 +320,18 @@ export default function ChatPage() {
       prompt: content,
       datasetUrl: datasetUrl,
     });
+    
+    // Note: Streaming errors are handled in handleStreamError via component.
+    // However, if we move the POST request logic here from LiveSteps or catch it early...
+    // Currently LiveSteps handles the streaming POST. We need it to handle 429 on init.
+    // LiveSteps component logic might need to bubble up 429.
+    // Or we can pre-check? No, we don't want duplicate calls.
+    // We should probably rely on LiveSteps onError.
   };
+
+  // Update handleStreamError to handle 429 logic? 
+  // LiveSteps basically receives the stream. If the initial fetch fails with 429, it should treat it as error.
+
 
   // Handle streaming completion
   const handleStreamComplete = useCallback((response: {
@@ -366,6 +401,18 @@ export default function ChatPage() {
     setIsStreaming(false);
     setStreamingRequest(null);
     setIsLoading(false);
+
+    if (error.includes('limit') || error.includes('429')) {
+         toast.error("Daily limit reached", {
+             description: "You have reached your daily limit. Please come back later.",
+             duration: 5000
+         });
+         // Don't add an error message bubble if it's just a rate limit? 
+         // Or maybe we do want to show it in chat too. 
+         // Let's show it in chat as well for persistence.
+    } else {
+        toast.error("An error occurred", { description: error });
+    }
 
     const errorMessage: Message = {
       id: 'error-' + Date.now(),

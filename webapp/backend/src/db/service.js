@@ -100,6 +100,19 @@ const db = {
         ...a,
         metadata: typeof a.metadata === 'string' ? JSON.parse(a.metadata) : a.metadata
     }));
+  },
+
+  getDailyChatCount: async (userId) => {
+    const result = await knex('chats')
+      .where({ user_id: userId })
+      .andWhereRaw("created_at > NOW() - INTERVAL '24 HOURS'")
+      .select(knex.raw('count(id) as count'), knex.raw('min(created_at) as oldest_in_window'))
+      .first();
+    
+    return {
+        count: parseInt(result.count || 0, 10),
+        oldestInWindow: result.oldest_in_window ? new Date(result.oldest_in_window) : null
+    };
   }
 };
 
