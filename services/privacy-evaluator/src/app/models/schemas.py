@@ -1,6 +1,6 @@
 """Pydantic schemas for Privacy Evaluator - Synced with Orchestrator"""
 from pydantic import BaseModel
-from typing import Dict, Any
+from typing import Dict, Any, Optional, List
 
 
 class PrivacyEvalRequest(BaseModel):
@@ -22,5 +22,5 @@ class PrivacyEvalResponse(BaseModel):
     metrics: Dict[str, Any]  # Detailed privacy metrics
     message: str
     summary: Optional[str] = None  # LLM-generated summary (future-proofing)
-    trace: Optional[list] = []  # Execution trace for debugging
+    trace: Optional[List[str]] = []  # Execution trace for debugging
 

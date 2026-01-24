@@ -193,11 +193,14 @@ def get_dataset_preview(datasets: Dict[str, 'DatasetInfo'], max_rows: int = 20) 
             
             # Fetch data from URL
             try:
+                # Sanitize URL: handle common "generated URL ends with dot" issue
+                url = url.strip().rstrip('.')
+                
                 response = requests.get(url, timeout=30)
                 response.raise_for_status()
                 content = response.content
             except requests.RequestException as e:
-                logger.warning(f"Failed to fetch dataset '{key}' from URL: {e}")
+                logger.warning(f"Failed to fetch dataset '{key}' from URL: {url} | Error: {e}")
                 previews.append(f"### {name}\nCould not fetch data (network error).")
                 continue
             

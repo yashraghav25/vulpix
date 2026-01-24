@@ -82,6 +82,7 @@ services:
     build: { context: ., dockerfile: services/balancing/Dockerfile }
     environment:
       - DATA_SERVICE_URL=http://data-service:8009/v1
+      - GENUITY_LICENSE_KEY=${GENUITY_LICENSE_KEY}
     ports: ["8005:8005"]
     depends_on: [data-service]
 
