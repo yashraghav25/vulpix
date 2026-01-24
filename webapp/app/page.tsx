@@ -71,7 +71,7 @@ export default function HomePage() {
     router.push('/chat');
   };
 
-  const handleSendMessage = async (message: string) => {
+  const handleSendMessage = async (message: string, file?: File) => {
     // 1. Check auth
     const user = auth.currentUser;
     if (!user) {
@@ -79,22 +79,34 @@ export default function HomePage() {
       return;
     }
 
-    // 3. Send to Backend (Create Thread + Save Prompt + Get Response)
-    // We show a loading cursor or state here if needed, but for now blocking is fine to ensure preservation
-    try {
-      // Optimistic UI update can happen here if we had local state, but we are redirecting
-      const response = await chatService.sendMessage({
-        userId: user.uid,
-        prompt: message
-      });
-      
-      // 4. Redirect to Chat Page
-      // The chat page will fetch the history we just created
-      if (response && response.threadId) {
-        router.push(`/chat?id=${response.threadId}`);
-      } else {
-        throw new Error("No thread ID returned from backend");
+    let datasetUrl: string | undefined;
+
+    // 2. Upload file if present
+    if (file) {
+      try {
+        const uploadResult = await chatService.uploadFile(file, user.uid);
+        datasetUrl = uploadResult.url;
+      } catch (error) {
+        console.error('File upload failed:', error);
+        alert(`Failed to upload file: ${error instanceof Error ? error.message : 'Unknown error'}`);
+        return;
       }
+    }
+
+
+
+    try {
+        // 3. Create Thread (Fast)
+        const thread = await chatService.createThread(user.uid, message.substring(0, 30));
+        
+        // 4. Redirect with params for ChatPage to pick up
+        const params = new URLSearchParams();
+        params.set('id', thread.id);
+        params.set('initialPrompt', message);
+        if (datasetUrl) params.set('datasetUrl', datasetUrl);
+        
+        router.push(`/chat?${params.toString()}`);
+        
     } catch (error) {
       console.error("Failed to start chat:", error);
       alert("Failed to start conversation. Please try again.");

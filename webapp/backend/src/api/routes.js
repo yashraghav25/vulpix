@@ -43,6 +43,7 @@ router.post('/upload', upload.single('file'), async (req, res) => {
 
 // Chat routes
 router.post('/chat', chatController.handleChat);
+router.post('/threads', chatController.createThread); // New lightweight thread creation
 router.get('/history/:threadId', chatController.getHistory);
 router.get('/threads/:userId', chatController.getThreads);
 router.get('/datasets/:userId', chatController.getDatasets);

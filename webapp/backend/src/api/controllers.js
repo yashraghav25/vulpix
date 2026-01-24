@@ -52,6 +52,7 @@ exports.handleChat = async (req, res) => {
       input: userMessage,
       thread_id: currentThreadId,
       user_id: userId,
+      dataset_url: datasetUrl // Pass the dataset URL to orchestrator
     });
 
     const orchestratorData = response.data;
@@ -141,5 +142,18 @@ exports.listArtifacts = async (req, res) => {
   } catch (error) {
     console.error('List Artifacts Error:', error.message);
     res.status(500).json({ error: 'Failed to fetch artifacts' });
+  }
+};
+
+exports.createThread = async (req, res) => {
+  try {
+    const { userId, title } = req.body;
+    if (!userId) return res.status(400).json({ error: 'userId is required' });
+    
+    const chat = await db.createChat(userId, title || 'New Chat');
+    res.json({ id: chat.id });
+  } catch (error) {
+    console.error('Create Thread Error:', error.message);
+    res.status(500).json({ error: 'Failed to create thread' });
   }
 };

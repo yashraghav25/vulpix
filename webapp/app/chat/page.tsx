@@ -155,47 +155,138 @@ export default function ChatPage() {
     router.push('/');
   };
 
-  const handleSendMessage = async (content: string, file?: File) => {
+  // Auto-send if initialPrompt is present
+  const hasAutoSent = useRef(false);
+
+  useEffect(() => {
+    const user = auth.currentUser;
+    const initialPrompt = searchParams.get('initialPrompt');
+    const initialDatasetUrl = searchParams.get('datasetUrl');
+    
+    // Only auto-send if:
+    // 1. We have an ID
+    // 2. We have a prompt
+    // 3. We haven't sent yet
+    // 4. User is authenticated
+    // 5. Conversation state is initialized (so handleSendMessage doesn't bail)
+    if (conversationId && initialPrompt && !hasAutoSent.current && user && currentConversation) {
+        console.log('Auto-sending initial prompt:', initialPrompt);
+        hasAutoSent.current = true;
+        // Small timeout to ensure state is stable?
+        setTimeout(() => {
+            handleSendMessage(initialPrompt, undefined, initialDatasetUrl || undefined);
+        }, 0);
+    }
+  }, [conversationId, searchParams, auth.currentUser, currentConversation]);
+
+  const handleSendMessage = async (content: string, file?: File, datasetUrlOverride?: string) => {
     if (!currentConversation || !conversationId) return;
     const user = auth.currentUser;
     if (!user) return;
 
-    let datasetUrl: string | undefined;
-
-    // Upload file to GCS if provided
+    // 1. Create Optimistic Message
+    const tempMessageId = Date.now().toString();
+    const optimisticDatasetId = 'optimistic-' + tempMessageId;
+    
+    let datasetUrl = datasetUrlOverride;
+    
+    // Determine dataset display state
+    let datasetsDisplay: Dataset[] | undefined = undefined;
+    
     if (file) {
+        datasetsDisplay = [{
+            id: optimisticDatasetId,
+            name: file.name,
+            url: '', 
+            description: 'Uploading...',
+            status: 'uploading'
+        }];
+    } else if (datasetUrl) {
+         // If we have a URL but no file (e.g. from Home Page redirect)
+         // We consider it "uploaded" already (or at least valid)
+         datasetsDisplay = [{
+            id: optimisticDatasetId,
+            name: 'Uploaded Dataset',
+            url: datasetUrl, 
+            description: 'Uploaded dataset',
+            status: 'completed'
+        }];
+    }
+
+    const userMessage: Message = {
+      id: tempMessageId,
+      role: 'user',
+      content,
+      timestamp: new Date(),
+      datasets: datasetsDisplay
+    };
+
+    // Update UI immediately
+    setCurrentConversation(prev => {
+        if (!prev) return null;
+        return {
+            ...prev,
+            messages: [...prev.messages, userMessage],
+            updatedAt: new Date()
+        };
+    });
+
+    // 2. Upload file if provided (skip if we have override)
+    if (file && !datasetUrl) {
       console.log('Uploading file to GCS:', file.name);
       try {
         const uploadResult = await chatService.uploadFile(file, user.uid);
         datasetUrl = uploadResult.url;
         console.log('File uploaded successfully:', datasetUrl);
+
+        // Update message with success status
+        setCurrentConversation(prev => {
+            if (!prev) return null;
+            return {
+                ...prev,
+                messages: prev.messages.map(msg => {
+                    if (msg.id === tempMessageId && msg.datasets) {
+                        return {
+                            ...msg,
+                            datasets: msg.datasets.map(ds => ds.id === optimisticDatasetId ? {
+                                ...ds,
+                                url: datasetUrl!,
+                                description: 'Uploaded dataset',
+                                status: 'completed'
+                            } : ds)
+                        };
+                    }
+                    return msg;
+                })
+            };
+        });
+
       } catch (error) {
         console.error('File upload failed:', error);
-        alert(`Failed to upload file: ${error instanceof Error ? error.message : 'Unknown error'}`);
-        setIsLoading(false);
-        return;
+        // ... Error handling same as before ...
+        // Update message with error status
+        setCurrentConversation(prev => {
+            if (!prev) return null;
+            return {
+                ...prev,
+                messages: prev.messages.map(msg => {
+                    if (msg.id === tempMessageId && msg.datasets) {
+                        return {
+                            ...msg,
+                            datasets: msg.datasets.map(ds => ds.id === optimisticDatasetId ? {
+                                ...ds,
+                                status: 'error',
+                                description: 'Upload failed'
+                            } : ds)
+                        };
+                    }
+                    return msg;
+                })
+            };
+        });
+        return; 
       }
     }
-
-    // Add user message to UI immediately
-    const userMessage: Message = {
-      id: Date.now().toString(),
-      role: 'user',
-      content,
-      timestamp: new Date(),
-      datasets: file ? [{
-        id: 'uploaded-' + Date.now(),
-        name: file.name,
-        url: datasetUrl!,
-        description: 'Uploaded dataset'
-      }] : undefined
-    };
-
-    setCurrentConversation({
-      ...currentConversation,
-      messages: [...currentConversation.messages, userMessage],
-      updatedAt: new Date(),
-    });
 
     setIsLoading(true);
     setIsStreaming(true);

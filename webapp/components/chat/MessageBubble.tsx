@@ -39,17 +39,31 @@ export function MessageBubble({ message, isLoading = false }: MessageBubbleProps
                 key={dataset.id}
                 className="flex items-center gap-2 px-3 py-2 bg-violet-100 border border-violet-200 rounded-lg"
               >
-                <Paperclip size={16} className="text-violet-600" />
-                <span className="text-sm text-violet-900 flex-1 truncate">{dataset.name}</span>
-                <a
-                  href={dataset.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-violet-600 hover:text-violet-800"
-                  title="View dataset"
-                >
-                  <ExternalLink size={14} />
-                </a>
+                {dataset.status === 'uploading' ? (
+                   <div className="w-4 h-4 border-2 border-violet-600 border-t-transparent rounded-full animate-spin" />
+                ) : dataset.status === 'error' ? (
+                   <ExternalLink size={16} className="text-red-500" />
+                ) : (
+                   <Paperclip size={16} className="text-violet-600" />
+                )}
+                
+                <span className="text-sm text-violet-900 flex-1 truncate">
+                    {dataset.name} 
+                    {dataset.status === 'uploading' && ' (Uploading...)'}
+                    {dataset.status === 'error' && ' (Upload Failed)'}
+                </span>
+                
+                {dataset.status !== 'uploading' && dataset.status !== 'error' && (
+                    <a
+                      href={dataset.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-violet-600 hover:text-violet-800"
+                      title="View dataset"
+                    >
+                      <ExternalLink size={14} />
+                    </a>
+                )}
               </div>
             ))}
           </div>
