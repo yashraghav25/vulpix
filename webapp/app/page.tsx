@@ -1,43 +1,104 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { Sidebar } from '@/components/sidebar/Sidebar';
 import { Header } from '@/components/header/Header';
 import { ChatInput } from '@/components/chat/ChatInput';
 import { PromptSuggestions } from '@/components/chat/PromptSuggestions';
-import { Conversation, Dataset } from '@/lib/types';
+import { Conversation, Dataset, Artifact } from '@/lib/types';
+import { chatService } from '@/lib/chatService';
+import { auth } from '@/firebase/firebaseClient';
 
 export default function HomePage() {
   const router = useRouter();
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [datasets, setDatasets] = useState<Dataset[]>([]);
+  const [artifacts, setArtifacts] = useState<Artifact[]>([]); // New State
+
+  // Fetch threads and datasets for the sidebar
+  useEffect(() => {
+    const fetchSidebarData = async () => {
+      const user = auth.currentUser;
+      if (user) {
+        try {
+          const [threadsData, datasetsData, artifactsData] = await Promise.all([
+            chatService.listThreads(user.uid),
+            chatService.listDatasets(user.uid),
+            chatService.listArtifacts(user.uid)
+          ]);
+
+          setConversations(threadsData.map((t: any) => ({
+            id: t.id,
+            title: t.title,
+            messages: [],
+            updatedAt: new Date(t.updatedAt)
+          })));
+
+          setDatasets(datasetsData.map((d: any) => ({
+            id: d.id,
+            name: d.name,
+            url: d.url || '',
+            rows: d.rows,
+            type: d.type,
+            description: d.description
+          })));
+
+          setArtifacts(artifactsData.map((a: any) => ({
+             id: a.id,
+             type: a.type,
+             name: a.name,
+             url: a.url,
+             content: a.content // if available
+          })));
+
+        } catch (error) {
+          console.error("Failed to fetch sidebar data:", error);
+        }
+      }
+    };
+
+    // Listen for auth state changes if needed, or just run once? 
+    // auth.currentUser implies we might wait for auth.
+    // Better to use an onAuthStateChanged listener or just retry. 
+    // For now simple call if user is present, or maybe useAuth hook if available? 
+    // HomePage doesn't use useAuth hook yet.
+    fetchSidebarData();
+  }, []); // Should dep on user if we had it from a hook
 
   const handleNewChat = () => {
     // Navigate to a new chat (will be implemented in chat page)
     router.push('/chat');
   };
 
-  const handleSendMessage = (message: string) => {
-    // Create a new conversation and navigate to chat
-    const newConversation: Conversation = {
-      id: Date.now().toString(),
-      title: message.slice(0, 50) + (message.length > 50 ? '...' : ''),
-      messages: [
-        {
-          id: '1',
-          role: 'user',
-          content: message,
-          timestamp: new Date(),
-        },
-      ],
-      updatedAt: new Date(),
-    };
+  const handleSendMessage = async (message: string) => {
+    // 1. Check auth
+    const user = auth.currentUser;
+    if (!user) {
+      alert("Please sign in to chat.");
+      return;
+    }
 
-    setConversations([newConversation, ...conversations]);
-    
-    // Navigate to chat with the conversation ID
-    router.push(`/chat?id=${newConversation.id}`);
+    // 3. Send to Backend (Create Thread + Save Prompt + Get Response)
+    // We show a loading cursor or state here if needed, but for now blocking is fine to ensure preservation
+    try {
+      // Optimistic UI update can happen here if we had local state, but we are redirecting
+      const response = await chatService.sendMessage({
+        userId: user.uid,
+        prompt: message
+      });
+      
+      // 4. Redirect to Chat Page
+      // The chat page will fetch the history we just created
+      if (response && response.threadId) {
+        router.push(`/chat?id=${response.threadId}`);
+      } else {
+        throw new Error("No thread ID returned from backend");
+      }
+    } catch (error) {
+      console.error("Failed to start chat:", error);
+      alert("Failed to start conversation. Please try again.");
+    }
   };
 
   const handleSelectPrompt = (prompt: string) => {
@@ -54,6 +115,7 @@ export default function HomePage() {
       <Sidebar
         conversations={conversations}
         datasets={datasets}
+        artifacts={artifacts}
         onNewChat={handleNewChat}
         onSelectConversation={handleSelectConversation}
       />

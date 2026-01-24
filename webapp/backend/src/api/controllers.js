@@ -1,182 +1,145 @@
-const db = require('../db');
-const orchestrator = require('../clients/orchestrator');
-const { v4: uuidv4 } = require('uuid');
+const axios = require('axios');
+const db = require('../db/service');
+exports.db = db;
 
+const ORCHESTRATOR_URL = process.env.ORCHESTRATOR_URL || 'http://orchestrator:8000';
 
+exports.validateAuth = (req, res) => {
+  // Simple mock auth validation for now
+  res.json({ valid: true, user: { id: 'test-user', name: 'Test User' } });
+};
 
-const chatController = {
-  validateAuth: async (req, res) => {
-    const { uid, email } = req.body;
-    const authHeader = req.headers.authorization;
+exports.handleChat = async (req, res) => {
+  try {
+    // Frontend sends 'prompt', but we used 'message'. Allow both.
+    const { message, prompt, userId, threadId, datasetUrl } = req.body;
+    const userMessage = message || prompt;
 
-    // Check if authorization header exists
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      return res.status(401).json({ error: 'No authorization token provided' });
+    if (!userMessage) {
+      return res.status(400).json({ error: 'Message (or prompt) is required' });
     }
 
-    // For now, we'll accept any Firebase-authenticated user
-    if (!uid || !email) {
-      return res.status(400).json({ error: 'Missing uid or email' });
-    }
-
-    try {
-      // Ensure user exists in database
-      await db('users')
-        .insert({ id: uid, email })
-        .onConflict('id')
-        .merge(['email']);
-
-      res.status(200).json({ 
-        authorized: true, 
-        user: { uid, email } 
-      });
-    } catch (error) {
-      console.error('Auth validation error:', error);
-      res.status(500).json({ error: 'Failed to validate user' });
-    }
-  },
-
-  handleChat: async (req, res) => {
-    const { userId, threadId, prompt, datasetUrl } = req.body;
-
-    if (!userId || !threadId || !prompt) {
-      return res.status(400).json({ error: 'Missing required fields: userId, threadId, or prompt' });
-    }
-
-    try {
-      // 1. Ensure user exists
-      await db('users').insert({ id: userId, email: req.body.email || 'user@example.com' }).onConflict('id').ignore();
-
-      // 2. Ensure thread exists or update it
-      await db('threads').insert({ 
-        id: threadId, 
-        userId, 
-        title: prompt.substring(0, 50),
-        initialDatasetUrl: datasetUrl || null
-      }).onConflict('id').merge(['updatedAt']);
-
-      // 3. Save user message
-      const userMessageId = uuidv4();
-      await db('messages').insert({
-        id: userMessageId,
-        threadId,
-        role: 'user',
-        content: prompt
-      });
-
-      // 4. Call Orchestrator
-      // Real GCS URLs are universally accessible, no need to rewrite for internal network
-      const agentResponse = await orchestrator.chat({ userId, threadId, prompt, datasetUrl });
-
-      // 5. Save assistant message
-      const assistantMessageId = uuidv4();
-      await db('messages').insert({
-        id: assistantMessageId,
-        threadId,
-        role: 'assistant',
-        content: agentResponse.response
-      });
-
-      // 6. Save artifacts and datasets if any
-      const itemsToInsert = [];
-
-      if (agentResponse.artifacts) {
-        Object.values(agentResponse.artifacts).forEach(art => {
-          itemsToInsert.push({
-            id: art.id,
-            threadId,
-            name: art.name,
-            type: art.type || 'artifact',
-            url: art.url,
-            description: art.description || '',
-            metadata: art.metadata ? JSON.stringify(art.metadata) : null,
-            row_count: art.row_count || null,
-            column_count: art.column_count || null,
-            source_tool: art.source_tool || null
-          });
-        });
+    // 1. Create or Retrieval of Thread
+    let currentThreadId = threadId;
+    
+    if (currentThreadId) {
+      const existingChat = await db.getChat(currentThreadId);
+      if (!existingChat) {
+        console.warn(`Thread ${currentThreadId} not found. Creating new thread.`);
+        currentThreadId = null;
       }
+    }
 
-      if (agentResponse.datasets) {
-        Object.values(agentResponse.datasets).forEach(ds => {
-          itemsToInsert.push({
-            id: ds.id,
-            threadId,
-            name: ds.name,
-            type: 'dataset',
-            url: ds.url,
-            description: ds.description || '',
-            metadata: ds.metadata ? JSON.stringify(ds.metadata) : null, // Datasets might also have metadata
-            row_count: ds.row_count || null,
-            column_count: ds.column_count || null,
-            source_tool: ds.source_tool || null
-          });
-        });
+    if (!currentThreadId) {
+      const chat = await db.createChat(userId || 'anonymous', userMessage.substring(0, 50));
+      currentThreadId = chat.id;
+    }
+
+    // 2. Save User Message
+    await db.saveMessage(currentThreadId, 'user', userMessage, 'text', { datasetUrl });
+
+    // 2.5 Save Uploaded Dataset as Artifact if present
+    if (datasetUrl) {
+        // We don't have the filename handy here unless passed, allow simple default
+        const name = 'Uploaded Dataset'; 
+        await db.saveArtifact(currentThreadId, 'uploaded_dataset', name, datasetUrl, { source: 'user_upload' });
+    }
+
+    console.log(`Sending message to orchestrator for thread ${currentThreadId}`);
+
+    // 3. Call Orchestrator
+    const response = await axios.post(`${ORCHESTRATOR_URL}/v1/chat`, {
+      input: userMessage,
+      thread_id: currentThreadId,
+      user_id: userId,
+    });
+
+    const orchestratorData = response.data;
+    const botResponse = orchestratorData.response || "I processed your request.";
+
+    // 4. Save Bot Response
+    const botMsg = await db.saveMessage(currentThreadId, 'assistant', botResponse, 'text', {
+      artifacts: orchestratorData.artifacts,
+      datasets: orchestratorData.datasets,
+      workflow_steps: orchestratorData.workflow_steps
+    });
+
+    // 5. Save Artifacts and Datasets explicitly
+    if (orchestratorData.artifacts) {
+      for (const [key, art] of Object.entries(orchestratorData.artifacts)) {
+        await db.saveArtifact(currentThreadId, art.type || 'file', art.name, art.url, art);
       }
-
-      if (itemsToInsert.length > 0) {
-        await db('artifacts').insert(itemsToInsert).onConflict('id').merge();
-      }
-
-      // 7. Return clean response
-      res.json({
-        content: agentResponse.response,
-        threadId,
-        datasets: agentResponse.datasets,
-        artifacts: agentResponse.artifacts,
-        workflow_steps: agentResponse.workflow_steps
-      });
-
-    } catch (error) {
-      console.error('Chat API Error:', error);
-      res.status(500).json({ error: 'Internal server error during chat processing' });
     }
-  },
-
-  getHistory: async (req, res) => {
-    const { threadId } = req.params;
-    try {
-      const messages = await db('messages')
-        .where({ threadId })
-        .orderBy('timestamp', 'asc');
-      
-      const artifacts = await db('artifacts')
-        .where({ threadId });
-
-      res.json({ messages, artifacts });
-    } catch (error) {
-      console.error('History API Error:', error);
-      res.status(500).json({ error: 'Failed to fetch thread history' });
+    
+    if (orchestratorData.datasets) {
+        for (const [key, ds] of Object.entries(orchestratorData.datasets)) {
+            // Save as type 'dataset'
+            await db.saveArtifact(currentThreadId, 'dataset', ds.name || key, ds.url, ds);
+        }
     }
-  },
 
-  getThreads: async (req, res) => {
-    const { userId } = req.params;
-    try {
-      const threads = await db('threads')
-        .where({ userId })
-        .orderBy('updatedAt', 'desc');
-      res.json(threads);
-    } catch (error) {
-      console.error('Threads API Error:', error);
-      res.status(500).json({ error: 'Failed to fetch user threads' });
-    }
-  },
+    res.json({
+      response: botResponse,
+      threadId: currentThreadId,
+      artifacts: orchestratorData.artifacts,
+      datasets: orchestratorData.datasets,
+      workflow_steps: orchestratorData.workflow_steps
+    });
 
-  getDatasets: async (req, res) => {
-    const { userId } = req.params;
-    try {
-      const datasets = await db('artifacts')
-        .join('threads', 'artifacts.threadId', '=', 'threads.id')
-        .where('threads.userId', userId)
-        .andWhere('artifacts.type', 'dataset')
-        .select('artifacts.*');
-      res.json(datasets);
-    } catch (error) {
-      console.error('Datasets API Error:', error);
-      res.status(500).json({ error: 'Failed to fetch user datasets' });
-    }
+  } catch (error) {
+    console.error('Chat Error:', error.message);
+    res.status(500).json({ 
+      error: 'Failed to process chat request',
+      details: error.message
+    });
   }
 };
 
-module.exports = chatController;
+exports.getHistory = async (req, res) => {
+  try {
+    const { threadId } = req.params;
+    const messages = await db.getMessages(threadId);
+    
+    // Also fetch artifacts for this thread
+    const artifacts = await db.getArtifacts(threadId);
+    
+    res.json({ messages, artifacts });
+  } catch (error) {
+    console.error('Get History Error:', error.message);
+    res.status(500).json({ error: 'Failed to fetch history' });
+  }
+};
+
+exports.getThreads = async (req, res) => {
+  try {
+    const { userId } = req.params;
+    const chats = await db.getChats(userId);
+    // Return array directly to match frontend chatService expectation
+    res.json(chats);
+  } catch (error) {
+    console.error('Get Threads Error:', error.message);
+    res.status(500).json({ error: 'Failed to fetch threads' });
+  }
+};
+
+exports.getDatasets = async (req, res) => {
+  try {
+    const { userId } = req.params;
+    const datasets = await db.getUserDatasets(userId);
+    res.json(datasets);
+  } catch (error) {
+    console.error('Get Datasets Error:', error.message);
+    res.status(500).json({ error: 'Failed to fetch datasets' });
+  }
+};
+
+exports.listArtifacts = async (req, res) => {
+  try {
+    const { userId } = req.params;
+    const artifacts = await db.getUserArtifacts(userId);
+    res.json(artifacts);
+  } catch (error) {
+    console.error('List Artifacts Error:', error.message);
+    res.status(500).json({ error: 'Failed to fetch artifacts' });
+  }
+};

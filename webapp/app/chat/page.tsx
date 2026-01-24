@@ -44,12 +44,33 @@ export default function ChatPage() {
         try {
           const history = await chatService.getHistory(conversationId);
 
-          const messages: Message[] = history.messages.map((m: any) => ({
-            id: m.id,
-            role: m.role,
-            content: m.content,
-            timestamp: new Date(m.timestamp)
-          }));
+          const messages: Message[] = history.messages.map((m: any) => {
+             // Extract datasets and artifacts from metadata
+             // The DB service returns metadata as a parsed object
+             const meta = m.metadata || {};
+             let datasets = meta.datasets ? (Array.isArray(meta.datasets) ? meta.datasets : Object.values(meta.datasets)) : undefined;
+
+             // Fallback: If we have a legacy/simple datasetUrl but no datasets array
+             if (!datasets && meta.datasetUrl) {
+                 datasets = [{
+                     id: 'dataset-' + m.id,
+                     name: 'Uploaded Dataset',
+                     url: meta.datasetUrl,
+                     description: 'Uploaded dataset'
+                 }];
+             }
+
+             const artifacts = meta.artifacts ? (Array.isArray(meta.artifacts) ? meta.artifacts : Object.values(meta.artifacts)) : undefined;
+
+             return {
+                id: m.id,
+                role: m.role,
+                content: m.content,
+                timestamp: new Date(m.timestamp),
+                datasets: datasets,
+                artifacts: artifacts
+             };
+          });
 
           const conversation: Conversation = {
             id: conversationId,
@@ -91,9 +112,10 @@ export default function ChatPage() {
       const user = auth.currentUser;
       if (user) {
         try {
-          const [threadsData, datasetsData] = await Promise.all([
+          const [threadsData, datasetsData, artifactsData] = await Promise.all([
             chatService.listThreads(user.uid),
-            chatService.listDatasets(user.uid)
+            chatService.listDatasets(user.uid),
+            chatService.listArtifacts(user.uid)
           ]);
 
           setConversations(threadsData.map((t: any) => ({
@@ -111,6 +133,15 @@ export default function ChatPage() {
             type: d.type,
             description: d.description
           })));
+
+          setArtifacts(artifactsData.map((a: any) => ({
+            id: a.id,
+            type: a.type,
+            name: a.name,
+            url: a.url,
+            content: a.content 
+         })));
+
         } catch (error) {
           console.error("Failed to fetch sidebar data:", error);
         }
