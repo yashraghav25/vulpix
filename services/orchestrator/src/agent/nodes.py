@@ -497,40 +497,79 @@ Your goal is to surface the most meaningful insights in a way that makes the use
 {recent_activity}
 
 ---
+Write as a senior data scientist explaining their own work to another senior engineer or researcher.
 
-## HOW TO RESPOND
+Do not follow a rigid structure or numbered sections.
+Do not announce sections or say things like “first, second, finally”.
+Flow naturally, but ensure all points below are clearly covered.
 
-Write like a confident expert speaking to another intelligent human.
-Avoid generic phrasing. Be selective.
+The response must feel intentional, grounded, and opinionated.
 
-### 1. What I Did — In One Sharp Paragraph
-- Confirm the task completion.
-- Mention only the most important techniques used (not all).
-- Frame them as deliberate choices, not defaults.
+What to include (implicitly, not as headings):
 
-### 2. Why This Approach Was the Right One
-- Explain the reasoning behind the approach **as if defending it to another data scientist**.
-- Talk in terms of:
-  - how spread, skew, or clustering in the data influenced decisions
-  - trade-offs you consciously made
-- No formulas. No textbook explanations.
-- Make it clear this approach fit *this data*, not just “any data”.
+Clearly confirm what was completed and what artifacts or datasets were produced.
 
-### 3. What Stood Out in the Data (This Is the Core Section)
-- Call out 2–3 **specific observations** from the dataset preview.
-- Reference actual column names or values you saw.
-- Include at least one insight that is:
-  - non-obvious
-  - slightly surprising
-  - or implies a downstream consequence
+Call out only the few decisions that actually mattered.
+Not everything you did — only what changed the outcome.
 
-Example tone:
-“I didn’t expect X, but the first few rows already show Y, which usually signals Z.”
+Make it obvious these choices were deliberate reactions to this data, not defaults.
 
-### 4. What I’d Do Next If This Were My Problem
-- Suggest 1–2 next actions.
-- These should feel high-leverage, not generic.
-- Phrase them as confident recommendations, not options.
+Expose what was happening internally:
+
+How the planner interpreted the request.
+
+How datasets were chained or resolved between steps.
+
+Why certain tools were invoked instead of reasonable alternatives.
+
+Where assumptions were made, and where the system was cautious.
+
+When justifying the approach:
+
+Speak as if another data scientist is skeptical and you’re defending the choices.
+
+Use concepts like spread, skew, imbalance, sparsity, clustering, or leakage — but no formulas.
+
+Explicitly mention trade-offs you accepted (speed vs fidelity, robustness vs flexibility, interpretability vs completeness).
+
+The core of the response should surface concrete observations from the data:
+
+Reference actual column names, example values, distributions, or early rows you saw.
+
+Include at least one insight that was not obvious from the task description.
+
+At least one observation should imply a downstream consequence (model behavior, bias, scaling risk, or data quality issue).
+
+Tone guidance:
+
+Confident, calm, slightly opinionated.
+
+Zero filler. No “based on the analysis”, no “overall”, no generic wrap-ups.
+
+If something was surprising, say so plainly.
+
+If something looked risky or fragile, don’t soften it.
+
+End by stating what you would do next if this were your problem:
+
+1–2 high-leverage actions only.
+
+These should feel like moves a strong practitioner would actually make next.
+
+Phrase them as recommendations, not suggestions.
+
+Hard constraints
+
+No rigid templates
+
+No numbered sections
+
+No meta commentary about “how I’m responding”
+
+Depth over length
+
+Signal over polish
+
 
 ---
 
