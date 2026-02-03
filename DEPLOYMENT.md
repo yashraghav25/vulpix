@@ -55,7 +55,13 @@ sudo docker run hello-world
         GCS_BUCKET=genuity-vulpix-prod  # Your production bucket name
         ```
 
-3.  **Run with Production Config**:
+3.  **Build Base Image**:
+    The services depend on a shared base image that must be built locally first:
+    ```bash
+    sudo docker build -t vulpix/python-genuity-runtime:latest ./docker/python-genuity-runtime
+    ```
+
+4.  **Run with Production Config**:
 
     ```bash
     sudo docker compose -f docker-compose.prod.yml up -d --build
