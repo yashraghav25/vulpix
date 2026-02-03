@@ -1,0 +1,221 @@
+version: "3.8"
+
+services:
+  # --- Infrastructure ---
+  caddy:
+    image: caddy:latest
+    restart: always
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - vulpix-ui
+      - vulpix-backend
+
+  postgres:
+    image: postgres:15-alpine
+    restart: always
+    environment:
+      POSTGRES_USER: vulpix
+      POSTGRES_PASSWORD: vulpix_password
+      POSTGRES_DB: vulpix_db
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vulpix -d vulpix_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # --- Microservices ---
+  orchestrator:
+    build:
+      context: .
+      dockerfile: services/orchestrator/Dockerfile
+    restart: always
+    environment:
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - BALANCING_URL=http://balancing:8005/v1
+      - COLUMN_LLM_URL=http://column-llm-adder:8006/v1
+      - GENERATOR_URL=http://generator:8003/v1
+      - IMPUTER_URL=http://imputer:8007/v1
+      - MODELING_URL=http://modeling:8011/v1
+      - OUTLIER_URL=http://outlier-detector:8008/v1
+      - PRIVACY_EVAL_URL=http://privacy-evaluator:8013/v1
+      - PROFILE_URL=http://profile-service:8002/v1
+      - EXTENSION_URL=http://row-extension:8012/v1
+      - VISUALIZATION_URL=http://visualization-service:8010/v1
+      - DATA_SERVICE_URL=http://data-service:8009/v1
+    volumes:
+      - ./services/orchestrator/genuity_metadata.db:/app/service/genuity_metadata.db
+    depends_on:
+      - balancing
+      - column-llm-adder
+      - generator
+      - imputer
+      - modeling
+      - outlier-detector
+      - privacy-evaluator
+      - profile-service
+      - row-extension
+      - visualization-service
+      - data-service
+
+  profile-service:
+    build:
+      context: .
+      dockerfile: services/profile-service/Dockerfile
+    restart: always
+    environment:
+      - DATA_SERVICE_URL=http://data-service:8009/v1
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+    depends_on:
+      - data-service
+
+  data-service:
+    build:
+      context: .
+      dockerfile: services/data-service/Dockerfile
+    restart: always
+    environment:
+      - GCS_BUCKET=${GCS_BUCKET:-vulpix-beta-datasets}
+      - GCS_SERVICE_ACCOUNT_KEY=/secrets/gcs-key.json
+      - GENUITY_LICENSE_KEY=${GENUITY_LICENSE_KEY}
+      # STORAGE_EMULATOR_HOST removed for production
+    volumes:
+      - ./secrets:/secrets:ro
+
+  # --- Tool Services ---
+  balancing:
+    build: { context: ., dockerfile: services/balancing/Dockerfile }
+    restart: always
+    environment:
+      - DATA_SERVICE_URL=http://data-service:8009/v1
+      - GENUITY_LICENSE_KEY=${GENUITY_LICENSE_KEY}
+    depends_on: [data-service]
+
+  generator:
+    build:
+      context: .
+      dockerfile: services/generator/Dockerfile
+    restart: always
+    environment:
+      - DATA_SERVICE_URL=http://data-service:8009/v1
+    depends_on: [data-service]
+
+  column-llm-adder:
+    build: { context: ., dockerfile: services/column-llm-adder/Dockerfile }
+    restart: always
+    environment:
+      - DATA_SERVICE_URL=http://data-service:8009/v1
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+    depends_on: [data-service]
+
+  imputer:
+    build: { context: ., dockerfile: services/imputer/Dockerfile }
+    restart: always
+    environment:
+      - GENUITY_LICENSE_KEY=${GENUITY_LICENSE_KEY}
+      - DATA_SERVICE_URL=http://data-service:8009/v1
+    depends_on:
+      - data-service
+
+  outlier-detector:
+    build: { context: ., dockerfile: services/outlier-detector/Dockerfile }
+    restart: always
+    environment:
+      - DATA_SERVICE_URL=http://data-service:8009/v1
+    depends_on:
+      - data-service
+
+  visualization-service:
+    build: { context: ., dockerfile: services/visualization-service/Dockerfile }
+    restart: always
+    environment:
+      - DATA_SERVICE_URL=http://data-service:8009/v1
+    depends_on: [data-service]
+
+  modeling:
+    build: { context: ., dockerfile: services/modeling/Dockerfile }
+    restart: always
+    environment:
+      - DATA_SERVICE_URL=http://data-service:8009/v1
+    depends_on:
+      - data-service
+
+  row-extension:
+    build: { context: ., dockerfile: services/row-extension/Dockerfile }
+    restart: always
+    environment:
+      - DATA_SERVICE_URL=http://data-service:8009/v1
+    depends_on: [data-service]
+
+  privacy-evaluator:
+    build:
+      context: .
+      dockerfile: services/privacy-evaluator/Dockerfile
+    restart: always
+
+  # --- Vulpix Frontend ---
+  vulpix-backend:
+    build:
+      context: ./webapp/backend
+    restart: always
+    environment:
+      - PORT=3000
+      - ORCHESTRATOR_URL=http://orchestrator:8000
+      - DATA_SERVICE_URL=http://data-service:8009/v1
+      - GOOGLE_APPLICATION_CREDENTIALS=/app/secrets/gcs-key.json
+      - GCS_BUCKET=${GCS_BUCKET}
+      - DB_CLIENT=pg
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_USER=vulpix
+      - DB_PASSWORD=vulpix_password
+      - DB_NAME=vulpix_db
+      # STORAGE_EMULATOR_HOST removed for production
+    volumes:
+      - ./secrets:/app/secrets:ro
+    depends_on:
+      orchestrator:
+        condition: service_started
+      data-service:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+
+  vulpix-ui:
+    build:
+      context: ./webapp
+    restart: always
+    environment:
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - GOOGLE_API_KEY=${GEMINI_API_KEY}
+      # Browser-facing URLs must use the public domain
+      - NEXT_PUBLIC_BACKEND_URL=https://vulpix.genuitydata.com
+      - NEXT_PUBLIC_PROTECTED_API_URL=https://vulpix.genuitydata.com
+      - NEXT_PUBLIC_LOGIN_URL=/login
+      # Internal service URLs remain effectively unused if Next.js rewrite is bypassed,
+      # but kept for completeness or server-side rendering
+      - PROFILE_URL=http://profile-service:8002/v1
+      - GENERATOR_URL=http://generator:8003/v1
+      - BALANCING_URL=http://balancing:8005/v1
+      - COLUMN_LLM_URL=http://column-llm-adder:8006/v1
+      - IMPUTER_URL=http://imputer:8007/v1
+      - OUTLIER_URL=http://outlier-detector:8008/v1
+      - VISUALIZATION_URL=http://visualization-service:8010/v1
+      - MODELING_URL=http://modeling:8011/v1
+      - EXTENSION_URL=http://row-extension:8012/v1
+      - PRIVACY_EVAL_URL=http://privacy-evaluator:8013/v1
+    # Ports not exposed directly; traffic goes through Caddy
+
+volumes:
+  vulpix_backend_data:
+  postgres_data:
+  caddy_data:
+  caddy_config:
