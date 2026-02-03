@@ -403,8 +403,19 @@ export default function ChatPage() {
     setIsLoading(false);
 
     if (error.includes('limit') || error.includes('429')) {
+         let description = "You have reached your daily limit. Please come back later.";
+         
+         // Parse resetTime if available (Format: "Rate limit reached|2023-10-27T10:00:00.000Z")
+         if (error.includes('|')) {
+             const parts = error.split('|');
+             if (parts.length > 1) {
+                 const remaining = getRemainingTime(parts[1]);
+                 description = `Limit reached. Come back in ${remaining}.`;
+             }
+         }
+
          toast.error("Daily limit reached", {
-             description: "You have reached your daily limit. Please come back later.",
+             description: description,
              duration: 5000
          });
          // Don't add an error message bubble if it's just a rate limit? 

@@ -103,10 +103,12 @@ const db = {
   },
 
   getDailyChatCount: async (userId) => {
-    const result = await knex('chats')
-      .where({ user_id: userId })
-      .andWhereRaw("created_at > NOW() - INTERVAL '24 HOURS'")
-      .select(knex.raw('count(id) as count'), knex.raw('min(created_at) as oldest_in_window'))
+    const result = await knex('messages')
+      .join('chats', 'messages.chat_id', 'chats.id')
+      .where('chats.user_id', userId)
+      .andWhere('messages.role', 'user')
+      .andWhereRaw("messages.created_at > NOW() - INTERVAL '24 HOURS'")
+      .select(knex.raw('count(messages.id) as count'), knex.raw('min(messages.created_at) as oldest_in_window'))
       .first();
     
     return {
