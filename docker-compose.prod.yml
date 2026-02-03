@@ -192,6 +192,16 @@ services:
   vulpix-ui:
     build:
       context: ./webapp
+      args:
+        - NEXT_PUBLIC_BACKEND_URL=https://vulpix.genuitydata.com
+        - NEXT_PUBLIC_PROTECTED_API_URL=https://vulpix.genuitydata.com
+        - NEXT_PUBLIC_LOGIN_URL=/login
+        - NEXT_PUBLIC_FIREBASE_API_KEY=AIzaSyAgdXQwEB-U6JN9RTUcTJD1tWenIqhVAoQ
+        - NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=genuity-7949f.firebaseapp.com
+        - NEXT_PUBLIC_FIREBASE_PROJECT_ID=genuity-7949f
+        - NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET=genuity-7949f.firebasestorage.app
+        - NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID=810366895756
+        - NEXT_PUBLIC_FIREBASE_APP_ID=1:810366895756:web:c6016553b011bd6641dda9
     restart: always
     environment:
       - GEMINI_API_KEY=${GEMINI_API_KEY}
