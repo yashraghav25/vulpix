@@ -7,7 +7,7 @@ import { Header } from '@/components/header/Header';
 import { ChatInput } from '@/components/chat/ChatInput';
 import { PromptSuggestions } from '@/components/chat/PromptSuggestions';
 import { Conversation, Dataset, Artifact } from '@/lib/types';
-import { chatService } from '@/lib/chatService';
+import { chatService } from '../lib/chatService';
 import { auth } from '@/firebase/firebaseClient';
 import { toast } from 'sonner';
 

@@ -8,7 +8,7 @@ import { ChatInput } from '@/components/chat/ChatInput';
 import { MessageBubble } from '@/components/chat/MessageBubble';
 import { LiveSteps } from '@/components/chat/LiveSteps';
 import { Conversation, Dataset, Artifact, Message } from '@/lib/types';
-import { chatService } from '@/lib/chatService';
+import { chatService } from '../../lib/chatService';
 import { auth } from '@/firebase/firebaseClient';
 import { toast } from 'sonner';
 

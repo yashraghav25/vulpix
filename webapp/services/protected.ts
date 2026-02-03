@@ -1,4 +1,4 @@
-import { apiFetch } from "@/lib/apiUtils";
+import { apiFetch } from "../lib/apiUtils";
 
 /**
  * Service for interacting with the Protected API backend.
