@@ -43,14 +43,43 @@ router.post('/upload', upload.single('file'), async (req, res) => {
 
 // Chat routes
 router.post('/chat', chatController.handleChat);
+router.post('/threads', chatController.createThread); // New lightweight thread creation
 router.get('/history/:threadId', chatController.getHistory);
 router.get('/threads/:userId', chatController.getThreads);
 router.get('/datasets/:userId', chatController.getDatasets);
+router.get('/artifacts/:userId', chatController.listArtifacts);
 
 // SSE Streaming route - proxies to orchestrator
 router.post('/chat/stream', async (req, res) => {
   try {
     console.log('SSE Stream request received');
+    const { input, thread_id, user_id, dataset_url } = req.body;
+
+    // 1. Save User Message
+    if (thread_id && input) {
+        // Enforce Daily Limit (Strict)
+        const { count, oldestInWindow } = await chatController.db.getDailyChatCount(user_id || 'anonymous');
+        if (count >= 10) {
+            const resetTime = new Date(oldestInWindow.getTime() + 24 * 60 * 60 * 1000);
+            return res.status(429).json({ 
+                error: 'Daily limit reached', 
+                message: 'You have reached the daily limit. Please try again later.',
+                resetTime: resetTime.toISOString()
+            });
+        }
+
+        try {
+            await chatController.db.saveMessage(thread_id, 'user', input, 'text', { datasetUrl: dataset_url });
+            
+            // 1.5 Save Uploaded Dataset as Artifact if present
+            if (dataset_url) {
+                const name = 'Uploaded Dataset'; 
+                await chatController.db.saveArtifact(thread_id, 'uploaded_dataset', name, dataset_url, { source: 'user_upload' });
+            }
+        } catch (dbError) {
+            console.error('Failed to save user message during stream:', dbError);
+        }
+    }
 
     // Set SSE headers
     res.setHeader('Content-Type', 'text/event-stream');
@@ -67,12 +96,60 @@ router.post('/chat/stream', async (req, res) => {
       timeout: 300000, // 5 minutes
     });
 
-    // Pipe the stream to client
+    let assistantResponse = "";
+    let aggregatedDatasets = {};
+    let aggregatedArtifacts = {};
+
+    // Pipe the stream to client AND intercept for persistence
     response.data.on('data', (chunk) => {
       res.write(chunk);
+      
+      // Attempt to parse chunk to capture final response
+      // Chunks are "data: {...}\n\n"
+      const lines = chunk.toString().split('\n\n');
+      for (const line of lines) {
+        if (line.startsWith('data: ')) {
+            try {
+                const data = JSON.parse(line.substring(6));
+                if (data.type === 'response') {
+                    assistantResponse = data.content;
+                    if (data.datasets) aggregatedDatasets = data.datasets;
+                    if (data.artifacts) aggregatedArtifacts = data.artifacts;
+                }
+            } catch (e) {
+                // partial chunk or parse error, ignore
+            }
+        }
+      }
     });
 
-    response.data.on('end', () => {
+    response.data.on('end', async () => {
+      // 2. Save Assistant Message on completion
+      if (thread_id && assistantResponse) {
+        try {
+            await chatController.db.saveMessage(thread_id, 'assistant', assistantResponse, 'text', {
+                datasets: aggregatedDatasets,
+                artifacts: aggregatedArtifacts
+            });
+            
+             // Save Artifacts explicitly
+            if (aggregatedArtifacts) {
+                for (const [key, art] of Object.entries(aggregatedArtifacts)) {
+                    await chatController.db.saveArtifact(thread_id, art.type || 'file', art.name, art.url, art);
+                }
+            }
+            
+            // Save Datasets explicitly
+            if (aggregatedDatasets) {
+                for (const [key, ds] of Object.entries(aggregatedDatasets)) {
+                    await chatController.db.saveArtifact(thread_id, 'dataset', ds.name || key, ds.url, ds);
+                }
+            }
+
+        } catch (dbError) {
+             console.error('Failed to save assistant message after stream:', dbError);
+        }
+      }
       res.end();
     });
 
@@ -89,8 +166,12 @@ router.post('/chat/stream', async (req, res) => {
 
   } catch (error) {
     console.error('SSE Proxy Error:', error.message);
-    res.write(`data: ${JSON.stringify({ type: 'error', message: 'Failed to connect to orchestrator' })}\n\n`);
-    res.end();
+    if (!res.headersSent) {
+        res.status(500).json({ error: 'Failed to connect to orchestrator' });
+    } else {
+        res.write(`data: ${JSON.stringify({ type: 'error', message: 'Failed to connect to orchestrator' })}\n\n`);
+        res.end();
+    }
   }
 });
 

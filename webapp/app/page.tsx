@@ -1,47 +1,165 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { Sidebar } from '@/components/sidebar/Sidebar';
 import { Header } from '@/components/header/Header';
 import { ChatInput } from '@/components/chat/ChatInput';
 import { PromptSuggestions } from '@/components/chat/PromptSuggestions';
-import { Conversation, Dataset } from '@/lib/types';
+import { Conversation, Dataset, Artifact } from '@/lib/types';
+import { chatService } from '../lib/chatService';
+import { auth } from '@/firebase/firebaseClient';
+import { toast } from 'sonner';
+
+function getRemainingTime(resetTimeStr: string) {
+  const reset = new Date(resetTimeStr);
+  const now = new Date();
+  const diffMs = reset.getTime() - now.getTime();
+  
+  if (diffMs <= 0) return "soon";
+  
+  const hours = Math.floor(diffMs / (1000 * 60 * 60));
+  const minutes = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
+  
+  if (hours > 0) return `${hours}h ${minutes}m`;
+  return `${minutes}m`;
+}
 
 export default function HomePage() {
   const router = useRouter();
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [datasets, setDatasets] = useState<Dataset[]>([]);
+  const [artifacts, setArtifacts] = useState<Artifact[]>([]); // New State
+  const [inputMessage, setInputMessage] = useState('');
+
+  // Fetch threads and datasets for the sidebar
+  useEffect(() => {
+    const fetchSidebarData = async () => {
+      const user = auth.currentUser;
+      if (user) {
+        try {
+          const [threadsData, datasetsData, artifactsData] = await Promise.all([
+            chatService.listThreads(user.uid),
+            chatService.listDatasets(user.uid),
+            chatService.listArtifacts(user.uid)
+          ]);
+
+          setConversations(threadsData.map((t: any) => ({
+            id: t.id,
+            title: t.title,
+            messages: [],
+            updatedAt: new Date(t.updatedAt)
+          })));
+
+          setDatasets(datasetsData.map((d: any) => ({
+            id: d.id,
+            name: d.name,
+            url: d.url || '',
+            rows: d.rows,
+            type: d.type,
+            description: d.description
+          })));
+
+          setArtifacts(artifactsData.map((a: any) => ({
+             id: a.id,
+             type: a.type,
+             name: a.name,
+             url: a.url,
+             content: a.content // if available
+          })));
+
+        } catch (error) {
+          console.error("Failed to fetch sidebar data:", error);
+        }
+      }
+    };
+
+    // Listen for auth state changes if needed, or just run once? 
+    // auth.currentUser implies we might wait for auth.
+    // Better to use an onAuthStateChanged listener or just retry. 
+    // For now simple call if user is present, or maybe useAuth hook if available? 
+    // HomePage doesn't use useAuth hook yet.
+    fetchSidebarData();
+  }, []); // Should dep on user if we had it from a hook
 
   const handleNewChat = () => {
     // Navigate to a new chat (will be implemented in chat page)
     router.push('/chat');
   };
 
-  const handleSendMessage = (message: string) => {
-    // Create a new conversation and navigate to chat
-    const newConversation: Conversation = {
-      id: Date.now().toString(),
-      title: message.slice(0, 50) + (message.length > 50 ? '...' : ''),
-      messages: [
-        {
-          id: '1',
-          role: 'user',
-          content: message,
-          timestamp: new Date(),
-        },
-      ],
-      updatedAt: new Date(),
-    };
+  const handleSendMessage = async (message: string, file?: File) => {
+    // 1. Check auth
+    const user = auth.currentUser;
+    if (!user) {
+      alert("Please sign in to chat.");
+      return;
+    }
 
-    setConversations([newConversation, ...conversations]);
+    let datasetUrl: string | undefined;
+
+    // 2. Upload file if present
+    if (file) {
+      try {
+        const uploadResult = await chatService.uploadFile(file, user.uid);
+        datasetUrl = uploadResult.url;
+      } catch (error) {
+        console.error('File upload failed:', error);
+        alert(`Failed to upload file: ${error instanceof Error ? error.message : 'Unknown error'}`);
+        return;
+      }
+    }
+
+
+
+    try {
+        // 3. Create Thread (Fast)
+        const thread = await chatService.createThread(user.uid, message.substring(0, 30));
+        
+        // 4. Redirect with params for ChatPage to pick up
+        const params = new URLSearchParams();
+        params.set('id', thread.id);
+        params.set('initialPrompt', message);
+        if (datasetUrl) params.set('datasetUrl', datasetUrl);
+        
+        router.push(`/chat?${params.toString()}`);
+        
+
+
+// ... (imports)
+
+// Helper for formatting time remaining
+function getRemainingTime(resetTimeStr: string) {
+    const reset = new Date(resetTimeStr);
+    const now = new Date();
+    const diffMs = reset.getTime() - now.getTime();
     
-    // Navigate to chat with the conversation ID
-    router.push(`/chat?id=${newConversation.id}`);
+    if (diffMs <= 0) return "soon";
+    
+    const hours = Math.floor(diffMs / (1000 * 60 * 60));
+    const minutes = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
+    
+    if (hours > 0) return `${hours}h ${minutes}m`;
+    return `${minutes}m`;
+}
+
+// ... inside handleSendMessage catch block ...
+    } catch (error: any) {
+      console.error("Failed to start chat:", error);
+      
+      if (error.status === 429 && error.data?.resetTime) {
+          const timeLeft = getRemainingTime(error.data.resetTime);
+          toast.error(`Daily limit reached`, {
+              description: `You have reached your daily chat limit. Please come back in ${timeLeft}.`,
+              duration: 5000,
+          });
+      } else {
+          toast.error("Failed to start conversation. Please try again.");
+      }
+    }
   };
 
   const handleSelectPrompt = (prompt: string) => {
-    handleSendMessage(prompt);
+    setInputMessage(prompt);
   };
 
   const handleSelectConversation = (id: string) => {
@@ -54,6 +172,7 @@ export default function HomePage() {
       <Sidebar
         conversations={conversations}
         datasets={datasets}
+        artifacts={artifacts}
         onNewChat={handleNewChat}
         onSelectConversation={handleSelectConversation}
       />
@@ -77,7 +196,7 @@ export default function HomePage() {
             {/* Hero Text */}
             <div className="text-center mb-12">
               <h1 className="text-7xl font-bold text-neutral-900 mb-4 font-heading">
-                Vulpix
+                Vulpix &beta;
               </h1>
               <p className="text-xl text-neutral-600 font-body">
                 Do whatever you want to with data.
@@ -89,6 +208,8 @@ export default function HomePage() {
               <ChatInput
                 onSend={handleSendMessage}
                 placeholder="Generate a dataset calculating the weather..."
+                message={inputMessage}
+                onMessageChange={setInputMessage}
               />
             </div>
 

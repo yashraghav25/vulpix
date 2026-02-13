@@ -12,6 +12,18 @@ logger = logging.getLogger(__name__)
 # Data Service URL for uploading results
 DATA_SERVICE_URL = os.getenv("DATA_SERVICE_URL", "http://data-service:8009/v1")
 
+# Activate Genuity License if available
+try:
+    import genuity
+    license_key = os.getenv("GENUITY_LICENSE_KEY")
+    if license_key:
+        genuity.activate_license(license_key)
+    else:
+        logger.warning("GENUITY_LICENSE_KEY not set. Genuity features may fail.")
+except ImportError:
+    logger.warning("Genuity library not found. Advanced features disabled.")
+
+
 
 class BalancingService:
     """Service for class balancing - uses GCS URLs"""

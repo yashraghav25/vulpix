@@ -51,6 +51,7 @@ class ModelingToolAgent:
         user_specification = user_specification or ""
         try:
             # Download sample for analysis
+            dataset_url = dataset_url.strip().rstrip('.')
             response = requests.get(dataset_url, timeout=60)
             response.raise_for_status()
             df = pd.read_csv(io.StringIO(response.text), nrows=500)

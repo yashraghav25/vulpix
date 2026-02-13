@@ -322,6 +322,8 @@ def tool_executor_node(state: AgentState) -> Dict[str, Any]:
         try:
             ds_id = _extract(r"Dataset ID:\s*([a-zA-Z0-9_\-]+)", result_str)
             ds_url = _extract(r"URL:\s*(https?://[^\s]+)", result_str)
+            if ds_url:
+                ds_url = ds_url.rstrip('.')
             if ds_id and ds_url:
                 dataset_key = f"step_{idx+1}_{tool_name}"
                 new_datasets[dataset_key] = create_dataset_info(
@@ -337,6 +339,8 @@ def tool_executor_node(state: AgentState) -> Dict[str, Any]:
         try:
             art_id = _extract(r"Artifact ID:\s*([a-zA-Z0-9_\-]+)", result_str)
             art_url = _extract(r"Artifact URL:\s*(https?://[^\s]+)", result_str)
+            if art_url:
+                art_url = art_url.rstrip('.')
             # Extract metadata if available
             timestamp = _extract(r"Timestamp:\s*([^.]+)", result_str)
             thread_id_val = _extract(r"Thread ID:\s*([a-zA-Z0-9_\-]+)", result_str)

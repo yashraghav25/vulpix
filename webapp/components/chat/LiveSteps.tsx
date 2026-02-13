@@ -63,6 +63,19 @@ export function LiveSteps({ isActive, requestPayload, onComplete, onError }: Liv
             });
 
             if (!response.ok) {
+                if (response.status === 429) {
+                    try {
+                        const errorData = await response.json();
+                        // Format error as "Rate limit reached|resetTime"
+                        if (errorData.resetTime) {
+                            throw new Error(`Rate limit reached|${errorData.resetTime}`);
+                        }
+                    } catch (e) {
+                         // Fallback if json parse fails or resetTime missing
+                         if (e instanceof Error && e.message.includes('|')) throw e;
+                    }
+                    throw new Error("Daily limit reached. Please try again later.");
+                }
                 throw new Error(`HTTP error! status: ${response.status}`);
             }
 

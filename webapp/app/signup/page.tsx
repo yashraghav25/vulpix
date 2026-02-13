@@ -2,8 +2,9 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import { useRouter } from 'next/navigation';
-import { Eye, EyeOff, LayoutGrid } from 'lucide-react';
+import { Eye, EyeOff } from 'lucide-react';
 import { 
   createUserWithEmailAndPassword, 
   signInWithPopup, 
@@ -11,6 +12,7 @@ import {
   updateProfile
 } from 'firebase/auth';
 import { auth } from '@/firebase/firebaseClient';
+import { MarkdownModal } from '@/components/ui/MarkdownModal';
 
 export default function SignUpPage() {
   const [firstName, setFirstName] = useState('');
@@ -20,6 +22,8 @@ export default function SignUpPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [showTerms, setShowTerms] = useState(false);
+  const [showPrivacy, setShowPrivacy] = useState(false);
   
   const router = useRouter();
 
@@ -57,30 +61,29 @@ export default function SignUpPage() {
         
         {/* Left Side - Brand Content */}
         <div className="w-full lg:w-1/2 text-white space-y-8">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-violet-600 rounded-lg flex items-center justify-center">
-              <LayoutGrid className="text-white" size={24} />
-            </div>
-            <h1 className="text-4xl font-bold font-heading">Genuity</h1>
+          <div className="relative w-40 h-12">
+            <Image 
+                src="/genuity-logo-white.png" 
+                alt="Genuity" 
+                fill
+                className="object-contain object-left"
+                priority
+            />
           </div>
           
           <p className="text-xl text-neutral-400 max-w-md leading-relaxed">
             Join us and experience the future of synthetic data generation.
           </p>
 
-          {/* Abstract Geometric Diagram - Placeholder */}
-          <div className="relative w-full max-w-sm aspect-square opacity-60">
-            <svg viewBox="0 0 200 200" className="w-full h-full text-white">
-              <path d="M40 80 L140 40 L160 140 L60 160 Z" fill="none" stroke="currentColor" strokeWidth="1.5" />
-              <path d="M40 80 L160 140" fill="none" stroke="currentColor" strokeWidth="1" strokeDasharray="4 4" />
-              <path d="M140 40 L60 160" fill="none" stroke="currentColor" strokeWidth="1" strokeDasharray="4 4" />
-              <circle cx="100" cy="80" r="15" fill="none" stroke="currentColor" strokeWidth="1" />
-              <circle cx="160" cy="160" r="12" fill="none" stroke="currentColor" strokeWidth="1" />
-              <rect x="20" y="160" width="10" height="10" fill="currentColor" />
-              <rect x="35" y="160" width="10" height="10" fill="currentColor" />
-              <rect x="50" y="160" width="10" height="10" fill="currentColor" />
-              <rect x="65" y="160" width="10" height="10" fill="currentColor" />
-            </svg>
+          {/* Abstract Art */}
+          <div className="relative w-full max-w-lg aspect-square">
+             <Image 
+                src="/signup-abstract.png" 
+                alt="Abstract Art" 
+                fill
+                className="object-contain"
+                priority
+             />
           </div>
         </div>
 
@@ -159,19 +162,52 @@ export default function SignUpPage() {
                 </p>
               </div>
 
-              <div className="space-y-3 pt-2">
-                <label className="flex items-start gap-3 cursor-pointer group">
-                  <input type="checkbox" required className="mt-1 w-4 h-4 rounded border-neutral-300 text-violet-600 focus:ring-violet-500 cursor-pointer" />
-                  <span className="text-xs text-neutral-500 leading-normal group-hover:text-neutral-700 transition-colors">
-                    By creating an account, I agree to our <Link href="#" className="underline">Terms of use</Link> and <Link href="#" className="underline">Privacy Policy</Link>
-                  </span>
-                </label>
-                <label className="flex items-start gap-3 cursor-pointer group">
-                  <input type="checkbox" className="mt-1 w-4 h-4 rounded border-neutral-300 text-violet-600 focus:ring-violet-500 cursor-pointer" />
-                  <span className="text-xs text-neutral-500 leading-normal group-hover:text-neutral-700 transition-colors">
+              <div className="space-y-4 pt-2">
+                <div className="flex items-start gap-3">
+                  <div className="flex items-center h-5">
+                    <input
+                      id="terms"
+                      type="checkbox"
+                      required
+                      className="w-4 h-4 rounded border-neutral-300 text-violet-600 focus:ring-violet-500 cursor-pointer"
+                    />
+                  </div>
+
+                  <div className="text-xs text-neutral-500 leading-normal">
+                    <span>By creating an account, I agree to our </span>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowTerms(true)}
+                      className="underline font-medium text-neutral-600 hover:text-violet-600 cursor-pointer"
+                    >
+                      Terms of use
+                    </button>
+
+                    <span> and </span>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowPrivacy(true)}
+                      className="underline font-medium text-neutral-600 hover:text-violet-600 cursor-pointer"
+                    >
+                      Privacy Policy
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex items-start gap-3 group">
+                  <div className="flex items-center h-5">
+                    <input 
+                      id="marketing"
+                      type="checkbox" 
+                      className="w-4 h-4 rounded border-neutral-300 text-violet-600 focus:ring-violet-500 cursor-pointer" 
+                    />
+                  </div>
+                  <label htmlFor="marketing" className="text-xs text-neutral-500 leading-normal cursor-pointer hover:text-neutral-700 transition-colors">
                     By creating an account, I am also consenting to receive SMS messages and emails, including product new feature updates, events, and marketing promotions.
-                  </span>
-                </label>
+                  </label>
+                </div>
               </div>
 
               <button 
@@ -207,6 +243,20 @@ export default function SignUpPage() {
         </div>
 
       </div>
+      
+      {/* Modals */}
+      <MarkdownModal 
+        isOpen={showTerms} 
+        onClose={() => setShowTerms(false)} 
+        title="Terms of Use" 
+        fileName="TERMS_AND_CONDITIONS.md" 
+      />
+      <MarkdownModal 
+        isOpen={showPrivacy} 
+        onClose={() => setShowPrivacy(false)} 
+        title="Privacy Policy" 
+        fileName="PRIVACY_POLICY.md" 
+      />
     </div>
   );
 }

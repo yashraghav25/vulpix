@@ -1,0 +1,8 @@
+vulpix.genuitydata.com {
+    # Proxy API requests to the backend (Express)
+    # This bypasses Next.js API routes for performance and logic consistency
+    reverse_proxy /api/* vulpix-backend:3000
+
+    # Proxy all other requests to the frontend (Next.js)
+    reverse_proxy * vulpix-ui:3000
+}

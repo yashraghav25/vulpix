@@ -2,6 +2,22 @@ version: "3.8"
 
 services:
   # --- Infrastructure ---
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: vulpix
+      POSTGRES_PASSWORD: vulpix_password
+      POSTGRES_DB: vulpix_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vulpix -d vulpix_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
   gcs:
     image: fsouza/fake-gcs-server:latest
     command: -scheme http -external-url http://localhost:4443 -host 0.0.0.0 -port 4443
@@ -82,6 +98,7 @@ services:
     build: { context: ., dockerfile: services/balancing/Dockerfile }
     environment:
       - DATA_SERVICE_URL=http://data-service:8009/v1
+      - GENUITY_LICENSE_KEY=${GENUITY_LICENSE_KEY}
     ports: ["8005:8005"]
     depends_on: [data-service]
 
@@ -161,14 +178,23 @@ services:
       - DATA_SERVICE_URL=http://data-service:8009/v1
       - GOOGLE_APPLICATION_CREDENTIALS=/app/secrets/gcs-key.json
       - GCS_BUCKET=${GCS_BUCKET}
+      - DB_CLIENT=pg
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_USER=vulpix
+      - DB_PASSWORD=vulpix_password
+      - DB_NAME=vulpix_db
     ports:
       - "3000:3000"
     volumes:
       - ./secrets:/app/secrets:ro
-      - vulpix_backend_data:/app/data
     depends_on:
-      - orchestrator
-      - data-service
+      orchestrator:
+        condition: service_started
+      data-service:
+        condition: service_started
+      postgres:
+        condition: service_healthy
 
   vulpix-ui:
     build:
@@ -199,3 +225,4 @@ services:
 
 volumes:
   vulpix_backend_data:
+  postgres_data:
