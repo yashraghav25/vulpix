@@ -9,6 +9,7 @@ from .structured_logging import (
     add_trace,
     clear_trace
 )
+from .http_utils import request_with_retry
 
 __all__ = [
     'StorageManager', 
@@ -19,5 +20,6 @@ __all__ = [
     'set_request_id',
     'get_trace',
     'add_trace',
-    'clear_trace'
+    'clear_trace',
+    'request_with_retry',
 ]

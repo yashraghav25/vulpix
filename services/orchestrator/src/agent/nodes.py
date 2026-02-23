@@ -305,6 +305,75 @@ def tool_executor_node(state: AgentState) -> Dict[str, Any]:
         cleaned_args = {k: v for k, v in tool_args.items() if k in valid_params and v is not None}
 
         result = tool_func(**cleaned_args)
+        
+        # --- NEW: Support Structured Dict Outputs (EDA Service Upgrade) ---
+        if isinstance(result, dict):
+            # Tool returned a structured response directly
+            step["status"] = "success"
+            step["result"] = str(result.get("summary", "Operation completed")) # Store summary as result for display
+
+            new_datasets = state.get("datasets", {}).copy()
+            new_artifacts = state.get("artifacts", {}).copy()
+            
+            # Merge Datasets
+            if "datasets" in result:
+                for k, v in result["datasets"].items():
+                    # Ensure step info is preserved if not present
+                    if "step_" not in k:
+                        real_key = f"step_{idx+1}_{tool_name}_{k}"
+                    else:
+                        real_key = k
+                    new_datasets[real_key] = v
+            
+            # Merge Artifacts
+            if "artifacts" in result:
+                for k, v in result["artifacts"].items():
+                     if "step_" not in k and "artifact_" not in k:
+                        real_key = f"artifact_{idx+1}_{tool_name}_{k}"
+                     else:
+                        real_key = k
+                     new_artifacts[real_key] = v
+
+            # metrics & trace
+            metrics = result.get("metrics", {})
+            trace_steps = result.get("trace", [])
+            output_summary = result.get("summary", _create_output_summary(tool_name, str(result)))
+
+            # Construct fields for workflow step
+            # We blindly take the first dataset/artifact key for the UI link if present
+            dataset_key = next(iter(result.get("datasets", {})), None)
+            if dataset_key and "step_" not in dataset_key:
+                 dataset_key = f"step_{idx+1}_{tool_name}_{dataset_key}"
+
+            artifact_key = next(iter(result.get("artifacts", {})), None)
+            if artifact_key and "artifact_" not in artifact_key:
+                artifact_key = f"artifact_{idx+1}_{tool_name}_{artifact_key}"
+
+            workflow_step = create_workflow_step(
+                step_id=idx + 1,
+                tool_name=tool_name,
+                status="completed",
+                description=step.get("description", ""),
+                output_summary=output_summary,
+                dataset_key=dataset_key,
+                artifact_key=artifact_key,
+                metrics=metrics if metrics else None,
+                trace=trace_steps
+            )
+
+            logger.info(f"Executor: Step {idx+1} completed successfully (Structured)")
+
+            return {
+                "plan": plan,
+                "current_step_index": idx + 1,
+                "scratchpad": [f"Step {idx+1} ({tool_name}): {output_summary}"],
+                "datasets": new_datasets,
+                "artifacts": new_artifacts,
+                "workflow_steps": state.get("workflow_steps", []) + [workflow_step]
+            }
+        
+        # --- END NEW: Fallback to String Parsing ---
+
         result_str = str(result)
         
         step["status"] = "success"

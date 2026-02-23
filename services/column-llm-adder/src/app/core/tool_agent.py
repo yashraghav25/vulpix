@@ -53,7 +53,8 @@ class ColumnLLMToolAgent:
             # Download sample for analysis
             response = requests.get(dataset_url, timeout=60)
             response.raise_for_status()
-            df = pd.read_csv(io.StringIO(response.text), nrows=50)
+            # Use BytesIO for encoding safety
+            df = pd.read_csv(io.BytesIO(response.content), nrows=50)
             
             # Try LLM-based decision first
             if self.llm and user_specification:
@@ -94,12 +95,16 @@ Return ONLY a JSON object (no markdown):
             content = response.content.strip()
             
             import json
-            if "```" in content:
-                content = content.split("```")[1]
-                if content.startswith("json"):
-                    content = content[4:]
+            import re
             
-            result = json.loads(content)
+            # Extract JSON object using regex (searches for longest { ... } block)
+            match = re.search(r'\{.*\}', content, re.DOTALL)
+            if match:
+                json_str = match.group(0)
+                result = json.loads(json_str)
+            else:
+                 # Fallback: try raw content
+                 result = json.loads(content)
             
             # Validate context columns exist
             valid_context = [c for c in result.get("context_columns", []) if c in df.columns]

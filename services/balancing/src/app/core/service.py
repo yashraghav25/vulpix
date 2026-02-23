@@ -6,6 +6,7 @@ import requests
 import pandas as pd
 import numpy as np
 from typing import Dict, Any
+from common.http_utils import request_with_retry
 
 logger = logging.getLogger(__name__)
 
@@ -29,28 +30,29 @@ class BalancingService:
     """Service for class balancing - uses GCS URLs"""
 
     def _request_with_retry(self, method, url, **kwargs):
-        """Execute HTTP request with simple retry logic (3 retries)"""
-        import time
-        from requests.exceptions import RequestException
-        for attempt in range(3):
-            try:
-                response = requests.request(method, url, **kwargs)
-                response.raise_for_status()
-                return response
-            except RequestException as e:
-                if attempt == 2:
-                    logger.error(f"Request failed after 3 attempts: {e}")
-                    raise e
-                logger.warning(f"Request failed (attempt {attempt+1}/3): {e}. Retrying in 1s...")
-                time.sleep(1)
+        """Delegate to shared retry utility with exponential backoff."""
+        return request_with_retry(method, url, **kwargs)
 
     def _download_dataset(self, dataset_url: str) -> pd.DataFrame:
         """Download dataset from GCS signed URL using requests for reliability"""
         try:
             logger.info("Downloading dataset from GCS URL")
-            response = self._request_with_retry("GET", dataset_url, timeout=120)
-            return pd.read_csv(io.StringIO(response.text))
+            # Use shared retry logic directly
+            response = request_with_retry("GET", dataset_url, timeout=120)
+            response.raise_for_status()
+            
+            # Log first 100 bytes for debugging file format/encoding issues
+            content_sample = response.content[:100]
+            try:
+                logger.info(f"Downloaded dataset sample (first 100 bytes): {content_sample!r}")
+            except:
+                pass
+
+            # Use BytesIO to handle encoding properly (pandas detects encoding from bytes better than requests.text)
+            return pd.read_csv(io.BytesIO(response.content))
+            
         except Exception as e:
+            logger.error(f"Failed to download/parse dataset: {e}")
             raise ValueError(f"Failed to download dataset: {e}")
 
     def balance_dataset(
@@ -78,21 +80,18 @@ class BalancingService:
             trace.append(f"Loaded {initial_rows} rows")
 
             # --- GLOBAL SANITIZATION & SAFETY ---
-            
-            # 0. Memory Safety Check
-            MAX_ROWS = 1_000_000
-            if initial_rows > MAX_ROWS and strategy != "simple_undersample":
-                # If dataset is huge, force undersampling or fail?
-                # For robustness, we warn and maybe cap, but better to just warn for now or switch strategy?
-                # User asked to "never fail". Huge data might kill it.
-                # Let's switch to simple_undersample if > 1M rows as a safety fallback?
-                # Or just raise error. Let's raise error for safety.
-                # raise ValueError(f"Dataset too large ({initial_rows} rows). Max limit is {MAX_ROWS}.")
-                pass # Just logging for now, user said "never fail" implies handling it, but maybe just let it run.
+
+            # 0. Memory Safety — enforce MAX_ROWS
+            MAX_ROWS = int(os.getenv("MAX_ROWS", 1_000_000))
+            if initial_rows > MAX_ROWS:
+                msg = f"Dataset too large ({initial_rows} rows). Sampling down to {MAX_ROWS} for safety."
+                logger.warning(msg)
+                trace.append(msg)
+                df = df.sample(MAX_ROWS, random_state=42).reset_index(drop=True)
 
             # A. Drop entirely empty columns (e.g. 'Unnamed: 32')
             df.dropna(axis=1, how='all', inplace=True)
-            
+
             # B. Validate target column exists
             if target_column not in df.columns:
                 raise ValueError(f"Target column '{target_column}' not found. Available: {list(df.columns)}")
@@ -107,18 +106,22 @@ class BalancingService:
                 msg = f"Dropped {dropped} rows with NaN target values"
                 logger.warning(msg)
                 trace.append(msg)
-            
+
             if len(df) == 0:
                 raise ValueError("All rows have NaN target values")
 
-            # D. Standardize target to string for categorical consistency
-            # Only if it's not a proper numeric regression target
-            if df[target_column].nunique() <= 20: 
-                 df[target_column] = df[target_column].astype(str)
-            
-            # Constraint: Target must be categorical
+            # D. Detect regression targets and refuse with helpful message
             if pd.api.types.is_numeric_dtype(df[target_column]) and df[target_column].nunique() > 20:
-                 raise ValueError(f"Target '{target_column}' appears to be continuous. Balancing is only for categorical targets.")
+                raise ValueError(
+                    f"Target column '{target_column}' looks like a continuous/regression variable "
+                    f"({df[target_column].nunique()} unique values). "
+                    f"Balancing only works for classification targets (categorical columns with few classes). "
+                    f"Consider binning the column into ranges first, or use a different tool."
+                )
+
+            # E. Standardize target to string for categorical consistency
+            if df[target_column].nunique() <= 20:
+                df[target_column] = df[target_column].astype(str)
 
             # 3. Analyze counts
             counts = df[target_column].value_counts()
@@ -415,12 +418,11 @@ Output a concise, professional summary. Mention if fallback happened.
             # SMOTE returns a DataFrame if input was DataFrame. 
             # We ensure columns match what Postprocessor expects.
             if hasattr(preprocessor, 'feature_names_'):
-                # Ensure columns are correct (SMOTE might loose them or reorder rarely, usually preserves)
                 if isinstance(X_res, pd.DataFrame):
-                    # Align strict columns just in case
-                    pass 
+                    # Ensure columns match preprocessor output order
+                    X_res = X_res[preprocessor.feature_names_]
                 else:
-                    # If numpy, reconstruct
+                    # If numpy array, reconstruct DataFrame with correct column names
                     X_res = pd.DataFrame(X_res, columns=preprocessor.feature_names_)
 
             postprocessor = genuity.TabularPostprocessor(preprocessor_object=preprocessor, verbose=False)

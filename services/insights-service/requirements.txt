@@ -1,0 +1,8 @@
+fastapi
+uvicorn
+pandas
+requests
+pydantic
+langchain-google-genai
+langchain-openai
+langchain-core

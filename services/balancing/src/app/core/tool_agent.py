@@ -60,6 +60,8 @@ class BalancingToolAgent:
                 target_column = self._heuristic_infer_target_column(user_specification, df)
 
             # 2. Analyze dataset characteristics
+            stats = self._get_dataset_stats(df)
+            
             if target_column and target_column in df.columns:
                 counts = df[target_column].value_counts()
                 imbalance_ratio = counts.max() / counts.min() if counts.min() > 0 else float('inf')
@@ -68,20 +70,38 @@ class BalancingToolAgent:
                 imbalance_ratio = 1.0
                 n_classes = 0
 
-            # 3. Determine strategy using LLM or heuristics
-            strategy = self._determine_strategy(
-                user_specification,
-                imbalance_ratio,
-                len(df),
-                df,
-                target_column
-            )
+            # 3. Determine strategy using LLM (Primary) or Heuristics (Fallback)
+            strategy = "simple_oversample" # Default
+            reason = "Default strategy"
+            
+            # A. Try LLM Analysis
+            llm_decision = self._llm_analyze(user_specification, df, stats)
+            
+            if llm_decision:
+                strategy = llm_decision.get("strategy", "simple_oversample")
+                reason = llm_decision.get("llm_reason", "LLM decided based on dataset stats")
+                # If LLM found a better target column, use it
+                if llm_decision.get("target_column") and llm_decision["target_column"] in df.columns:
+                     target_column = llm_decision["target_column"]
+                     logger.info(f"LLM refined target column to: {target_column}")
+            else:
+                # B. Fallback to Heuristics
+                logger.info("LLM strategy selection failed/skipped, using heuristics")
+                strategy = self._determine_strategy(
+                    user_specification,
+                    imbalance_ratio,
+                    len(df),
+                    df,
+                    target_column
+                )
+                reason = "Heuristic decision based on dataset size and keywords"
 
-            logger.info(f"Decision: target={target_column}, strategy={strategy}, imbalance_ratio={imbalance_ratio:.2f}")
+            logger.info(f"Decision: target={target_column}, strategy={strategy}, reason={reason}")
 
             return {
                 "target_column": target_column,
                 "strategy": strategy,
+                "reason": reason,
                 "imbalance_ratio": imbalance_ratio,
                 "n_classes": n_classes
             }
@@ -247,15 +267,18 @@ Respond with ONLY a JSON object (no markdown):
             response = self.llm.invoke(prompt)
             content = response.content.strip()
             
-            # Parse JSON response
+            # Parse JSON response with robust regex
             import json
-            # Handle potential markdown code blocks
-            if "```" in content:
-                content = content.split("```")[1]
-                if content.startswith("json"):
-                    content = content[4:]
+            import re
             
-            result = json.loads(content)
+            # Extract JSON object using regex (searches for longest { ... } block)
+            match = re.search(r'\{.*\}', content, re.DOTALL)
+            if match:
+                json_str = match.group(0)
+                result = json.loads(json_str)
+            else:
+                 # Fallback: try raw content if regex fails
+                 result = json.loads(content)
             
             # Validate target column exists
             if result.get("target_column") not in df.columns:

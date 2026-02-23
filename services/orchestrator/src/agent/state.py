@@ -209,7 +209,8 @@ def get_dataset_preview(datasets: Dict[str, 'DatasetInfo'], max_rows: int = 20) 
             try:
                 # Try CSV first
                 df = pd.read_csv(io.BytesIO(content), nrows=max_rows)
-            except Exception:
+            except Exception as e:
+                logger.warning(f"CSV parse failed for '{key}', trying Parquet. Error: {e}")
                 try:
                     # Try Parquet
                     df = pd.read_parquet(io.BytesIO(content))

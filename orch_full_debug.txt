@@ -1,0 +1,20 @@
+INFO:     172.18.0.23:48904 - "POST /v1/chat/stream HTTP/1.1" 200 OK
+{"timestamp": "2026-02-23T12:11:15.798872Z", "level": "INFO", "service": "orchestrator", "request_id": "8ad99446-d4de-425f-addb-05d549a8cee5", "message": "Planner: Starting", "logger": "src.agent.nodes", "module": "nodes", "function": "planner_node", "line": 112}
+{"timestamp": "2026-02-23T12:11:19.962824Z", "level": "INFO", "service": "orchestrator", "request_id": "8ad99446-d4de-425f-addb-05d549a8cee5", "message": "Planner: Created 1 steps: analyze_dataset_eda", "logger": "src.agent.nodes", "module": "nodes", "function": "planner_node", "line": 162}
+{"timestamp": "2026-02-23T12:11:19.984357Z", "level": "INFO", "service": "orchestrator", "request_id": "8ad99446-d4de-425f-addb-05d549a8cee5", "message": "Executor: Step 1/1 - analyze_dataset_eda", "logger": "src.agent.nodes", "module": "nodes", "function": "tool_executor_node", "line": 195}
+{"timestamp": "2026-02-23T12:11:27.148383Z", "level": "INFO", "service": "orchestrator", "request_id": "8ad99446-d4de-425f-addb-05d549a8cee5", "message": "Executor: Step 1 completed successfully", "logger": "src.agent.nodes", "module": "nodes", "function": "tool_executor_node", "line": 473}
+{"timestamp": "2026-02-23T12:11:27.158973Z", "level": "INFO", "service": "orchestrator", "request_id": "8ad99446-d4de-425f-addb-05d549a8cee5", "message": "Responder: Generating response", "logger": "src.agent.nodes", "module": "nodes", "function": "responder_node", "line": 507}
+{"timestamp": "2026-02-23T12:11:39.920055Z", "level": "INFO", "service": "orchestrator", "request_id": "8ad99446-d4de-425f-addb-05d549a8cee5", "message": "Saved conversation for thread c95cd69c-2427-4a0e-b04f-d77da35ad9cb (chat_only=False)", "logger": "src.app.core.conversation_manager", "module": "conversation_manager", "function": "save_conversation", "line": 165}
+
+Disabling PyTorch because PyTorch >= 2.4 is required but found 2.2.2+cpu
+PyTorch was not found. Models won't be available and only tokenizers, configuration and file/data utilities can be used.
+INFO:     Started server process [1]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
+Disabling PyTorch because PyTorch >= 2.4 is required but found 2.2.2+cpu
+PyTorch was not found. Models won't be available and only tokenizers, configuration and file/data utilities can be used.
+INFO:     Started server process [1]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)

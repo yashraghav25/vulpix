@@ -19,6 +19,13 @@ PROFILE_URL = os.getenv("PROFILE_URL", "http://profile-service:8002/v1")
 EXTENSION_URL = os.getenv("EXTENSION_URL", "http://row-extension:8012/v1")
 VISUALIZATION_URL = os.getenv("VISUALIZATION_URL", "http://visualization-service:8010/v1")
 
+# VulChat Services (integrated)
+EDA_URL = os.getenv("EDA_URL", "http://eda-service:8014/v1")
+SQL_URL = os.getenv("SQL_URL", "http://sql-service:8015/v1")
+PII_URL = os.getenv("PII_URL", "http://pii-service:8016/v1")
+INSIGHTS_URL = os.getenv("INSIGHTS_URL", "http://insights-service:8017/v1")
+JOIN_URL = os.getenv("JOIN_URL", "http://join-service:8018/v1")
+
 
 # --- HTTP Helpers with Correlation ID Propagation ---
 
@@ -318,6 +325,131 @@ def visualize_dataset(dataset_url: str, user_id: str, user_specification: str, t
 
 
 # ==============================================================================
+# TOOL 11: EDA SERVICE (from VulChat)
+# ==============================================================================
+
+def analyze_dataset_eda(dataset_url: str, user_id: str, user_specification: str) -> str:
+    """
+    Perform exploratory data analysis on a dataset.
+    Includes summary stats, correlation, distribution, outliers, hypothesis tests, and narrative.
+    The service agent decides which analyses to run based on user_specification.
+    """
+    payload = {
+        "dataset_url": dataset_url,
+        "user_id": user_id,
+        "user_specification": user_specification
+    }
+    resp = _post(f"{EDA_URL}/analyze", payload)
+    if resp.get("error"):
+        return f"Error: {resp['error']}"
+    
+    # Return full valid response for tool_executor_node to parse artifacts
+    return resp
+
+
+# ==============================================================================
+# TOOL 12: SQL SERVICE (from VulChat)
+# ==============================================================================
+
+def query_dataset_sql(dataset_url: str, user_id: str, user_specification: str) -> str:
+    """
+    Execute a natural-language SQL query against a dataset.
+    The service translates user_specification to SQL and executes via DuckDB.
+    Safe — blocks DROP/DELETE/UPDATE.
+    """
+    payload = {
+        "dataset_url": dataset_url,
+        "user_id": user_id,
+        "user_specification": user_specification
+    }
+    resp = _post(f"{SQL_URL}/query", payload)
+    if "error" in resp:
+        return f"Error: {resp['error']}"
+    return f"SQL query complete. Query: {resp.get('query_executed')}. Rows: {resp.get('row_count')}. Columns: {resp.get('columns')}. Trace: {resp.get('trace', [])}"
+
+
+# ==============================================================================
+# TOOL 13: PII SERVICE — detect (from VulChat)
+# ==============================================================================
+
+def detect_pii(dataset_url: str, user_id: str) -> str:
+    """
+    Detect PII (personally identifiable information) columns in a dataset.
+    Read-only — does not modify the data.
+    """
+    payload = {
+        "dataset_url": dataset_url,
+        "user_id": user_id
+    }
+    resp = _post(f"{PII_URL}/detect", payload)
+    if "error" in resp:
+        return f"Error: {resp['error']}"
+    return f"PII detection complete. PII detected: {resp.get('pii_detected')}. Columns: {resp.get('pii_columns')}. Reasons: {resp.get('reasons')}"
+
+
+# ==============================================================================
+# TOOL 14: PII SERVICE — sanitize (from VulChat)
+# ==============================================================================
+
+def sanitize_pii(dataset_url: str, user_id: str, user_specification: str = "Remove all PII") -> str:
+    """
+    Detect and REMOVE PII columns from a dataset.
+    Creates a new sanitized dataset with PII columns stripped out.
+    Returns the new dataset URL.
+    """
+    payload = {
+        "dataset_url": dataset_url,
+        "user_id": user_id,
+        "user_specification": user_specification
+    }
+    resp = _post(f"{PII_URL}/sanitize", payload)
+    if "error" in resp:
+        return f"Error: {resp['error']}"
+    return f"PII sanitization complete. Summary: {resp.get('summary')}. Dataset ID: {resp.get('dataset_id')}. URL: {resp.get('dataset_url')}. Removed: {resp.get('columns_removed')}. Trace: {resp.get('trace', [])}"
+
+
+# ==============================================================================
+# TOOL 15: INSIGHTS SERVICE (from VulChat)
+# ==============================================================================
+
+def generate_dataset_insights(dataset_url: str, user_id: str, user_specification: str) -> str:
+    """
+    Generate business narrative and insights from a dataset using LLM.
+    Produces human-readable analysis of trends, anomalies, and recommendations.
+    """
+    payload = {
+        "dataset_url": dataset_url,
+        "user_id": user_id,
+        "user_specification": user_specification
+    }
+    resp = _post(f"{INSIGHTS_URL}/generate", payload)
+    if "error" in resp:
+        return f"Error: {resp['error']}"
+    return f"Insights generated. {resp.get('insights', 'No insights')}. Trace: {resp.get('trace', [])}"
+
+
+# ==============================================================================
+# TOOL 16: JOIN SERVICE (from VulChat)
+# ==============================================================================
+
+def join_datasets(dataset_urls: list, user_id: str, user_specification: str) -> str:
+    """
+    Join 2-3 datasets on common columns.
+    The service agent determines join keys and type (inner/left/right/outer).
+    Returns a new merged dataset.
+    """
+    payload = {
+        "dataset_urls": dataset_urls,
+        "user_id": user_id,
+        "user_specification": user_specification
+    }
+    resp = _post(f"{JOIN_URL}/join", payload)
+    if "error" in resp:
+        return f"Error: {resp['error']}"
+    return f"Join complete. Summary: {resp.get('summary')}. Dataset ID: {resp.get('dataset_id')}. URL: {resp.get('dataset_url')}. Rows: {resp.get('row_count')}. Trace: {resp.get('trace', [])}"
+
+
+# ==============================================================================
 # TOOL REGISTRY - For Planner Discovery
 # ==============================================================================
 
@@ -477,6 +609,91 @@ TOOL_REGISTRY = [
             "Args: dataset_url, user_id, user_specification (chart type, columns to visualize, title, flavors)."
         ),
         "func": visualize_dataset
+    },
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # 11. EDA SERVICE — Exploratory Data Analysis (from VulChat)
+    # ─────────────────────────────────────────────────────────────────────────
+    {
+        "name": "analyze_dataset_eda",
+        "description": (
+            "Perform comprehensive exploratory data analysis on a dataset. "
+            "Includes: summary statistics, correlation analysis, distribution analysis, outlier detection (IQR), "
+            "hypothesis testing (t-test), normality test (Shapiro-Wilk), and natural language narrative insights. "
+            "The service agent decides which analyses to run based on the user request. "
+            "Args: dataset_url, user_id, user_specification (what to analyze, e.g. 'full overview', 'check outliers', 'test normality')."
+        ),
+        "func": analyze_dataset_eda
+    },
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # 12. SQL SERVICE — Natural language SQL queries (from VulChat)
+    # ─────────────────────────────────────────────────────────────────────────
+    {
+        "name": "query_dataset_sql",
+        "description": (
+            "Execute a natural language query against a dataset using SQL. "
+            "Translates the user's request into a SQL query and executes it via DuckDB. "
+            "Supports SELECT, WHERE, GROUP BY, ORDER BY, LIMIT. Blocks dangerous operations (DROP, DELETE, UPDATE). "
+            "Args: dataset_url, user_id, user_specification (natural language query, e.g. 'show all rows where revenue > 5000')."
+        ),
+        "func": query_dataset_sql
+    },
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # 13. PII SERVICE — PII Detection (from VulChat)
+    # ─────────────────────────────────────────────────────────────────────────
+    {
+        "name": "detect_pii",
+        "description": (
+            "Detect Personally Identifiable Information (PII) columns in a dataset. "
+            "Read-only — does NOT modify data. Uses LLM analysis with keyword fallback. "
+            "Returns list of PII columns and reasons. "
+            "Args: dataset_url, user_id."
+        ),
+        "func": detect_pii
+    },
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # 14. PII SERVICE — PII Sanitization (from VulChat)
+    # ─────────────────────────────────────────────────────────────────────────
+    {
+        "name": "sanitize_pii",
+        "description": (
+            "Detect and REMOVE PII columns from a dataset, creating a sanitized copy. "
+            "Uploads cleaned dataset to Data Service and returns new URL/ID. "
+            "Use when user wants to strip sensitive data before analysis or sharing. "
+            "Args: dataset_url, user_id, user_specification."
+        ),
+        "func": sanitize_pii
+    },
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # 15. INSIGHTS SERVICE — Business narrative (from VulChat)
+    # ─────────────────────────────────────────────────────────────────────────
+    {
+        "name": "generate_dataset_insights",
+        "description": (
+            "Generate business-relevant narrative insights from a dataset using LLM. "
+            "Analyzes data sample and statistics to produce human-readable analysis. "
+            "Highlights trends, anomalies, key findings, and actionable recommendations. "
+            "Args: dataset_url, user_id, user_specification (focus area, e.g. 'revenue trends', 'customer churn')."
+        ),
+        "func": generate_dataset_insights
+    },
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # 16. JOIN SERVICE — Dataset merging (from VulChat)
+    # ─────────────────────────────────────────────────────────────────────────
+    {
+        "name": "join_datasets",
+        "description": (
+            "Join (merge) 2-3 datasets on common columns. "
+            "The service agent determines join keys and type (inner/left/right/outer) from user request. "
+            "Creates a new merged dataset and uploads it. Max 3 datasets. "
+            "Args: dataset_urls (list of GCS URLs), user_id, user_specification (join keys, join type, constraints)."
+        ),
+        "func": join_datasets
     }
 ]
 
