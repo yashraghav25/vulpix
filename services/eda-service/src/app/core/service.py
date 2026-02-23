@@ -167,7 +167,7 @@ def _generate_markdown_report(
         s = analyses["summary"]
         report.append("## 1. Summary Statistics")
         desc = pd.DataFrame(s["stats"])
-        report.append(desc.to_markdown())
+        report.append(desc.to_markdown(tablefmt="github", floatfmt=".2f"))
         report.append("\n")
 
     # 2. Missingness
@@ -185,7 +185,7 @@ def _generate_markdown_report(
         # Filter only columns with missing values
         miss_df = miss_df[miss_df["Missing Count"] > 0]
         if not miss_df.empty:
-            report.append(miss_df.to_markdown())
+            report.append(miss_df.to_markdown(tablefmt="github", floatfmt=".1f"))
         else:
             report.append("No missing values found.")
         report.append("\n")

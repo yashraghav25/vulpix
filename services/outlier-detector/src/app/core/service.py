@@ -74,7 +74,7 @@ Output a single authoritative, reassuring sentence."""
         try:
             logger.info("Downloading dataset from GCS URL")
             response = self._request_with_retry("GET", dataset_url, timeout=120)
-            return pd.read_csv(io.StringIO(response.text))
+            return pd.read_csv(io.BytesIO(response.content))
         except Exception as e:
             raise ValueError(f"Failed to download dataset: {e}")
 

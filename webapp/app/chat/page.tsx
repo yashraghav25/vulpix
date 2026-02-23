@@ -44,6 +44,7 @@ export default function ChatPage() {
     prompt: string;
     datasetUrl?: string;
   } | null>(null);
+  const [abortController, setAbortController] = useState<AbortController | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -314,6 +315,9 @@ export default function ChatPage() {
       }
     }
 
+    const controller = new AbortController();
+    setAbortController(controller);
+
     setIsLoading(true);
     setIsStreaming(true);
     setStreamingRequest({
@@ -400,6 +404,17 @@ export default function ChatPage() {
     });
   }, []);
 
+  // Handle manual stop
+  const handleStopMessage = useCallback(() => {
+    if (abortController) {
+      abortController.abort();
+      setAbortController(null);
+      setIsStreaming(false);
+      setIsLoading(false);
+      setStreamingRequest(null);
+    }
+  }, [abortController]);
+
   // Handle streaming error
   const handleStreamError = useCallback((error: string) => {
     setIsStreaming(false);
@@ -477,6 +492,7 @@ export default function ChatPage() {
               <LiveSteps
                 isActive={isStreaming}
                 requestPayload={streamingRequest}
+                abortSignal={abortController?.signal}
                 onComplete={handleStreamComplete}
                 onError={handleStreamError}
               />
@@ -502,6 +518,7 @@ export default function ChatPage() {
         {/* Chat Input */}
         <ChatInput
           onSend={handleSendMessage}
+          onStop={handleStopMessage}
           placeholder="Ask Vulpix..."
           disabled={isLoading}
         />

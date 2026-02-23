@@ -43,7 +43,7 @@ def _download_dataset(dataset_url: str) -> pd.DataFrame:
         logger.info("Downloading dataset from GCS URL")
         resp = requests.get(dataset_url, timeout=120)
         resp.raise_for_status()
-        return pd.read_csv(io.StringIO(resp.text))
+        return pd.read_csv(io.BytesIO(resp.content))
     except Exception as e:
         raise ValueError(f"Failed to download dataset: {e}")
 

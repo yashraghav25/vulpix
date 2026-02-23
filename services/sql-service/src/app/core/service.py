@@ -10,6 +10,9 @@ from typing import Dict, Any
 logger = logging.getLogger(__name__)
 
 
+DATA_SERVICE_URL = os.getenv("DATA_SERVICE_URL", "http://data-service:8009/v1")
+
+
 # =============================================================================
 # LLM HELPER — Vulpix pattern (Gemini first, OpenAI fallback)
 # =============================================================================
@@ -44,7 +47,7 @@ def _download_dataset(dataset_url: str) -> pd.DataFrame:
         logger.info("Downloading dataset from GCS URL")
         resp = requests.get(dataset_url, timeout=120)
         resp.raise_for_status()
-        return pd.read_csv(io.StringIO(resp.text))
+        return pd.read_csv(io.BytesIO(resp.content))
     except Exception as e:
         raise ValueError(f"Failed to download dataset: {e}")
 
@@ -130,7 +133,20 @@ Return ONLY a JSON object:
 class SQLService:
     """SQL Service — translates NL to SQL, executes on DuckDB, returns results."""
 
-    def query(self, dataset_url: str, user_specification: str) -> Dict[str, Any]:
+    def _request_with_retry(self, method, url, **kwargs):
+        """HTTP request with 3 retries."""
+        import time
+        for attempt in range(3):
+            try:
+                resp = requests.request(method, url, **kwargs)
+                resp.raise_for_status()
+                return resp
+            except requests.RequestException as e:
+                if attempt == 2:
+                    raise e
+                time.sleep(1)
+
+    def query(self, dataset_url: str, user_id: str, user_specification: str) -> Dict[str, Any]:
         trace = []
 
         # 1. Download
@@ -151,12 +167,36 @@ class SQLService:
 
             trace.append(f"Query returned {len(result_df)} rows")
 
+            # 4. Upload result dataset to Data Service
+            csv_data = result_df.to_csv(index=False)
+            try:
+                response = self._request_with_retry(
+                    "POST",
+                    f"{DATA_SERVICE_URL}/upload",
+                    data={
+                        "user_id": user_id,
+                        "data": csv_data,
+                        "filename": "sql_query_result.csv",
+                    },
+                    timeout=120,
+                )
+                upload_result = response.json()
+                dataset_id = upload_result.get("dataset_id")
+                dataset_url_new = upload_result.get("dataset_url")
+                trace.append(f"Uploaded SQL result: {dataset_id}")
+            except Exception as e:
+                trace.append(f"Failed to upload SQL result: {e}")
+                dataset_id = None
+                dataset_url_new = None
+
             return {
                 "summary": f"Executed: {sql_query}",
                 "columns": list(result_df.columns),
                 "rows": result_df.head(100).to_dict("records"),
                 "row_count": len(result_df),
                 "query_executed": sql_query,
+                "dataset_id": dataset_id,
+                "dataset_url": dataset_url_new,
                 "trace": trace,
             }
         except Exception as e:
@@ -167,5 +207,7 @@ class SQLService:
                 "rows": [],
                 "row_count": 0,
                 "query_executed": sql_query,
+                "dataset_id": None,
+                "dataset_url": None,
                 "trace": trace,
             }

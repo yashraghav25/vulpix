@@ -59,8 +59,14 @@ def _post(url: str, payload: Dict[str, Any], thread_id: str = None) -> Dict[str,
         resp.raise_for_status()
         return resp.json()
     except requests.exceptions.RequestException as e:
-        logger.error(f"Request failed to {url}: {e}")
-        return {"error": str(e)}
+        error_details = str(e)
+        if hasattr(e, 'response') and e.response is not None:
+            try:
+                error_details = f"{e} - Body: {e.response.text}"
+            except:
+                pass
+        logger.error(f"Request failed to {url}: {error_details}")
+        return {"error": error_details}
 
 
 def _get(url: str, params: Dict[str, Any] = None) -> Dict[str, Any]:
@@ -91,8 +97,23 @@ def balance_dataset(dataset_url: str, user_id: str, user_specification: str) -> 
     }
     resp = _post(f"{BALANCING_URL}/balance", payload)
     if "error" in resp:
-        return f"Error: {resp['error']}"
-    return f"Dataset balanced. Summary: {resp.get('summary', 'No summary')}. Dataset ID: {resp.get('dataset_id')}. URL: {resp.get('dataset_url')}. New counts: {resp.get('new_counts', {})}. Trace: {resp.get('trace', [])}"
+        return {"error": resp["error"]}
+    
+    formatted = {
+        "summary": f"Dataset balanced. {resp.get('summary', '')}".strip(),
+        "trace": resp.get('trace', []),
+        "metrics": {"new_counts": resp.get('new_counts', {})}
+    }
+    if resp.get("dataset_url"):
+        formatted["datasets"] = {
+            "balanced_output": {
+                "dataset_id": resp.get("dataset_id", "unknown"),
+                "url": resp.get("dataset_url"),
+                "tool_name": "balance_dataset",
+                "description": "Balanced version of dataset"
+            }
+        }
+    return formatted
 
 
 # ==============================================================================
@@ -111,8 +132,22 @@ def add_column_with_llm(dataset_url: str, user_id: str, user_specification: str)
     }
     resp = _post(f"{COLUMN_LLM_URL}/add-column", payload)
     if "error" in resp:
-        return f"Error: {resp['error']}"
-    return f"Column added. Summary: {resp.get('summary', 'No summary')}. Dataset ID: {resp.get('dataset_id')}. URL: {resp.get('dataset_url')}. Trace: {resp.get('trace', [])}"
+        return {"error": resp["error"]}
+        
+    formatted = {
+        "summary": f"Column added. {resp.get('summary', '')}".strip(),
+        "trace": resp.get('trace', [])
+    }
+    if resp.get("dataset_url"):
+        formatted["datasets"] = {
+            "augmented_output": {
+                "dataset_id": resp.get("dataset_id", "unknown"),
+                "url": resp.get("dataset_url"),
+                "tool_name": "add_column_with_llm",
+                "description": "Dataset with new LLM-generated column"
+            }
+        }
+    return formatted
 
 
 # ==============================================================================
@@ -132,13 +167,22 @@ def generate_synthetic_data(dataset_url: str, user_id: str, user_specification: 
     }
     resp = _post(f"{GENERATOR_URL}/generate", payload)
     if "error" in resp:
-        return f"Error: {resp['error']}"
-    return (
-        f"Synthetic data generated. Summary: {resp.get('summary', 'No summary')}. "
-        f"Dataset ID: {resp.get('dataset_id')}. URL: {resp.get('dataset_url')}. "
-        f"Rows: {resp.get('rows_generated')}. Model: {resp.get('model_type')}. "
-        f"Trace: {resp.get('trace', [])}"
-    )
+        return {"error": resp["error"]}
+        
+    formatted = {
+        "summary": f"Synthetic data generated ({resp.get('rows_generated')} rows using {resp.get('model_type')}). {resp.get('summary', '')}".strip(),
+        "trace": resp.get('trace', [])
+    }
+    if resp.get("dataset_url"):
+        formatted["datasets"] = {
+            "synthetic_output": {
+                "dataset_id": resp.get("dataset_id", "unknown"),
+                "url": resp.get("dataset_url"),
+                "tool_name": "generate_synthetic_data",
+                "description": f"Synthetic dataset ({resp.get('rows_generated')} rows)"
+            }
+        }
+    return formatted
 
 
 # ==============================================================================
@@ -157,8 +201,22 @@ def impute_missing(dataset_url: str, user_id: str, user_specification: str) -> s
     }
     resp = _post(f"{IMPUTER_URL}/impute", payload)
     if "error" in resp:
-        return f"Error: {resp['error']}"
-    return f"Imputation complete. Dataset ID: {resp.get('dataset_id')}. URL: {resp.get('dataset_url')}. Cells imputed: {resp.get('cells_imputed')}"
+        return {"error": resp["error"]}
+        
+    formatted = {
+        "summary": f"Imputation complete ({resp.get('cells_imputed')} cells using {resp.get('strategy_used')}). {resp.get('summary', '')}".strip(),
+        "trace": resp.get('trace', [])
+    }
+    if resp.get("dataset_url"):
+        formatted["datasets"] = {
+            "imputed_output": {
+                "dataset_id": resp.get("dataset_id", "unknown"),
+                "url": resp.get("dataset_url"),
+                "tool_name": "impute_missing",
+                "description": f"Imputed dataset ({resp.get('cells_imputed')} cells modified)"
+            }
+        }
+    return formatted
 
 
 # ==============================================================================
@@ -177,8 +235,30 @@ def train_prediction_model(dataset_url: str, user_id: str, user_specification: s
     }
     resp = _post(f"{MODELING_URL}/train", payload)
     if "error" in resp:
-        return f"Error: {resp['error']}"
-    return f"Model trained. Artifact ID: {resp.get('model_id')}. Artifact URL: {resp.get('model_url')}. Metrics: {resp.get('metrics')}"
+        return {"error": resp["error"]}
+        
+    formatted = {
+        "summary": f"Model trained successfully ({resp.get('model_architecture', 'unknown')}). Accuracy/R2: {resp.get('performance_metric', 'N/A')}",
+        "trace": resp.get('trace', []),
+        "datasets": {
+            "model_training_input": {
+                "dataset_id": "original",
+                "url": dataset_url,
+                "tool_name": "train_prediction_model",
+                "description": f"Dataset used to train {resp.get('model_type', 'model')}"
+            }
+        },
+        "artifacts": {
+            "trained_model_artifact": {
+                 "id": resp.get("model_id"),
+                 "url": resp.get("model_url"),
+                 "name": f"Trained {resp.get('model_type', 'ML Model')}",
+                 "type": "model",
+                 "filename": "model.pkl"
+            }
+        }
+    }
+    return formatted
 
 
 def predict_with_model(model_id: str, dataset_url: str, user_id: str) -> str:
@@ -190,8 +270,21 @@ def predict_with_model(model_id: str, dataset_url: str, user_id: str) -> str:
     }
     resp = _post(f"{MODELING_URL}/predict", payload)
     if "error" in resp:
-        return f"Error: {resp['error']}"
-    return f"Predictions complete. Dataset ID: {resp.get('dataset_id')}. URL: {resp.get('dataset_url')}"
+        return {"error": resp["error"]}
+        
+    formatted = {
+        "summary": f"Predictions generated on {resp.get('rows_predicted', 'an unknown number of')} rows using model {model_id}.",
+        "trace": resp.get('trace', []),
+        "datasets": {
+            "prediction_output": {
+                "dataset_id": resp.get("dataset_id", "unknown"),
+                "url": resp.get("dataset_url"),
+                "tool_name": "predict_with_model",
+                "description": "Dataset containing new predictions"
+            }
+        }
+    }
+    return formatted
 
 
 # ==============================================================================
@@ -210,8 +303,22 @@ def detect_outliers(dataset_url: str, user_id: str, user_specification: str) -> 
     }
     resp = _post(f"{OUTLIER_URL}/detect", payload)
     if "error" in resp:
-        return f"Error: {resp['error']}"
-    return f"Outlier detection complete. Dataset ID: {resp.get('dataset_id')}. URL: {resp.get('dataset_url')}. Outliers found: {resp.get('outlier_count')}"
+        return {"error": resp["error"]}
+        
+    formatted = {
+        "summary": f"Outlier detection complete ({resp.get('outlier_count')} outliers detected). Action taken: {resp.get('action_taken')}. {resp.get('summary', '')}".strip(),
+        "trace": resp.get('trace', [])
+    }
+    if resp.get("dataset_url"):
+        formatted["datasets"] = {
+            "outlier_output": {
+                "dataset_id": resp.get("dataset_id", "unknown"),
+                "url": resp.get("dataset_url"),
+                "tool_name": "detect_outliers",
+                "description": f"Dataset with outliers handled ({resp.get('action_taken')})"
+            }
+        }
+    return formatted
 
 
 # ==============================================================================
@@ -284,8 +391,21 @@ def extend_dataset(dataset_url: str, user_id: str, user_specification: str) -> s
     }
     resp = _post(f"{EXTENSION_URL}/extend", payload)
     if "error" in resp:
-        return f"Error: {resp['error']}"
-    return f"Dataset extended. Summary: {resp.get('summary', 'No summary')}. Dataset ID: {resp.get('dataset_id')}. URL: {resp.get('dataset_url')}. Rows added: {resp.get('rows_added')}. Trace: {resp.get('trace', [])}"
+        return {"error": resp["error"]}
+
+    formatted = {
+        "summary": f"Dataset extended. Summary: {resp.get('summary', 'No summary')}. Rows added: {resp.get('rows_added')}.",
+        "trace": resp.get('trace', []),
+        "datasets": {
+            "extended_output": {
+                "dataset_id": resp.get("dataset_id", "unknown"),
+                "url": resp.get("dataset_url"),
+                "tool_name": "extend_dataset",
+                "description": "Dataset expanded with synthetic rows"
+            }
+        }
+    }
+    return formatted
 
 
 # ==============================================================================
@@ -304,24 +424,17 @@ def visualize_dataset(dataset_url: str, user_id: str, user_specification: str, t
     }
     resp = _post(f"{VISUALIZATION_URL}/visualize", payload, thread_id=thread_id)
     if "error" in resp:
-        return f"Error: {resp['error']}"
-    
-    # Handle multiple artifacts (e.g. from 'all' mode)
-    artifacts = resp.get('artifacts')
-    if artifacts:
-        # Format list of artifacts
-        artifacts_desc = "; ".join([f"{a['type']} (ID: {a['artifact_id']})" for a in artifacts])
-        return (
-            f"Visualizations created. Mode: {resp.get('chart_type')}. "
-            f"Summary: {resp.get('summary', 'No summary')}. "
-            f"Artifacts Created: [{artifacts_desc}]. "
-            f"Trace: {resp.get('trace', [])}"
-        )
+        return {"error": resp["error"]}
 
-    metadata = resp.get('metadata', {})
-    meta_str = f"Timestamp: {metadata.get('timestamp')}. Thread ID: {metadata.get('thread_id')}."
-    
-    return f"Visualization created. Summary: {resp.get('summary', 'No summary')}. Artifact ID: {resp.get('artifact_id')}. Artifact URL: {resp.get('artifact_url')}. Type: {resp.get('chart_type')}. {meta_str} Trace: {resp.get('trace', [])}"
+    resp["datasets"] = {
+        "visualized_dataset": {
+            "dataset_id": "original",
+            "url": dataset_url,
+            "tool_name": "visualize_dataset",
+            "description": "Original dataset used for visualization"
+        }
+    }
+    return resp
 
 
 # ==============================================================================
@@ -340,10 +453,21 @@ def analyze_dataset_eda(dataset_url: str, user_id: str, user_specification: str)
         "user_specification": user_specification
     }
     resp = _post(f"{EDA_URL}/analyze", payload)
-    if resp.get("error"):
-        return f"Error: {resp['error']}"
+    if "error" in resp:
+        return {"error": resp["error"]}
     
     # Return full valid response for tool_executor_node to parse artifacts
+    # Explicitly inject the input dataset so the orchestrator retains it
+    if "datasets" not in resp:
+        resp["datasets"] = {}
+        
+    resp["datasets"]["eda_input"] = {
+        "dataset_id": resp.get("dataset_id", "unknown"),
+        "url": dataset_url,
+        "tool_name": "analyze_dataset_eda",
+        "description": "Original dataset analyzed by EDA"
+    }
+    
     return resp
 
 
@@ -364,8 +488,22 @@ def query_dataset_sql(dataset_url: str, user_id: str, user_specification: str) -
     }
     resp = _post(f"{SQL_URL}/query", payload)
     if "error" in resp:
-        return f"Error: {resp['error']}"
-    return f"SQL query complete. Query: {resp.get('query_executed')}. Rows: {resp.get('row_count')}. Columns: {resp.get('columns')}. Trace: {resp.get('trace', [])}"
+        return {"error": resp["error"]}
+        
+    rows_text = str(resp.get('rows', []))[:3000]
+    formatted = {
+        "summary": f"SQL executed: {resp.get('query_executed')}\nColumns: {resp.get('columns')}\nRows (showing max 3000 chars): {rows_text}",
+        "trace": resp.get('trace', []),
+        "datasets": {
+            "sql_target": {
+                "dataset_id": resp.get("dataset_id", "original"),
+                "url": resp.get("dataset_url") or dataset_url,
+                "tool_name": "query_dataset_sql",
+                "description": "Dataset returned by SQL query"
+            }
+        }
+    }
+    return formatted
 
 
 # ==============================================================================
@@ -404,8 +542,21 @@ def sanitize_pii(dataset_url: str, user_id: str, user_specification: str = "Remo
     }
     resp = _post(f"{PII_URL}/sanitize", payload)
     if "error" in resp:
-        return f"Error: {resp['error']}"
-    return f"PII sanitization complete. Summary: {resp.get('summary')}. Dataset ID: {resp.get('dataset_id')}. URL: {resp.get('dataset_url')}. Removed: {resp.get('columns_removed')}. Trace: {resp.get('trace', [])}"
+        return {"error": resp["error"]}
+        
+    formatted = {
+        "summary": f"PII sanitization complete. Summary: {resp.get('summary')}. Removed: {resp.get('columns_removed')}.",
+        "trace": resp.get('trace', []),
+        "datasets": {
+            "sanitized_output": {
+                "dataset_id": resp.get("dataset_id", "unknown"),
+                "url": resp.get("dataset_url") or dataset_url,
+                "tool_name": "sanitize_pii",
+                "description": "Dataset with PII columns removed via Genuity Compliance"
+            }
+        }
+    }
+    return formatted
 
 
 # ==============================================================================
@@ -424,8 +575,21 @@ def generate_dataset_insights(dataset_url: str, user_id: str, user_specification
     }
     resp = _post(f"{INSIGHTS_URL}/generate", payload)
     if "error" in resp:
-        return f"Error: {resp['error']}"
-    return f"Insights generated. {resp.get('insights', 'No insights')}. Trace: {resp.get('trace', [])}"
+        return {"error": resp["error"]}
+        
+    formatted = {
+        "summary": f"Insights generated for {resp.get('focus', 'dataset')}:\n\n{resp.get('insights', 'No insights found.')}",
+        "trace": resp.get('trace', []),
+        "datasets": {
+            "insights_target": {
+                "dataset_id": "original",
+                "url": dataset_url,
+                "tool_name": "generate_dataset_insights",
+                "description": "Dataset analyzed for insights"
+            }
+        }
+    }
+    return formatted
 
 
 # ==============================================================================

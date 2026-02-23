@@ -54,7 +54,7 @@ class ModelingToolAgent:
             dataset_url = dataset_url.strip().rstrip('.')
             response = requests.get(dataset_url, timeout=60)
             response.raise_for_status()
-            df = pd.read_csv(io.StringIO(response.text), nrows=500)
+            df = pd.read_csv(io.BytesIO(response.content), nrows=500)
             
             # Try LLM-based decision first
             if self.llm and user_specification:

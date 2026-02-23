@@ -4,6 +4,8 @@ import { Message } from '@/lib/types';
 import Image from 'next/image';
 import { DatasetCard, ArtifactCard } from './DatasetArtifactCards';
 import { WorkflowStepsSummary } from './WorkflowStepsSummary';
+import { MarkdownArtifactViewer } from './MarkdownArtifactViewer';
+import { ImageArtifactViewer } from './ImageArtifactViewer';
 import { ExternalLink, Paperclip } from 'lucide-react';
 import { useState, useEffect, useRef } from 'react';
 import ReactMarkdown from 'react-markdown';
@@ -146,12 +148,28 @@ export function MessageBubble({ message, isLoading = false }: MessageBubbleProps
               {/* Artifacts Section (Assistant) */}
               {message.artifacts && message.artifacts.length > 0 && (
                 <div className="mt-6 space-y-3">
-                  <h4 className="text-xs font-semibold text-neutral-500 uppercase tracking-wider">Artifacts</h4>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {message.artifacts.map((artifact) => (
-                      <ArtifactCard key={artifact.id} artifact={artifact} />
-                    ))}
-                  </div>
+                  {message.artifacts.filter(a =>
+                    !a.type?.includes('markdown') && !a.name?.endsWith('.md') && !(a as any).filename?.endsWith('.md') &&
+                    !a.type?.includes('visualization') && !a.type?.includes('image') && !a.type?.includes('chart') &&
+                    !a.name?.endsWith('.png') && !a.name?.endsWith('.jpg') && !a.name?.endsWith('.jpeg') &&
+                    !(a as any).filename?.endsWith('.png') && !(a as any).filename?.endsWith('.jpg') && !(a as any).filename?.endsWith('.jpeg')
+                  ).length > 0 && (
+                      <>
+                        <h4 className="text-xs font-semibold text-neutral-500 uppercase tracking-wider">Artifacts</h4>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          {message.artifacts.filter(a =>
+                            !a.type?.includes('markdown') && !a.name?.endsWith('.md') && !(a as any).filename?.endsWith('.md') &&
+                            !a.type?.includes('visualization') && !a.type?.includes('image') && !a.type?.includes('chart') &&
+                            !a.name?.endsWith('.png') && !a.name?.endsWith('.jpg') && !a.name?.endsWith('.jpeg') &&
+                            !(a as any).filename?.endsWith('.png') && !(a as any).filename?.endsWith('.jpg') && !(a as any).filename?.endsWith('.jpeg')
+                          ).map((artifact) => (
+                            <ArtifactCard key={artifact.id} artifact={artifact} />
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  <MarkdownArtifactViewer artifacts={message.artifacts} />
+                  <ImageArtifactViewer artifacts={message.artifacts} />
                 </div>
               )}
             </>

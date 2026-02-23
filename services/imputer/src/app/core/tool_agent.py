@@ -52,7 +52,7 @@ class ImputerToolAgent:
             # Download sample for analysis
             response = requests.get(dataset_url, timeout=60)
             response.raise_for_status()
-            df = pd.read_csv(io.StringIO(response.text), nrows=1000)
+            df = pd.read_csv(io.BytesIO(response.content), nrows=1000)
             
             # Try LLM-based decision first
             if self.llm and user_specification:

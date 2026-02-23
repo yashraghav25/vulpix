@@ -24,6 +24,7 @@ async def query_dataset(
     try:
         result = service.query(
             dataset_url=request.dataset_url,
+            user_id=request.user_id,
             user_specification=request.user_specification
         )
         return SQLResponse(**result)

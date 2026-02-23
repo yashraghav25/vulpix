@@ -1,10 +1,11 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { Paperclip, ArrowRight, X } from 'lucide-react';
+import { Paperclip, ArrowRight, X, Square } from 'lucide-react';
 
 interface ChatInputProps {
   onSend: (message: string, file?: File) => void;
+  onStop?: () => void;
   placeholder?: string;
   disabled?: boolean;
   message?: string;
@@ -13,6 +14,7 @@ interface ChatInputProps {
 
 export function ChatInput({
   onSend,
+  onStop,
   placeholder = 'Generate a dataset calculating the weather...',
   disabled = false,
   message = '',
@@ -23,20 +25,20 @@ export function ChatInput({
   // But hooks can't be conditional.
   // Let's make it fully controlled or uncontrolled with initial value?
   // User wants parent to set it.
-  
+
   const [internalMessage, setInternalMessage] = useState('');
-  
+
   // Decide which value to use
   const isControlled = onMessageChange !== undefined;
   const displayMessage = isControlled ? message : internalMessage;
 
   const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-      const val = e.target.value;
-      if (isControlled) {
-          onMessageChange(val);
-      } else {
-          setInternalMessage(val);
-      }
+    const val = e.target.value;
+    if (isControlled) {
+      onMessageChange(val);
+    } else {
+      setInternalMessage(val);
+    }
   };
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -56,13 +58,13 @@ export function ChatInput({
     e.preventDefault();
     if ((!displayMessage.trim() && !selectedFile) || disabled) return;
     onSend(displayMessage.trim(), selectedFile || undefined);
-    
+
     if (isControlled) {
-        onMessageChange('');
+      onMessageChange('');
     } else {
-        setInternalMessage('');
+      setInternalMessage('');
     }
-    
+
     setSelectedFile(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
@@ -82,7 +84,7 @@ export function ChatInput({
     if (file) {
       const validTypes = ['.csv', '.parquet', '.xlsx', '.xls'];
       const fileExtension = '.' + file.name.split('.').pop()?.toLowerCase();
-      
+
       if (validTypes.includes(fileExtension)) {
         setSelectedFile(file);
       } else {
@@ -135,15 +137,26 @@ export function ChatInput({
               className="flex-1 resize-none bg-transparent text-base text-neutral-900 placeholder:text-neutral-400 focus:outline-none"
             />
 
-            {/* Send Button */}
-            <button
-              type="submit"
-              disabled={(!displayMessage.trim() && !selectedFile) || disabled}
-              className="flex h-10 w-10 items-center justify-center rounded-full text-neutral-700 hover:bg-neutral-100 disabled:opacity-40"
-              aria-label="Send"
-            >
-              <ArrowRight size={22} />
-            </button>
+            {/* Send / Stop Button */}
+            {disabled && onStop ? (
+              <button
+                type="button"
+                onClick={onStop}
+                className="flex h-10 w-10 items-center justify-center rounded-full text-neutral-700 hover:bg-neutral-100"
+                aria-label="Stop generating"
+              >
+                <Square size={18} fill="currentColor" />
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={(!displayMessage.trim() && !selectedFile) || disabled}
+                className="flex h-10 w-10 items-center justify-center rounded-full text-neutral-700 hover:bg-neutral-100 disabled:opacity-40"
+                aria-label="Send"
+              >
+                <ArrowRight size={22} />
+              </button>
+            )}
           </div>
 
           {/* Bottom Row */}
@@ -156,7 +169,7 @@ export function ChatInput({
               onChange={handleFileSelect}
               className="hidden"
             />
-            
+
             <button
               type="button"
               onClick={handleAttachClick}

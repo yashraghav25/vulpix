@@ -17,4 +17,6 @@ class SQLResponse(BaseModel):
     rows: List[Dict[str, Any]] = []
     row_count: int = 0
     query_executed: str = ""
+    dataset_id: Optional[str] = None
+    dataset_url: Optional[str] = None
     trace: List[str] = []

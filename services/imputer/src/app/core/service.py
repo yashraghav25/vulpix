@@ -83,7 +83,7 @@ Output a single professional sentence."""
             trace.append(f"Downloading dataset from {dataset_url}")
             logger.info("Downloading dataset for imputation")
             response = self._request_with_retry("GET", dataset_url, timeout=120)
-            df = pd.read_csv(io.StringIO(response.text))
+            df = pd.read_csv(io.BytesIO(response.content))
             
             initial_rows = len(df)
             logger.info(f"Loaded dataset: {initial_rows} rows, {len(df.columns)} columns")

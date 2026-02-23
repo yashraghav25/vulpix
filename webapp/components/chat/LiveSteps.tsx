@@ -21,6 +21,7 @@ interface LiveStepsProps {
         prompt: string;
         datasetUrl?: string;
     } | null;
+    abortSignal?: AbortSignal;
     onComplete: (response: {
         content: string;
         thread_id: string;
@@ -40,7 +41,7 @@ function formatElapsed(ms: number): string {
  * LiveSteps component that shows streaming intermediate LLM steps via SSE.
  * Tracks elapsed time per step and passes completed steps to parent for persistence.
  */
-export function LiveSteps({ isActive, requestPayload, onComplete, onError }: LiveStepsProps) {
+export function LiveSteps({ isActive, requestPayload, abortSignal, onComplete, onError }: LiveStepsProps) {
     const [status, setStatus] = useState<string>('');
     const [plan, setPlan] = useState<Step[]>([]);
     const [currentStep, setCurrentStep] = useState<number>(-1);
@@ -68,6 +69,7 @@ export function LiveSteps({ isActive, requestPayload, onComplete, onError }: Liv
             const response = await fetch('/api/chat/stream', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
+                signal: abortSignal,
                 body: JSON.stringify({
                     input: requestPayload.prompt,
                     thread_id: requestPayload.threadId,
@@ -136,7 +138,6 @@ export function LiveSteps({ isActive, requestPayload, onComplete, onError }: Liv
                                 const idx = data.step_index;
 
                                 if (data.status === 'running') {
-                                    // Mark step as running, record start time
                                     if (localPlan[idx]) {
                                         localPlan[idx] = {
                                             ...localPlan[idx],
@@ -144,7 +145,6 @@ export function LiveSteps({ isActive, requestPayload, onComplete, onError }: Liv
                                             started_at: Date.now(),
                                         };
                                     }
-                                    // Mark all prior steps as completed
                                     for (let i = 0; i < idx; i++) {
                                         if (localPlan[i] && localPlan[i].status !== 'completed' && localPlan[i].status !== 'failed') {
                                             localPlan[i] = { ...localPlan[i], status: 'completed' };
@@ -152,7 +152,6 @@ export function LiveSteps({ isActive, requestPayload, onComplete, onError }: Liv
                                     }
                                     setStatus(`Running: ${data.tool_name || data.description}...`);
                                 } else {
-                                    // Step completed/failed — compute elapsed time
                                     if (localPlan[idx]) {
                                         const startedAt = localPlan[idx].started_at;
                                         const elapsed = startedAt ? Date.now() - startedAt : (data.elapsed_ms || undefined);
@@ -175,7 +174,6 @@ export function LiveSteps({ isActive, requestPayload, onComplete, onError }: Liv
                                 break;
 
                             case 'response': {
-                                // Build final workflow steps for persistence
                                 const finalSteps: WorkflowStep[] = localPlan.map(s => ({
                                     tool_name: s.tool_name,
                                     description: s.description,
@@ -205,12 +203,17 @@ export function LiveSteps({ isActive, requestPayload, onComplete, onError }: Liv
                     }
                 }
             }
-        } catch (error) {
+        } catch (error: any) {
+            if (error.name === 'AbortError') {
+                console.log('Stream aborted by user');
+                setIsConnected(false);
+                return;
+            }
             console.error('SSE connection error:', error);
             setIsConnected(false);
             onError?.(error instanceof Error ? error.message : 'Connection failed');
         }
-    }, [requestPayload, onComplete, onError]);
+    }, [requestPayload, abortSignal, onComplete, onError]);
 
     const hasConnected = useRef(false);
 
@@ -269,12 +272,12 @@ export function LiveSteps({ isActive, requestPayload, onComplete, onError }: Liv
                         <div
                             key={idx}
                             className={`flex items-center gap-2.5 text-sm px-3 py-2 rounded-lg transition-all duration-200 ${step.status === 'running'
-                                    ? 'bg-violet-100 border border-violet-300'
-                                    : step.status === 'completed'
-                                        ? 'bg-green-50/80'
-                                        : step.status === 'failed'
-                                            ? 'bg-red-50/80'
-                                            : 'bg-white/50'
+                                ? 'bg-violet-100 border border-violet-300'
+                                : step.status === 'completed'
+                                    ? 'bg-green-50/80'
+                                    : step.status === 'failed'
+                                        ? 'bg-red-50/80'
+                                        : 'bg-white/50'
                                 }`}
                         >
                             {/* Status Icon */}
@@ -294,12 +297,12 @@ export function LiveSteps({ isActive, requestPayload, onComplete, onError }: Liv
                             {/* Step Description */}
                             <span
                                 className={`flex-1 ${step.status === 'running'
-                                        ? 'text-violet-800 font-medium'
-                                        : step.status === 'completed'
-                                            ? 'text-green-700'
-                                            : step.status === 'failed'
-                                                ? 'text-red-700'
-                                                : 'text-neutral-500'
+                                    ? 'text-violet-800 font-medium'
+                                    : step.status === 'completed'
+                                        ? 'text-green-700'
+                                        : step.status === 'failed'
+                                            ? 'text-red-700'
+                                            : 'text-neutral-500'
                                     }`}
                             >
                                 {step.description || step.tool_name.replace(/_/g, ' ')}
