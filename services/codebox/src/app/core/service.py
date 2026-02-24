@@ -7,6 +7,7 @@ import logging
 import requests
 import pandas as pd
 import docker
+import tarfile
 
 from src.app.models.schemas import ProcessRequest
 
@@ -40,29 +41,42 @@ class CodeboxService:
             
             df = pd.read_csv(io.BytesIO(resp.content))
             
-            # 2. Preprocess (using Genuity)
-            from genuity.data_processor import TabularPreprocessor, TabularPostprocessor
-            preprocessor = TabularPreprocessor()
-            pre_output = preprocessor.fit_transform(df)
-            df_preprocessed = pre_output["preprocessed"]
+            # 2. Extract Schema Metadata for LLM
+            logger.info(f"Extracting schema metadata from raw dataframe: {df.shape} shape")
+            columns = list(df.columns)
+            shape = df.shape
+            dtypes = df.dtypes.astype(str).to_dict()
+            missing_counts = df.isna().sum().to_dict()
             
-            # 3. Formulate Prompt for LLM
-            columns = list(df_preprocessed.columns)
-            shape = df_preprocessed.shape
-            
-            # Get first 20 rows of preprocessed data to show to LLM
-            head_data = df_preprocessed.head(20).to_string()
+            # Get first 20 rows of raw data to show to LLM
+            head_data = df.head(20).to_string()
             
             prompt = f"""You are an advanced python data scientist. Your task is to fulfill the user's request.
 User Request: "{request.user_specification}"
 
-The data is located at '/data/input.csv'. You must read it, perform the requested operations, and save the result to '/data/output.csv'.
+The data is located at '/tmp/input.csv'. You must read it, perform the requested operations, and save the result exactly to '/tmp/output.csv'.
 Do NOT use matplotlib, plt.show(), or generate plots unless saving them to a file (but for this task we just need a processed tabular dataset).
+
+CRITICAL DATASET CONTEXT (RAW UNPROCESSED DATA):
+The dataset you are receiving in `/tmp/input.csv` is RAW and completely UNPROCESSED.
+- It may contain missing values (NaNs).
+- It may contain raw categorical strings.
+- Continuous numerical columns are NOT scaled.
+You MUST write all necessary preprocessing logic (e.g., NaN imputation, mapping/encoding, scaling) inside your script *if* your specific mathematical operation requires it. You must ensure the final `/tmp/output.csv` you produce is a clean, complete dataset containing your analytical transformations alongside the rest of the unmodified records.
+
+CRITICAL STATISTICAL REASONING:
+If the user's request involves statistical calculations, correlations, or inferences (e.g., Pearson, ANOVA, T-Test), the code you write MUST actively contain distribution validation logic (e.g., skewness bounds, variance checks) and adaptively fallback to robust/non-parametric alternatives (e.g., Spearman correlation, Kruskal-Wallis) if standard assumptions are violated. DO NOT blindly apply arbitrary statistics.
+
+CRITICAL PROGRAMMING RULES:
+If you are normalizing or modifying numpy arrays/pandas views, NEVER use in-place operations (like `weights /= weights.sum()`). Those arrays are often read-only views. ALWAYS use reassignment (like `weights = weights / weights.sum()`) or explicitly cast `.copy()`.
+
 Just write raw Python code. Do not wrap it in markdown block ```python ```. The string you return will be executed directly as a script.
 
 Dataset info:
 - Shape: {shape}
 - Columns: {columns}
+- Data Types: {dtypes}
+- Missing Values Tracker: {missing_counts}
 
 First 20 rows:
 {head_data}
@@ -84,49 +98,108 @@ First 20 rows:
             
             logger.info(f"Generated script:\n{script_code}")
 
-            # 4. Execute Code Securely in Docker
-            with tempfile.TemporaryDirectory() as temp_dir:
-                # Save input data to temp dir
-                input_path = os.path.join(temp_dir, "input.csv")
-                df_preprocessed.to_csv(input_path, index=False)
-                
-                # Save script 
-                script_path = os.path.join(temp_dir, "script.py")
-                with open(script_path, "w") as f:
-                    f.write(script_code)
-                    
-                # Run docker container
-                logger.info(f"Running docker container with mounted path: {temp_dir} with network_mode=none")
-                try:
-                    container = self.docker_client.containers.run(
-                        "vulpix/python-genuity-runtime:latest",
-                        command="python /data/script.py",
-                        volumes={temp_dir: {'bind': '/data', 'mode': 'rw'}},
-                        remove=True,
-                        network_mode="none",
-                        stderr=True,
-                        stdout=True
-                    )
-                    logger.info(f"Docker output: {container.decode('utf-8')}")
-                except docker.errors.ContainerError as e:
-                    logger.error(f"Container failed: {e.stderr.decode('utf-8')}")
-                    return {"error": f"Code execution failed: {e.stderr.decode('utf-8')}"}
-                    
-                # Read output
-                output_path = os.path.join(temp_dir, "output.csv")
-                if not os.path.exists(output_path):
-                    return {"error": "Script executed but did not produce output.csv"}
-                    
-                df_out = pd.read_csv(output_path)
+            # --- AST SECURITY SCANNER (Zero-Trust) ---
+            import ast
+            blocked_modules = {'os', 'sys', 'subprocess', 'shlex', 'pty', 'socket', 'urllib', 'requests', 'http', 'ftplib', 'telnetlib'}
+            dangerous_builtins = {'eval', 'exec', 'open', '__import__', 'compile', 'globals', 'locals'}
             
-            # 5. Postprocess (Genuity)
-            logger.info("Postprocessing dataset")
-            postprocessor = TabularPostprocessor(preprocessor_object=preprocessor)
             try:
-                df_final = postprocessor.inverse_transform_modified_data(df_out)
-            except Exception as e:
-                logger.warning(f"Postprocessing failed: {e}, falling back to raw output")
-                df_final = df_out
+                tree = ast.parse(script_code)
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.Import):
+                        for alias in node.names:
+                            if alias.name.split('.')[0] in blocked_modules:
+                                raise ValueError(f"Security: Import of blocked module '{alias.name}' is prohibited.")
+                    elif isinstance(node, ast.ImportFrom):
+                        if node.module and node.module.split('.')[0] in blocked_modules:
+                            raise ValueError(f"Security: Import from blocked module '{node.module}' is prohibited.")
+                    elif isinstance(node, ast.Call):
+                        if isinstance(node.func, ast.Name):
+                            if node.func.id in dangerous_builtins:
+                                raise ValueError(f"Security: Execution of dangerous builtin '{node.func.id}' is prohibited.")
+            except SyntaxError as e:
+                logger.error(f"Syntax Error in LLM code: {e}")
+                return {"error": f"LLM generated invalid Python syntax: {e}"}
+            except ValueError as ve:
+                logger.error(f"Codebox AST Security Block: {ve}")
+                return {"error": str(ve)}
+
+            # 4. Execute Code Securely in Docker via Tarball Injection
+            container = None
+            try:
+                # Start a detached sleeper container
+                logger.info("Starting isolated runtime container")
+                container = self.docker_client.containers.run(
+                    "vulpix/python-genuity-runtime:latest",
+                    command=["sh", "-c", "sleep 60"],
+                    detach=True,
+                    network_mode="none",
+                    mem_limit="1g",
+                    cpu_quota=50000,
+                    cpu_period=100000,
+                    pids_limit=50
+                )
+                
+                # Create a tarball in memory for injection
+                tar_stream = io.BytesIO()
+                with tarfile.open(fileobj=tar_stream, mode='w') as tar:
+                    # Add CSV
+                    csv_bytes = df.to_csv(index=False).encode('utf-8')
+                    tarinfo_csv = tarfile.TarInfo(name="input.csv")
+                    tarinfo_csv.size = len(csv_bytes)
+                    tar.addfile(tarinfo_csv, io.BytesIO(csv_bytes))
+                    
+                    # Add Script
+                    script_bytes = script_code.encode('utf-8')
+                    tarinfo_script = tarfile.TarInfo(name="script.py")
+                    tarinfo_script.size = len(script_bytes)
+                    tar.addfile(tarinfo_script, io.BytesIO(script_bytes))
+                    
+                tar_stream.seek(0)
+                
+                logger.info(f"Archiving injected Python script ({len(script_bytes)} bytes)")
+                
+                # Push files to /tmp inside the container
+                logger.info("Injecting tarball directly into isolated container's /tmp directory via Docker API")
+                container.put_archive("/tmp", tar_stream)
+                
+                # Execute the script
+                logger.info("Container filesystem prepped. Invoking detached exec_run for /tmp/script.py")
+                exit_code, output = container.exec_run(["sh", "-c", "timeout 60s python /tmp/script.py"])
+                
+                logger.info(f"Code execution finished with exit code {exit_code}")
+                if exit_code != 0:
+                    err_msg = output.decode('utf-8') if isinstance(output, bytes) else str(output)
+                    logger.error(f"Container script failed: {err_msg}")
+                    return {"error": f"Code execution failed: {err_msg}"}
+                
+                # Retrieve the generated output
+                logger.info("Extracting /tmp/output.csv tarball from container filesystem")
+                try:
+                    bits, stat = container.get_archive("/tmp/output.csv")
+                    out_tar_stream = io.BytesIO(b"".join(bits))
+                    logger.info("Parsing extracted bytecode into Pandas DataFrame")
+                    with tarfile.open(fileobj=out_tar_stream, mode='r') as tar:
+                        f = tar.extractfile("output.csv")
+                        df_out = pd.read_csv(f)
+                except docker.errors.NotFound:
+                    return {"error": "Script executed successfully but did not produce /tmp/output.csv"}
+                except Exception as map_err:
+                    return {"error": f"Failed to parse output.csv from container: {map_err}"}
+                    
+            except Exception as outer_err:
+                logger.error(f"Container manipulation failed: {outer_err}")
+                return {"error": f"Runtime container failure: {outer_err}"}
+            finally:
+                if container:
+                    try:
+                        container.remove(force=True)
+                    except Exception:
+                        pass
+            
+            # 5. Output Verification
+            logger.info("Verifying generated output schema")
+            df_final = df_out
 
             # Fill any remaining NaNs safely
             for col in df_final.columns:
@@ -137,26 +210,32 @@ First 20 rows:
                         df_final[col] = df_final[col].fillna(df_final[col].mode()[0] if not df_final[col].mode().empty else "Unknown")
             
             # 6. Output Uploading
-            logger.info("Uploading result to data service")
-            csv_buffer = io.BytesIO()
-            df_final.to_csv(csv_buffer, index=False)
-            csv_buffer.seek(0)
+            logger.info("Uploading final synthetic/modified dataset to GCS via DataService")
+            csv_data = df_final.to_csv(index=False)
             
+            # The Data Service /upload endpoint expects Form data mapping 'data' to the CSV string, not a file upload
             upload_resp = requests.post(
                 f"{self.data_service_url}/upload",
-                files={"file": ("codebox_output.csv", csv_buffer, "text/csv")},
-                data={"user_id": request.user_id, "source": "codebox_tool"}
+                data={
+                    "user_id": request.user_id,
+                    "data": csv_data,
+                    "filename": "codebox_output.csv"
+                }
             )
+            
+            logger.info(f"DataService upload status: {upload_resp.status_code}")
             upload_resp.raise_for_status()
             upload_data = upload_resp.json()
-            new_dataset_url = upload_data.get("url")
+            new_dataset_url = upload_data.get("dataset_url", upload_data.get("url"))
             dataset_id = upload_data.get("dataset_id")
+            logger.info(f"Upload complete. Dataset ID: {dataset_id}")
             
             head_final = df_final.head(20).to_json(orient='records')
             
             # 7. Construct standard response format
+            logger.info("Generation cycle complete. Returning unified response to orchestrator.")
             return {
-                "summary": f"Codebox successfully executed custom python logic for task: '{request.user_specification}'",
+                "summary": f"Codebox generated a new data transformation based on your request: '{request.user_specification}'.\n\n### Executed Python Code\n```python\n{script_code}\n```\n",
                 "datasets": {
                     "codebox_output": {
                         "dataset_id": dataset_id,

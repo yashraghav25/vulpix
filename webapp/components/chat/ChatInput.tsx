@@ -82,15 +82,36 @@ export function ChatInput({
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
-      const validTypes = ['.csv', '.parquet', '.xlsx', '.xls'];
+      const validTypes = ['.csv'];
       const fileExtension = '.' + file.name.split('.').pop()?.toLowerCase();
 
-      if (validTypes.includes(fileExtension)) {
-        setSelectedFile(file);
-      } else {
-        alert('Please select a CSV, Parquet, or Excel file');
+      if (!validTypes.includes(fileExtension)) {
+        alert('Upload Error: Only CSV files are allowed.');
         e.target.value = '';
+        return;
       }
+
+      if (file.size > 1024 * 1024) {
+        alert('Upload Error: File size exceeds the 1MB maximum limit.');
+        e.target.value = '';
+        return;
+      }
+
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const text = event.target?.result as string;
+        // Fast row counting for small files (1MB is tiny enough to split in memory)
+        const rowCount = text.split('\n').filter(row => row.trim().length > 0).length;
+
+        if (rowCount > 10001) { // 10k data rows + 1 header
+          alert(`Upload Error: Dataset contains ${rowCount} rows, which exceeds the 10,000 row limit.`);
+          if (fileInputRef.current) fileInputRef.current.value = '';
+          return;
+        }
+
+        setSelectedFile(file);
+      };
+      reader.readAsText(file);
     }
   };
 
@@ -165,7 +186,7 @@ export function ChatInput({
             <input
               ref={fileInputRef}
               type="file"
-              accept=".csv,.parquet,.xlsx,.xls"
+              accept=".csv"
               onChange={handleFileSelect}
               className="hidden"
             />

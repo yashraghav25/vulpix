@@ -15,7 +15,6 @@ IMPUTER_URL = os.getenv("IMPUTER_URL", "http://imputer:8007/v1")
 MODELING_URL = os.getenv("MODELING_URL", "http://modeling:8011/v1")
 OUTLIER_URL = os.getenv("OUTLIER_URL", "http://outlier-detector:8008/v1")
 PRIVACY_EVAL_URL = os.getenv("PRIVACY_EVAL_URL", "http://privacy-evaluator:8013/v1")
-PROFILE_URL = os.getenv("PROFILE_URL", "http://profile-service:8002/v1")
 EXTENSION_URL = os.getenv("EXTENSION_URL", "http://row-extension:8012/v1")
 VISUALIZATION_URL = os.getenv("VISUALIZATION_URL", "http://visualization-service:8010/v1")
 
@@ -345,41 +344,7 @@ def evaluate_privacy(real_dataset_url: str, synthetic_dataset_url: str, user_id:
     }
 
 
-# ==============================================================================
-# TOOL 8: PROFILE SERVICE
-# ==============================================================================
 
-def profile_dataset(dataset_url: str, user_id: str) -> str:
-    """
-    Generate a comprehensive profile/statistics of a dataset.
-    Includes column stats, distributions, correlations, PII detection.
-    """
-    payload = {
-        "dataset_url": dataset_url,
-        "user_id": user_id
-    }
-    resp = _post(f"{PROFILE_URL}/profile", payload)
-    if resp.get("error"):
-        return {"error": resp["error"]}
-    return {
-        "summary": f"Profile complete. Rows: {resp.get('row_count')}. Columns: {resp.get('column_count')}. PII detected: {resp.get('pii_detected', False)}. Missing: {resp.get('missing_percentage', 0):.1f}%",
-        "trace": resp.get('trace', [])
-    }
-
-
-def evaluate_synthetic_quality(real_dataset_url: str, synthetic_dataset_url: str) -> str:
-    """Compare synthetic data quality against real data."""
-    payload = {
-        "real_dataset_url": real_dataset_url,
-        "synthetic_dataset_url": synthetic_dataset_url
-    }
-    resp = _post(f"{PROFILE_URL}/evaluate", payload)
-    if resp.get("error"):
-        return {"error": resp["error"]}
-    return {
-        "summary": f"Quality evaluation complete. Overall score: {resp.get('overall_score', 0):.4f}. Metrics: {resp.get('metrics')}",
-        "trace": resp.get('trace', [])
-    }
 
 
 # ==============================================================================
@@ -600,7 +565,7 @@ def generate_dataset_insights(dataset_url: str, user_id: str, user_specification
         return {"error": resp["error"]}
         
     formatted = {
-        "summary": f"Insights generated for {resp.get('focus', 'dataset')}:\n\n{resp.get('insights', 'No insights found.')}",
+        "summary": f"Insights generated for {resp.get('focus', 'dataset')}. See the attached Business Narrative Report artifact for the full markdown breakdown.",
         "trace": resp.get('trace', []),
         "datasets": {
             "insights_target": {
@@ -608,6 +573,15 @@ def generate_dataset_insights(dataset_url: str, user_id: str, user_specification
                 "url": dataset_url,
                 "tool_name": "generate_dataset_insights",
                 "description": "Dataset analyzed for insights"
+            }
+        },
+        "artifacts": {
+            "insights_report": {
+                "id": "insights",
+                "name": "Business Narrative Report",
+                "type": "markdown",
+                "filename": "insights_report.md",
+                "content": resp.get('insights', 'No insights found.')
             }
         }
     }
@@ -788,30 +762,6 @@ TOOL_REGISTRY = [
             "Args: real_dataset_url, synthetic_dataset_url, user_id."
         ),
         "func": evaluate_privacy
-    },
-
-    # ─────────────────────────────────────────────────────────────────────────
-    # 8. PROFILE SERVICE - Data profiling and quality evaluation
-    # ─────────────────────────────────────────────────────────────────────────
-    {
-        "name": "profile_dataset",
-        "description": (
-            "Generate comprehensive statistics and profile of a dataset. "
-            "Includes: column types, distributions, missing values, correlations, PII detection. "
-            "Use for initial data exploration and understanding. "
-            "Args: dataset_url, user_id."
-        ),
-        "func": profile_dataset
-    },
-    {
-        "name": "evaluate_synthetic_quality",
-        "description": (
-            "Compare quality of synthetic data against original real data. "
-            "Metrics: statistical similarity, column correlation, distribution matching. "
-            "Use after generating synthetic data to verify quality. "
-            "Args: real_dataset_url, synthetic_dataset_url."
-        ),
-        "func": evaluate_synthetic_quality
     },
 
     # ─────────────────────────────────────────────────────────────────────────

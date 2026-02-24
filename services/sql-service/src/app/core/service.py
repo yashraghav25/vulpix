@@ -53,20 +53,41 @@ def _download_dataset(dataset_url: str) -> pd.DataFrame:
 
 
 # =============================================================================
-# DANGEROUS KEYWORD CHECK
+# QUERY VALIDATION & SAFEGUARDS
 # =============================================================================
 
 DANGEROUS_KEYWORDS = ["DROP", "DELETE", "UPDATE", "INSERT", "ALTER", "TRUNCATE", "CREATE"]
 
-
-def _sanitize_query(query: str) -> str:
-    """Block dangerous SQL operations."""
+def _validate_and_wrap_query(query: str) -> tuple[str, list]:
+    """Validate query for risky patterns and wrap with limits & safety checks."""
     upper = query.upper()
+    warnings = []
+    
+    # 1. Block dangerous keywords
     for kw in DANGEROUS_KEYWORDS:
         if kw in upper:
             logger.warning(f"Blocked dangerous SQL keyword: {kw}")
-            return "SELECT * FROM data LIMIT 10"
-    return query
+            warnings.append(f"CRITICAL: Blocked dangerous keyword '{kw}'")
+            return "SELECT * FROM data LIMIT 10", warnings
+
+    # 2. Detect Cartesian Explosions (CROSS JOIN)
+    if "CROSS JOIN" in upper:
+        warnings.append("WARNING: CROSS JOIN detected. This may cause an exponential row explosion.")
+    elif " JOIN " in upper and " ON " not in upper:
+        warnings.append("WARNING: JOIN without ON clause detected. This behaves like a CROSS JOIN.")
+
+    # 3. Detect unsafe aggregates
+    aggs = ["SUM(", "AVG(", "COUNT(", "MAX(", "MIN("]
+    has_agg = any(agg in upper for agg in aggs)
+    if has_agg and "GROUP BY" not in upper:
+        warnings.append("NOTE: Aggregation detected without GROUP BY. Confirm this global aggregate behavior.")
+
+    # 4. Wrap with LIMIT automatically if missing
+    if "LIMIT " not in upper:
+        query = f"SELECT * FROM ({query}) LIMIT 5000"
+        warnings.append("SAFETY: Automatically wrapped query with LIMIT 5000 to prevent runaway execution.")
+        
+    return query, warnings
 
 
 # =============================================================================
@@ -80,22 +101,25 @@ def _generate_sql(df: pd.DataFrame, user_specification: str) -> Dict[str, Any]:
     col_info = []
     for col in df.columns:
         dtype = str(df[col].dtype)
+        # Pre-query Data Profiling
+        null_pct = df[col].isna().mean() * 100
+        unique_cnt = df[col].nunique()
         sample = df[col].dropna().head(3).tolist()
-        col_info.append(f"  - {col} ({dtype}): sample {sample}")
+        col_info.append(f"  - {col} ({dtype}): nulls={null_pct:.1f}%, unique_vals={unique_cnt}, sample={sample}")
 
     prompt = f"""Based on the dataset schema and user's request, generate a SQL query.
 
 Table name: "data"
-Columns:
+Total Rows: {len(df)}
+Columns Profiling:
 {chr(10).join(col_info)}
-Rows: {len(df)}
 
 User Request: {user_specification}
 
 Rules:
 - Use table name "data"
-- Only use columns that exist above
-- No DROP, DELETE, UPDATE, INSERT, ALTER, TRUNCATE
+- Only use columns that exist above. BEWARE of nulls! Use COALESCE or conditional logic if aggregating high-null columns.
+- No DROP, DELETE, UPDATE, INSERT, ALTER, TRUNCATE.
 - If user asks for "all" or "overview", use LIMIT 10
 - For aggregations, use GROUP BY
 
@@ -109,7 +133,6 @@ Return ONLY a JSON object:
             parser = JsonOutputParser()
             result = (llm | parser).invoke(prompt)
             if "sql_query" in result:
-                result["sql_query"] = _sanitize_query(result["sql_query"])
                 return result
         except Exception as e:
             logger.warning(f"LLM SQL generation failed: {e}, using fallback")
@@ -155,19 +178,44 @@ class SQLService:
 
         # 2. Generate SQL
         decision = _generate_sql(df, user_specification)
-        sql_query = decision["sql_query"]
-        trace.append(f"Generated SQL: {sql_query}")
+        raw_query = decision["sql_query"]
+        trace.append(f"LLM Reasoned: {decision.get('reasoning', 'N/A')}")
+        
+        # 3. Validate & Wrap Query
+        sql_query, warnings = _validate_and_wrap_query(raw_query)
+        trace.append(f"Validated SQL: {sql_query}")
+        
+        if warnings:
+            trace.extend(warnings)
 
-        # 3. Execute with DuckDB
+        # 4. Execute with DuckDB & Hard Limits
         try:
             conn = duckdb.connect()
+            # Enforce 1GB Memory Limit
+            conn.execute("PRAGMA memory_limit='1GB'")
+            # Limit Threads to prevent CPU starvation
+            conn.execute("PRAGMA threads=2")
+            
             conn.register("data", df)
+            
+            input_row_count = len(df)
             result_df = conn.execute(sql_query).fetchdf()
             conn.close()
 
-            trace.append(f"Query returned {len(result_df)} rows")
+            # 5. Post-Query Sanity Checks
+            output_row_count = len(result_df)
+            trace.append(f"Query executed successfully, returning {output_row_count} rows.")
+            
+            if output_row_count > input_row_count * 2 and input_row_count > 100:
+                warning_msg = f"CRITICAL: Row Explosion Detected! Input was {input_row_count} rows, output is {output_row_count}. Check for invalid JOINs."
+                trace.append(warning_msg)
+                warnings.append(warning_msg)
+                
+            null_outputs = result_df.isna().sum().sum()
+            if null_outputs > 0:
+                warnings.append(f"NOTE: Result contains {null_outputs} NULL values. Ensure aggregations didn't silently drop math on these.")
 
-            # 4. Upload result dataset to Data Service
+            # 6. Upload result dataset to Data Service
             csv_data = result_df.to_csv(index=False)
             try:
                 response = self._request_with_retry(
@@ -189,11 +237,16 @@ class SQLService:
                 dataset_id = None
                 dataset_url_new = None
 
+            
+            summary_str = f"Executed: {sql_query}"
+            if warnings:
+                summary_str += f" | {len(warnings)} Warnings Generated (See trace)"
+
             return {
-                "summary": f"Executed: {sql_query}",
+                "summary": summary_str,
                 "columns": list(result_df.columns),
                 "rows": result_df.head(100).to_dict("records"),
-                "row_count": len(result_df),
+                "row_count": output_row_count,
                 "query_executed": sql_query,
                 "dataset_id": dataset_id,
                 "dataset_url": dataset_url_new,

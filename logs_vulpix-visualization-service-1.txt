@@ -1,0 +1,9 @@
+{"timestamp": "2026-02-24T21:49:41.650036Z", "level": "INFO", "service": "visualization", "request_id": "4d376384-ceec-4735-8c3c-90a2f21dbb64", "message": "Downloading dataset from GCS URL", "logger": "app.core.service", "module": "service", "function": "_download_dataset", "line": 77}
+{"timestamp": "2026-02-24T21:49:41.966896Z", "level": "INFO", "service": "visualization", "request_id": "4d376384-ceec-4735-8c3c-90a2f21dbb64", "message": "Loaded dataset: 768 rows, 11 columns", "logger": "app.core.service", "module": "service", "function": "create_visualization", "line": 118}
+{"timestamp": "2026-02-24T21:49:42.747833Z", "level": "INFO", "service": "visualization", "request_id": "4d376384-ceec-4735-8c3c-90a2f21dbb64", "message": "Uploaded visualization: 299e84cb-41ae-4ee6-a080-52bdef63310b", "logger": "app.core.service", "module": "service", "function": "_upload_artifact", "line": 443}
+INFO:     172.18.0.23:42606 - "POST /v1/visualize HTTP/1.1" 400 Bad Request
+
+INFO:     Started server process [1]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://0.0.0.0:8010 (Press CTRL+C to quit)

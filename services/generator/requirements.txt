@@ -2,7 +2,9 @@ fastapi
 uvicorn
 pyarrow
 pydantic
-
+pandas
+requests
+joblib
 langchain-openai
 langchain-google-genai
 

@@ -117,6 +117,29 @@ def _generate_plots(df: pd.DataFrame, plot_types: List[str], focus_cols: List[st
                     "description": f"Boxplot for {col}"
                 })
 
+        # 3.5 Pairplots (Pairwise scatter plots)
+        if "pairplot" in plot_types and len(target_numeric) > 1:
+            try:
+                # Limit to first 5 numeric columns to prevent explosion
+                plot_cols = target_numeric[:5]
+                plt.figure(figsize=(10, 10))
+                g = sns.pairplot(df[plot_cols].dropna())
+                g.fig.suptitle("Pairwise Relationships", y=1.02)
+                
+                buf = io.BytesIO()
+                g.fig.savefig(buf, format='png', bbox_inches='tight')
+                buf.seek(0)
+                plt.close('all')
+                
+                artifacts.append({
+                    "type": "image",
+                    "filename": "pairplot_numeric.png",
+                    "content": buf.getvalue(),
+                    "description": "Pairwise scatter plots for key numeric columns"
+                })
+            except Exception as pp_e:
+                logger.warning(f"Pairplot generation failed: {pp_e}")
+
         # 4. Barplots (Categorical Counts)
         # Often implicit in "distribution" for categorical data
         if "histogram" in plot_types or "barplot" in plot_types:

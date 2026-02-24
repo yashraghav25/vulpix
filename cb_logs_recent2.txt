@@ -1,0 +1,88 @@
+[96m[1m
+╔═════════════════════════════════════════════════════════════════════╗
+║                                                                     ║
+║     ██████╗ ███████╗███╗   ██╗██╗   ██╗██╗████████╗██╗   ██╗        ║
+║    ██╔════╝ ██╔════╝████╗  ██║██║   ██║██║╚══██╔══╝╚██╗ ██╔╝        ║
+║    ██║  ███╗█████╗  ██╔██╗ ██║██║   ██║██║   ██║    ╚████╔╝         ║
+║    ██║   ██║██╔══╝  ██║╚██╗██║██║   ██║██║   ██║     ╚██╔╝          ║
+║    ╚██████╔╝███████╗██║ ╚████║╚██████╔╝██║   ██║      ██║           ║
+║     ╚═════╝ ╚══════╝╚═╝  ╚═══╝ ╚═════╝ ╚═╝   ╚═╝      ╚═╝           ║
+║                                                                     ║
+╚═════════════════════════════════════════════════════════════════════╝
+                                                                    
+             [92m✨ Synthetic Data Generation Suite ✨[96m                
+                                                                    
+        [0mTransform Real Data → Secure Synthetic Datasets[96m          
+
+     [93m[[0m Privacy-Preserving [93m][96m  [93m[[0m Enterprise-Grade [93m][96m  [93m[[0m AI-Powered [93m][96m     
+
+[0m
+    
+[96m[1m    Welcome to Genuity - A premium library for synthetic data operations.[0m
+
+[92m    ⚡ Version 1.0.0[0m [96m|[0m [94mPowering Data Innovation[0m [96m|[0m [93mReady to Generate ✓[0m
+
+[TabularPreprocessor] classified columns: continuous=4, categorical=7, binary=0, text=0
+[TabularPreprocessor] fit_transform complete. features: 81
+INFO:     172.18.0.23:40486 - "POST /v1/process HTTP/1.1" 200 OK
+
+INFO:     Started server process [1]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://0.0.0.0:8019 (Press CTRL+C to quit)
+2026-02-24 21:03:13,228 - src.app.api.routes - INFO - Received codebox request for dataset: https://storage.googleapis.com/vulpix-datasets-beta/yjBJrq8rDrg6lOkJPgY7ar8FkvY2/1771966679225-imputed_data__3_.csv
+2026-02-24 21:03:13,228 - src.app.core.service - INFO - Downloading dataset from https://storage.googleapis.com/vulpix-datasets-beta/yjBJrq8rDrg6lOkJPgY7ar8FkvY2/1771966679225-imputed_data__3_.csv
+2026-02-24 21:03:14,126 - src.app.core.service - INFO - Initializing Genuity TabularPreprocessor to classify and encode features
+2026-02-24 21:03:16,093 - src.app.core.service - INFO - Fitting and transforming input data for LLM consumption
+2026-02-24 21:03:16,113 - src.app.core.service - INFO - Extracting schema metadata: (400, 81) shape
+2026-02-24 21:03:16,134 - src.app.core.service - INFO - Calling LLM to generate script
+2026-02-24 21:03:22,833 - httpx - INFO - HTTP Request: POST https://api.openai.com/v1/chat/completions "HTTP/1.1 200 OK"
+2026-02-24 21:03:22,856 - src.app.core.service - INFO - Generated script:
+import pandas as pd
+import numpy as np
+from scipy.stats import skew, spearmanr
+
+# Load the dataset
+df = pd.read_csv('/tmp/input.csv')
+
+# Define the numeric columns to be used in the 'cool_metric'
+numeric_columns = ['product_price', 'shipping_cost', 'assembly_cost', 'total_amount']
+
+# Check skewness of each numeric column
+skewness = df[numeric_columns].apply(skew)
+
+# If any column is highly skewed, use Spearman correlation for weights
+if any(abs(skewness) > 1):
+    # Calculate Spearman correlation matrix
+    corr_matrix, _ = spearmanr(df[numeric_columns])
+    corr_matrix = pd.DataFrame(corr_matrix, index=numeric_columns, columns=numeric_columns)
+else:
+    # Calculate Pearson correlation matrix
+    corr_matrix = df[numeric_columns].corr()
+
+# Calculate weights based on the correlation matrix
+weights = corr_matrix.mean().values
+
+# Normalize weights to sum to 1
+weights /= weights.sum()
+
+# Calculate the 'cool_metric' as a weighted average of the numeric columns
+df['cool_metric'] = df[numeric_columns].dot(weights)
+
+# Save the result to a new CSV file
+df.to_csv('/tmp/output.csv', index=False)
+2026-02-24 21:03:22,856 - src.app.core.service - INFO - Starting isolated runtime container
+2026-02-24 21:03:23,069 - src.app.core.service - INFO - Archiving injected Python script (1101 bytes)
+2026-02-24 21:03:23,069 - src.app.core.service - INFO - Injecting tarball directly into isolated container's /tmp directory via Docker API
+2026-02-24 21:03:23,086 - src.app.core.service - INFO - Container filesystem prepped. Invoking detached exec_run for /tmp/script.py
+2026-02-24 21:03:24,808 - src.app.core.service - INFO - Code execution finished with exit code 1
+2026-02-24 21:03:24,808 - src.app.core.service - ERROR - Container script failed: Traceback (most recent call last):
+  File "/tmp/script.py", line 27, in <module>
+    weights /= weights.sum()
+ValueError: output array is read-only
+
+2026-02-24 21:03:24,900 - src.app.api.routes - ERROR - Codebox process failed: Code execution failed: Traceback (most recent call last):
+  File "/tmp/script.py", line 27, in <module>
+    weights /= weights.sum()
+ValueError: output array is read-only
+

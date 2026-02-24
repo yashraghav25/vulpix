@@ -95,9 +95,10 @@ class GeneratorToolAgent:
 - Categorical columns: {len(categorical_cols)} ({categorical_cols[:5]}...)
 
 ## Available Models
-- ctgan: Best for general tabular data with mixed types. Good balance of quality and speed.
+- masked_predictor: ALWAYS USE THIS if the user DOES NOT explicitly specify a particular number of rows to generate.
+- copula: ALWAYS USE THIS PREFERABLY if the user DOES ask for a specific number of rows to generate (fast statistical approach).
+- ctgan: Good balance of quality and speed for mixed data.
 - tvae: Best for high dimensional data or when speed is needed. Variational autoencoder.
-- copula: Best for simple, mostly numeric data. Statistical approach, very fast.
 - tabudiff: Best for complex distributions. Diffusion model, highest quality but slower.
 
 ## Hyperparameter Guidelines
@@ -149,23 +150,23 @@ Respond with ONLY a JSON object (no markdown):
         n_rows = len(df)
         n_cols = len(df.columns)
         
-        # Infer model type
-        model_type = "ctgan"  # Default
-        if "copula" in spec_lower:
+        # Infer num_rows and base model type from spec
+        import re
+        match = re.search(r'(\d+)\s*(?:rows?|samples?|records?)', spec_lower)
+        if match:
+            num_rows = int(match.group(1))
             model_type = "copula"
-        elif "tvae" in spec_lower or "vae" in spec_lower:
+        else:
+            num_rows = n_rows
+            model_type = "masked_predictor"
+        
+        # Explicit user overrides
+        if "tvae" in spec_lower or "vae" in spec_lower:
             model_type = "tvae"
         elif "tabudiff" in spec_lower or "diffusion" in spec_lower or "best" in spec_lower:
             model_type = "tabudiff"
-        elif "fast" in spec_lower or "quick" in spec_lower:
-            model_type = "copula"
-        else:
-            # Auto-decide based on data
-            numeric_ratio = len(df.select_dtypes(include=['number']).columns) / n_cols if n_cols > 0 else 0
-            if numeric_ratio > 0.9:
-                model_type = "copula"
-            elif n_cols > 20:
-                model_type = "tvae"
+        elif "ctgan" in spec_lower:
+            model_type = "ctgan"
         
         # Infer epochs
         if n_rows < 500:
@@ -180,12 +181,7 @@ Respond with ONLY a JSON object (no markdown):
         # Infer batch size
         batch_size = min(500, max(100, n_rows // 10))
         
-        # Infer num_rows from spec
-        num_rows = 1000
-        import re
-        match = re.search(r'(\d+)\s*(?:rows?|samples?|records?)', spec_lower)
-        if match:
-            num_rows = int(match.group(1))
+        # num_rows already inferred above
         
         return {
             "model_type": model_type,
@@ -198,19 +194,21 @@ Respond with ONLY a JSON object (no markdown):
         """Default parameters when we can't analyze data"""
         spec_lower = (user_specification or "").lower()
         
-        model_type = "ctgan"
-        if "copula" in spec_lower:
-            model_type = "copula"
-        elif "tvae" in spec_lower:
-            model_type = "tvae"
-        elif "tabudiff" in spec_lower:
-            model_type = "tabudiff"
-        
-        num_rows = 1000
         import re
         match = re.search(r'(\d+)\s*(?:rows?|samples?|records?)', spec_lower)
         if match:
             num_rows = int(match.group(1))
+            model_type = "copula"
+        else:
+            num_rows = 1000
+            model_type = "masked_predictor"
+            
+        if "tvae" in spec_lower:
+            model_type = "tvae"
+        elif "tabudiff" in spec_lower:
+            model_type = "tabudiff"
+        elif "ctgan" in spec_lower:
+            model_type = "ctgan"
         
         return {
             "model_type": model_type,

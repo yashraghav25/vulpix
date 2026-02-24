@@ -6,3 +6,4 @@ pydantic
 langchain-google-genai
 langchain-openai
 langchain-core
+tabulate

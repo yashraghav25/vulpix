@@ -1,0 +1,101 @@
+[96m[1m
+╔═════════════════════════════════════════════════════════════════════╗
+║                                                                     ║
+║     ██████╗ ███████╗███╗   ██╗██╗   ██╗██╗████████╗██╗   ██╗        ║
+║    ██╔════╝ ██╔════╝████╗  ██║██║   ██║██║╚══██╔══╝╚██╗ ██╔╝        ║
+║    ██║  ███╗█████╗  ██╔██╗ ██║██║   ██║██║   ██║    ╚████╔╝         ║
+║    ██║   ██║██╔══╝  ██║╚██╗██║██║   ██║██║   ██║     ╚██╔╝          ║
+║    ╚██████╔╝███████╗██║ ╚████║╚██████╔╝██║   ██║      ██║           ║
+║     ╚═════╝ ╚══════╝╚═╝  ╚═══╝ ╚═════╝ ╚═╝   ╚═╝      ╚═╝           ║
+║                                                                     ║
+╚═════════════════════════════════════════════════════════════════════╝
+                                                                    
+             [92m✨ Synthetic Data Generation Suite ✨[96m                
+                                                                    
+        [0mTransform Real Data → Secure Synthetic Datasets[96m          
+
+     [93m[[0m Privacy-Preserving [93m][96m  [93m[[0m Enterprise-Grade [93m][96m  [93m[[0m AI-Powered [93m][96m     
+
+[0m
+    
+[96m[1m    Welcome to Genuity - A premium library for synthetic data operations.[0m
+
+[92m    ⚡ Version 1.0.0[0m [96m|[0m [94mPowering Data Innovation[0m [96m|[0m [93mReady to Generate ✓[0m
+
+[TabularPreprocessor] classified columns: continuous=4, categorical=7, binary=0, text=0
+[TabularPreprocessor] fit_transform complete. features: 81
+[TabularPostprocessor] Applied range clipping to continuous columns.
+[TabularPostprocessor] Reconstructed continuous from direct scaled columns.
+[TabularPostprocessor] Inverse one-hot encoded categorical columns.
+[TabularPostprocessor] Inverse reconstruction complete. shape: (400, 11)
+INFO:     172.18.0.23:46290 - "POST /v1/process HTTP/1.1" 200 OK
+[TabularPreprocessor] classified columns: continuous=4, categorical=7, binary=0, text=0
+[TabularPreprocessor] fit_transform complete. features: 81
+[TabularPostprocessor] Applied range clipping to continuous columns.
+[TabularPostprocessor] Reconstructed continuous from direct scaled columns.
+[TabularPostprocessor] Inverse one-hot encoded categorical columns.
+[TabularPostprocessor] Inverse reconstruction complete. shape: (400, 11)
+INFO:     172.18.0.23:52988 - "POST /v1/process HTTP/1.1" 200 OK
+
+else:
+    corr_matrix = df[numerical_cols].corr()
+
+# Calculate weights based on correlation with 'total_amount'
+weights = corr_matrix['total_amount'].abs()
+weights /= weights.sum()
+
+# Create 'cool_factor' as a weighted sum of the numerical columns
+df['cool_factor'] = df[numerical_cols].dot(weights)
+
+# Save the result to a new CSV file
+df.to_csv('/tmp/output.csv', index=False)
+2026-02-24 20:58:18,058 - src.app.core.service - INFO - Starting isolated runtime container
+2026-02-24 20:58:18,271 - src.app.core.service - INFO - Executing custom python script inside container
+2026-02-24 20:58:20,237 - src.app.core.service - INFO - Postprocessing dataset
+2026-02-24 20:58:20,252 - src.app.core.service - INFO - Uploading result to data service
+2026-02-24 20:58:20,263 - src.app.core.service - ERROR - Codebox process failed
+Traceback (most recent call last):
+  File "/app/src/app/core/service.py", line 213, in process
+    upload_resp.raise_for_status()
+  File "/usr/local/lib/python3.11/site-packages/requests/models.py", line 1021, in raise_for_status
+    raise HTTPError(http_error_msg, response=self)
+requests.exceptions.HTTPError: 422 Client Error: Unprocessable Entity for url: http://data-service:8009/v1/upload
+2026-02-24 20:58:20,264 - src.app.api.routes - ERROR - Codebox process failed: 422 Client Error: Unprocessable Entity for url: http://data-service:8009/v1/upload
+2026-02-24 20:58:39,466 - src.app.api.routes - INFO - Received codebox request for dataset: https://storage.googleapis.com/vulpix-datasets-beta/yjBJrq8rDrg6lOkJPgY7ar8FkvY2/1771966679225-imputed_data__3_.csv
+2026-02-24 20:58:39,466 - src.app.core.service - INFO - Downloading dataset from https://storage.googleapis.com/vulpix-datasets-beta/yjBJrq8rDrg6lOkJPgY7ar8FkvY2/1771966679225-imputed_data__3_.csv
+2026-02-24 20:58:39,724 - src.app.core.service - INFO - Calling LLM to generate script
+2026-02-24 20:58:43,369 - httpx - INFO - HTTP Request: POST https://api.openai.com/v1/chat/completions "HTTP/1.1 200 OK"
+2026-02-24 20:58:43,373 - src.app.core.service - INFO - Generated script:
+import pandas as pd
+
+# Load the dataset
+df = pd.read_csv('/tmp/input.csv')
+
+# Identify numeric columns
+numeric_cols = df.select_dtypes(include='number').columns.tolist()
+
+# Determine the action based on the number of numeric columns
+if len(numeric_cols) >= 2:
+    # Multiply the first two numeric columns
+    df['cool_metric'] = df[numeric_cols[0]] * df[numeric_cols[1]]
+elif len(numeric_cols) == 1:
+    # Square the values of the single numeric column
+    df['cool_metric'] = df[numeric_cols[0]] ** 2
+else:
+    # No numeric columns, set a constant value
+    df['cool_metric'] = 42
+
+# Save the modified dataframe to a new CSV file
+df.to_csv('/tmp/output.csv', index=False)
+2026-02-24 20:58:43,373 - src.app.core.service - INFO - Starting isolated runtime container
+2026-02-24 20:58:43,577 - src.app.core.service - INFO - Executing custom python script inside container
+2026-02-24 20:58:44,356 - src.app.core.service - INFO - Postprocessing dataset
+2026-02-24 20:58:44,369 - src.app.core.service - INFO - Uploading result to data service
+2026-02-24 20:58:44,375 - src.app.core.service - ERROR - Codebox process failed
+Traceback (most recent call last):
+  File "/app/src/app/core/service.py", line 213, in process
+    upload_resp.raise_for_status()
+  File "/usr/local/lib/python3.11/site-packages/requests/models.py", line 1021, in raise_for_status
+    raise HTTPError(http_error_msg, response=self)
+requests.exceptions.HTTPError: 422 Client Error: Unprocessable Entity for url: http://data-service:8009/v1/upload
+2026-02-24 20:58:44,377 - src.app.api.routes - ERROR - Codebox process failed: 422 Client Error: Unprocessable Entity for url: http://data-service:8009/v1/upload

@@ -164,7 +164,7 @@ class BalancingService:
                 if strategy == "tabudiff":
                     final_df = self._tabudiff_balance(df, target_column, max_class_count)
                 elif strategy == "smote":
-                    final_df = self._smote_balance(df, target_column, max_class_count)
+                    final_df = self._smote_balance(df, target_column, max_class_count, trace)
                 elif strategy == "hybrid":
                     final_df = self._hybrid_balance(df, target_column)
                 elif strategy == "simple_undersample":
@@ -180,9 +180,9 @@ class BalancingService:
                 # Fallback 2: SMOTE (if TabuDiff failed)
                 if strategy == "tabudiff":
                     try:
-                        trace.append("Fallback 1: Attempting SMOTE")
+                        trace.append("Fallback 1: Attempting Pipeline-Aware SMOTE")
                         strategy_used = "smote (fallback)"
-                        final_df = self._smote_balance(df, target_column, max_class_count)
+                        final_df = self._smote_balance(df, target_column, max_class_count, trace)
                         trace.append("Fallback to SMOTE successful")
                     except Exception as e2:
                         trace.append(f"SMOTE fallback failed: {str(e2)}")
@@ -381,65 +381,66 @@ Output a concise, professional summary. Mention if fallback happened.
         
         return pd.concat(dfs, ignore_index=True)
 
-    def _smote_balance(self, df: pd.DataFrame, target: str, max_count: int) -> pd.DataFrame:
-        """SMOTE synthetic oversampling using Genuity Preprocessor for robustness"""
+    def _smote_balance(self, df: pd.DataFrame, target: str, max_count: int, trace: list = None) -> pd.DataFrame:
+        """Pipeline-aware SMOTE/SMOTENC synthetic oversampling"""
+        if trace is None: trace = []
         try:
-            from imblearn.over_sampling import SMOTE
-            import genuity
-
+            from imblearn.over_sampling import SMOTE, SMOTENC
+            
             # 1. Check if simple oversample is needed (too few samples)
             min_samples = df[target].value_counts().min()
             if min_samples < 2:
                 logger.warning("Too few samples for SMOTE, using simple oversample")
                 return self._simple_oversample(df, target, max_count)
+                
+            # 2. Size Cap for SMOTE specifically to prevent matrix exponential inflation
+            if len(df) > 50_000:
+                 trace.append("WARNING: Dataset size > 50k. Applying SMOTE to large datasets inflates memory heavily. Downsampling to 50k before SMOTE.")
+                 df = df.sample(n=50_000, random_state=42)
+                 
+            # 3. Separate Features and Target
+            X = df.drop(columns=[target]).copy()
+            y = df[target].copy()
 
-            # 2. Separate Features and Target
-            X = df.drop(columns=[target])
-            y = df[target]
+            # 4. Simple robust imputation for SMOTE
+            for col in X.columns:
+                 if X[col].isna().any():
+                     if pd.api.types.is_numeric_dtype(X[col]):
+                         X[col].fillna(X[col].median(), inplace=True)
+                     else:
+                         X[col].fillna(X[col].mode()[0] if not X[col].mode().empty else "Unknown", inplace=True)
 
-            # 3. Preprocess Features using Genuity (Imputation + OneHot + Scaling)
-            # This handles NaNs and non-numeric data robustly
-            preprocessor = genuity.TabularPreprocessor(verbose=False)
-            proc_res = preprocessor.fit_transform(X)
-            X_proc_df = proc_res.get('preprocessed')
+            # 5. Identify categorical features
+            cat_indices = []
+            for i, col in enumerate(X.columns):
+                # We categorize true objects/strings as well as numeric columns with < 10 unique values (like 0/1 flags)
+                if not pd.api.types.is_numeric_dtype(X[col]) or X[col].nunique() < 10:
+                     cat_indices.append(i)
+                     X[col] = X[col].astype(str) # Force string for SMOTENC interpolation safety
 
-            if X_proc_df is None:
-                raise ValueError("Genuity preprocessing failed properly")
-
-            # 4. Apply SMOTE
+            # 6. Apply SMOTE variant
             k_neighbors = min(5, max(1, min_samples - 1))
-            smote = SMOTE(sampling_strategy='auto', k_neighbors=k_neighbors, random_state=42)
             
-            # Fit SMOTE on processed features and original target
-            # SMOTE handles categorical targets fine
-            X_res, y_res = smote.fit_resample(X_proc_df, y)
-            
-            # 5. Inverse Transform features to original domain
-            # SMOTE returns a DataFrame if input was DataFrame. 
-            # We ensure columns match what Postprocessor expects.
-            if hasattr(preprocessor, 'feature_names_'):
-                if isinstance(X_res, pd.DataFrame):
-                    # Ensure columns match preprocessor output order
-                    X_res = X_res[preprocessor.feature_names_]
-                else:
-                    # If numpy array, reconstruct DataFrame with correct column names
-                    X_res = pd.DataFrame(X_res, columns=preprocessor.feature_names_)
+            if cat_indices:
+                trace.append(f"PIPELINE AWARE: Detected {len(cat_indices)} categorical features. Using SMOTENC to prevent impossible synthetic interpolations (e.g. 0.5 Male).")
+                sampler = SMOTENC(categorical_features=cat_indices, k_neighbors=k_neighbors, random_state=42)
+            else:
+                trace.append("PIPELINE AWARE: All features continuous. Using standard SMOTE.")
+                sampler = SMOTE(k_neighbors=k_neighbors, random_state=42)
 
-            postprocessor = genuity.TabularPostprocessor(preprocessor_object=preprocessor, verbose=False)
-            X_final = postprocessor.inverse_transform_modified_data(X_res)
+            X_res, y_res = sampler.fit_resample(X, y)
             
-            # 6. Reattach Target
-            X_final[target] = y_res
-            
-            return X_final
+            # 7. Reconstruct
+            X_res[target] = y_res
+            return X_res
 
         except ImportError:
-            logger.warning("imblearn or genuity not installed, using simple oversample")
+            logger.warning("imblearn not installed, using simple oversample")
             return self._simple_oversample(df, target, max_count)
         except Exception as e:
-            logger.warning(f"SMOTE failed with Genuity ({e}), falling back to simple oversampling")
-            import traceback
-            traceback.print_exc()
+            msg = f"SMOTE variation failed: {e}. Falling back to simple oversample."
+            logger.warning(msg)
+            if trace is not None: trace.append(msg)
             return self._simple_oversample(df, target, max_count)
 
     def _tabudiff_balance(self, df: pd.DataFrame, target: str, max_count: int) -> pd.DataFrame:

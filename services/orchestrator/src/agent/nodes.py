@@ -89,7 +89,9 @@ Return JSON with a "steps" array:
 }}
 ```
 
-For `dataset_url`, use the logical key (e.g., "input", "step_1_balance_dataset"). It will be resolved to the actual URL.
+**CRITICAL: Dataset URL Values**
+- For `dataset_url`, ALWAYS use logical keys: "input" (for the first dataset), or "step_N_tool_name" (for outputs of previous steps).
+- DO NOT use the dataset's name or description (e.g., "Uploaded Dataset", "Original dataset...") as the `dataset_url`. It must be a logical key starting with "input" or "step_".
 
 ## User Request
 {input}
@@ -270,9 +272,12 @@ def tool_executor_node(state: AgentState) -> Dict[str, Any]:
             except (KeyError, TypeError):
                 pass
         
-        # Case 2: Reference looks like a step output but doesn't exist
-        # OR it's just "input" which should resolve
-        if v.startswith("step_") or v == "input" or "_dataset" in v.lower():
+        # Case 2: Reference looks like a step output or "input" 
+        # OR it contains clues like "dataset" or "uploaded"
+        if (v.startswith("step_") or v == "input" or 
+            "dataset" in v.lower() or "uploaded" in v.lower() or 
+            "input" in v.lower()):
+            
             logger.warning(f"Dataset reference '{v}' not found directly. Searching chain...")
             
             # Find the most recent dataset from previous steps
@@ -332,7 +337,7 @@ def tool_executor_node(state: AgentState) -> Dict[str, Any]:
             new_artifacts = state.get("artifacts", {}).copy()
             
             # Merge Datasets
-            if "datasets" in result:
+            if result.get("datasets"):
                 for k, v in result["datasets"].items():
                     # Ensure step info is preserved if not present
                     if "step_" not in k:
@@ -342,7 +347,7 @@ def tool_executor_node(state: AgentState) -> Dict[str, Any]:
                     new_datasets[real_key] = v
             
             # Merge Artifacts
-            if "artifacts" in result:
+            if result.get("artifacts"):
                 for k, v in result["artifacts"].items():
                      if "step_" not in k and "artifact_" not in k:
                         real_key = f"artifact_{idx+1}_{tool_name}_{k}"
@@ -357,11 +362,13 @@ def tool_executor_node(state: AgentState) -> Dict[str, Any]:
 
             # Construct fields for workflow step
             # We blindly take the first dataset/artifact key for the UI link if present
-            dataset_key = next(iter(result.get("datasets", {})), None)
+            dataset_dict = result.get("datasets") or {}
+            dataset_key = next(iter(dataset_dict), None)
             if dataset_key and "step_" not in dataset_key:
                  dataset_key = f"step_{idx+1}_{tool_name}_{dataset_key}"
 
-            artifact_key = next(iter(result.get("artifacts", {})), None)
+            artifact_dict = result.get("artifacts") or {}
+            artifact_key = next(iter(artifact_dict), None)
             if artifact_key and "artifact_" not in artifact_key:
                 artifact_key = f"artifact_{idx+1}_{tool_name}_{artifact_key}"
 

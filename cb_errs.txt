@@ -1,0 +1,2 @@
+2026-02-24 20:51:38,600 - src.app.core.service - ERROR - Container failed: python: can't open file '/data/script.py': [Errno 2] No such file or directory
+2026-02-24 20:51:38,600 - src.app.api.routes - ERROR - Codebox process failed: Code execution failed: python: can't open file '/data/script.py': [Errno 2] No such file or directory

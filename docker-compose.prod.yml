@@ -26,7 +26,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U vulpix -d vulpix_db"]
+      test: [ "CMD-SHELL", "pg_isready -U vulpix -d vulpix_db" ]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -47,7 +47,6 @@ services:
       - MODELING_URL=http://modeling:8011/v1
       - OUTLIER_URL=http://outlier-detector:8008/v1
       - PRIVACY_EVAL_URL=http://privacy-evaluator:8013/v1
-      - PROFILE_URL=http://profile-service:8002/v1
       - EXTENSION_URL=http://row-extension:8012/v1
       - VISUALIZATION_URL=http://visualization-service:8010/v1
       - DATA_SERVICE_URL=http://data-service:8009/v1
@@ -61,20 +60,8 @@ services:
       - modeling
       - outlier-detector
       - privacy-evaluator
-      - profile-service
       - row-extension
       - visualization-service
-      - data-service
-
-  profile-service:
-    build:
-      context: .
-      dockerfile: services/profile-service/Dockerfile
-    restart: always
-    environment:
-      - DATA_SERVICE_URL=http://data-service:8009/v1
-      - GEMINI_API_KEY=${GEMINI_API_KEY}
-    depends_on:
       - data-service
 
   data-service:
@@ -97,7 +84,7 @@ services:
     environment:
       - DATA_SERVICE_URL=http://data-service:8009/v1
       - GENUITY_LICENSE_KEY=${GENUITY_LICENSE_KEY}
-    depends_on: [data-service]
+    depends_on: [ data-service ]
 
   generator:
     build:
@@ -106,7 +93,7 @@ services:
     restart: always
     environment:
       - DATA_SERVICE_URL=http://data-service:8009/v1
-    depends_on: [data-service]
+    depends_on: [ data-service ]
 
   column-llm-adder:
     build: { context: ., dockerfile: services/column-llm-adder/Dockerfile }
@@ -114,7 +101,7 @@ services:
     environment:
       - DATA_SERVICE_URL=http://data-service:8009/v1
       - GEMINI_API_KEY=${GEMINI_API_KEY}
-    depends_on: [data-service]
+    depends_on: [ data-service ]
 
   imputer:
     build: { context: ., dockerfile: services/imputer/Dockerfile }
@@ -138,7 +125,7 @@ services:
     restart: always
     environment:
       - DATA_SERVICE_URL=http://data-service:8009/v1
-    depends_on: [data-service]
+    depends_on: [ data-service ]
 
   modeling:
     build: { context: ., dockerfile: services/modeling/Dockerfile }
@@ -153,7 +140,7 @@ services:
     restart: always
     environment:
       - DATA_SERVICE_URL=http://data-service:8009/v1
-    depends_on: [data-service]
+    depends_on: [ data-service ]
 
   privacy-evaluator:
     build:
@@ -212,7 +199,6 @@ services:
       - NEXT_PUBLIC_LOGIN_URL=/login
       # Internal service URLs remain effectively unused if Next.js rewrite is bypassed,
       # but kept for completeness or server-side rendering
-      - PROFILE_URL=http://profile-service:8002/v1
       - GENERATOR_URL=http://generator:8003/v1
       - BALANCING_URL=http://balancing:8005/v1
       - COLUMN_LLM_URL=http://column-llm-adder:8006/v1

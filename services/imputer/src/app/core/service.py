@@ -132,12 +132,12 @@ Output a single professional sentence."""
             logger.info(f"Found {total_missing} missing cells")
             
             # 3. Use standard Pandas imputation logic (User requested bypass of Genuity)
-            trace.append(f"Applying robust Pandas imputation logic. Strategy: {strategy}")
-            final_strategy = "standard_pandas"
+            trace.append(f"Applying robust missingness diagnostics. Base Strategy: {strategy}")
+            final_strategy = "statistical_diagnostics"
             
             try:
-                imputed_df = self._simple_impute(df)
-                trace.append("Standard Imputation (Mean/Mode) successful")
+                imputed_df = self._simple_impute(df, trace)
+                trace.append("Diagnostic-driven imputation completed successfully.")
             except Exception as e:
                 logger.error(f"Pandas imputation failed: {e}")
                 trace.append(f"Primary imputation failed: {e}. Attempting fallback.")
@@ -192,17 +192,48 @@ Output a single professional sentence."""
             else:
                 raise ValueError(f"Imputation process failed (No Data): {e}")
 
-    def _simple_impute(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Simple fallback imputation: mean for numeric, mode for categorical"""
+    def _simple_impute(self, df: pd.DataFrame, trace: list) -> pd.DataFrame:
+        """Intelligent, diagnostically-driven imputation to prevent statistical bias."""
         imputed = df.copy()
+        
         for col in imputed.columns:
             if imputed[col].isna().any():
+                null_pct = imputed[col].isna().mean()
+                
+                # DIAGNOSTIC 1: Extreme missingness (MNAR Risk)
+                if null_pct > 0.60:
+                    trace.append(f"DIAGNOSTIC WARNING: '{col}' is {null_pct*100:.1f}% missing. High risk of MNAR (Missing Not At Random) bias. Dropping column entirely.")
+                    imputed.drop(columns=[col], inplace=True)
+                    continue
+
                 if pd.api.types.is_numeric_dtype(imputed[col]):
-                    imputed[col].fillna(imputed[col].mean(), inplace=True)
+                    # DIAGNOSTIC 2: Skewness Check to prevent mean-shifting
+                    skewness = imputed[col].skew()
+                    
+                    if abs(skewness) > 1.5:
+                        trace.append(f"DIAGNOSTIC: '{col}' is highly skewed (skew={skewness:.2f}). Enforcing 'median' strategy to prevent outlier distortion.")
+                        imputed[col].fillna(imputed[col].median(), inplace=True)
+                    else:
+                        trace.append(f"DIAGNOSTIC: '{col}' is symmetrically distributed. Safe to use 'mean' strategy.")
+                        imputed[col].fillna(imputed[col].mean(), inplace=True)
                 else:
-                    mode = imputed[col].mode()
-                    if len(mode) > 0:
-                        imputed[col].fillna(mode[0], inplace=True)
+                    # DIAGNOSTIC 3: Categorical Cardinality (ID Leakage)
+                    valid_counts = imputed[col].dropna()
+                    if len(valid_counts) > 0:
+                        unique_ratio = imputed[col].nunique() / len(valid_counts)
+                        if unique_ratio > 0.5 and len(imputed) > 100:
+                            trace.append(f"DIAGNOSTIC WARNING: '{col}' resembles a unique ID (high cardinality). Using mode risks target leakage. Filling with 'Unknown'.")
+                            imputed[col].fillna("Unknown", inplace=True)
+                        else:
+                            mode = imputed[col].mode()
+                            if len(mode) > 0:
+                                trace.append(f"DIAGNOSTIC: '{col}' is a standard categorical. Using 'mode' strategy ({mode[0]}).")
+                                imputed[col].fillna(mode[0], inplace=True)
+                            else:
+                                imputed[col].fillna("Unknown", inplace=True)
+                    else:
+                        imputed[col].fillna("Unknown", inplace=True)
+                        
         return imputed
 
     def _upload_and_return(

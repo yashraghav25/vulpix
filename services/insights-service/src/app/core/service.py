@@ -15,21 +15,15 @@ logger = logging.getLogger(__name__)
 
 def get_llm():
     """Get LLM for narrative generation."""
-    gemini_key = os.getenv("GEMINI_API_KEY")
-    if gemini_key:
-        try:
-            from langchain_google_genai import ChatGoogleGenerativeAI
-            return ChatGoogleGenerativeAI(
-                model="gemini-1.5-flash", google_api_key=gemini_key, temperature=0.2
-            )
-        except ImportError:
-            pass
-
+    # Enforce OpenAI usage as per user request to mitigate routing/generation errors
     openai_key = os.getenv("OPENAI_API_KEY")
     if openai_key:
-        from langchain_openai import ChatOpenAI
-        return ChatOpenAI(model="gpt-4o-mini", openai_api_key=openai_key, temperature=0.2)
-
+        try:
+            from langchain_openai import ChatOpenAI
+            return ChatOpenAI(model="gpt-4o-mini", openai_api_key=openai_key, temperature=0.2)
+        except ImportError:
+            pass
+            
     return None
 
 
@@ -81,6 +75,12 @@ Statistics:
 
 Provide a detailed narrative highlighting trends, anomalies, key findings, and actionable recommendations.
 Be specific — mention actual column names and values.
+
+IMPORTANT FORMATTING RULES:
+1. Output MUST be formatted in clean, professional Markdown suitable for rendering in a UI.
+2. DO NOT use any emojis whatsoever.
+3. Use professional "business colors" (e.g., shades of blue, gray, dark green) if you use any color highlights or badges in HTML tags.
+4. Structure the report with clear headings (H2, H3), bullet points, and bold text for emphasis.
 """
 
         # 3. Generate

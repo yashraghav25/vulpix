@@ -54,7 +54,6 @@ services:
       - MODELING_URL=http://modeling:8011/v1
       - OUTLIER_URL=http://outlier-detector:8008/v1
       - PRIVACY_EVAL_URL=http://privacy-evaluator:8013/v1
-      - PROFILE_URL=http://profile-service:8002/v1
       - EXTENSION_URL=http://row-extension:8012/v1
       - VISUALIZATION_URL=http://visualization-service:8010/v1
       - DATA_SERVICE_URL=http://data-service:8009/v1
@@ -78,7 +77,6 @@ services:
       - modeling
       - outlier-detector
       - privacy-evaluator
-      - profile-service
       - row-extension
       - visualization-service
       - data-service
@@ -88,18 +86,6 @@ services:
       - insights-service
       - join-service
       - codebox
-
-  profile-service:
-    build:
-      context: .
-      dockerfile: services/profile-service/Dockerfile
-    environment:
-      - DATA_SERVICE_URL=http://data-service:8009/v1
-      - GEMINI_API_KEY=${GEMINI_API_KEY}
-    ports:
-      - "8002:8002"
-    depends_on:
-      - data-service
 
   data-service:
     build:
@@ -137,6 +123,7 @@ services:
     environment:
       - DATA_SERVICE_URL=http://data-service:8009/v1
       - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
     ports: [ "8006:8006" ]
     depends_on: [ data-service ]
 
@@ -295,7 +282,6 @@ services:
       - NEXT_PUBLIC_BACKEND_URL=${NEXT_PUBLIC_BACKEND_URL:-http://localhost:3000}
       - NEXT_PUBLIC_PROTECTED_API_URL=${NEXT_PUBLIC_PROTECTED_API_URL:-http://localhost:3000}
       - NEXT_PUBLIC_LOGIN_URL=${NEXT_PUBLIC_LOGIN_URL:-/login}
-      - PROFILE_URL=http://profile-service:8002/v1
       - GENERATOR_URL=http://generator:8003/v1
       - BALANCING_URL=http://balancing:8005/v1
       - COLUMN_LLM_URL=http://column-llm-adder:8006/v1
