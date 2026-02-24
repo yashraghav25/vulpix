@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { Artifact } from '@/lib/types';
-import { Image as ImageIcon, ExternalLink } from 'lucide-react';
+import { Image as ImageIcon, Download, Loader2 } from 'lucide-react';
 
 interface ImageArtifactViewerProps {
     artifacts: Artifact[];
@@ -26,9 +26,34 @@ export function ImageArtifactViewer({ artifacts }: ImageArtifactViewerProps) {
     if (imageArtifacts.length === 0) return null;
 
     const [activeIndex, setActiveIndex] = useState(0);
+    const [isDownloading, setIsDownloading] = useState(false);
     const activeArtifact = imageArtifacts[activeIndex];
 
     if (!activeArtifact) return null;
+
+    const handleDownload = async (e: React.MouseEvent) => {
+        e.preventDefault();
+        try {
+            setIsDownloading(true);
+            const response = await fetch(activeArtifact.url);
+            if (!response.ok) throw new Error('Network response was not ok');
+            const blob = await response.blob();
+            const downloadUrl = window.URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = downloadUrl;
+            link.download = activeArtifact.name || 'visualization.png';
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            window.URL.revokeObjectURL(downloadUrl);
+        } catch (error) {
+            console.error('Download failed:', error);
+            // Fallback to opening in new tab
+            window.open(activeArtifact.url, '_blank');
+        } finally {
+            setIsDownloading(false);
+        }
+    };
 
     return (
         <div className="mt-4 border border-neutral-200 rounded-xl overflow-hidden bg-white shadow-sm">
@@ -62,14 +87,17 @@ export function ImageArtifactViewer({ artifacts }: ImageArtifactViewerProps) {
 
             {/* Footer */}
             <div className="bg-neutral-50 border-t border-neutral-200 px-4 py-2.5 flex justify-end">
-                <a
-                    href={activeArtifact.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-xs flex items-center gap-1.5 text-purple-600 hover:text-purple-700 font-medium transition-colors"
+                <button
+                    onClick={handleDownload}
+                    disabled={isDownloading}
+                    className="text-xs flex items-center gap-1.5 text-purple-600 hover:text-purple-700 font-medium transition-colors disabled:opacity-50"
                 >
-                    Download Image <ExternalLink className="w-3.5 h-3.5" />
-                </a>
+                    {isDownloading ? (
+                        <>Downloading... <Loader2 className="w-3.5 h-3.5 animate-spin" /></>
+                    ) : (
+                        <>Download Image <Download className="w-3.5 h-3.5" /></>
+                    )}
+                </button>
             </div>
         </div>
     );

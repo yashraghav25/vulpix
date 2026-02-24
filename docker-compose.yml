@@ -64,10 +64,12 @@ services:
       - PII_URL=http://pii-service:8016/v1
       - INSIGHTS_URL=http://insights-service:8017/v1
       - JOIN_URL=http://join-service:8018/v1
+      - CODEBOX_URL=http://codebox:8019/v1
     ports:
       - "8000:8000"
     volumes:
       - ./services/orchestrator/genuity_metadata.db:/app/service/genuity_metadata.db
+      - ./workflows.json:/data/workflows.json
     depends_on:
       - balancing
       - column-llm-adder
@@ -85,6 +87,7 @@ services:
       - pii-service
       - insights-service
       - join-service
+      - codebox
 
   profile-service:
     build:
@@ -230,6 +233,16 @@ services:
       - GEMINI_API_KEY=${GEMINI_API_KEY}
       - OPENAI_API_KEY=${OPENAI_API_KEY}
     ports: [ "8018:8018" ]
+    depends_on: [ data-service ]
+
+  codebox:
+    build: { context: ., dockerfile: services/codebox/Dockerfile }
+    environment:
+      - DATA_SERVICE_URL=http://data-service:8009/v1
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+    ports: [ "8019:8019" ]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
     depends_on: [ data-service ]
 
   # --- Vulpix Frontend ---

@@ -15,6 +15,8 @@ class PIIDetectResponse(BaseModel):
     pii_columns: List[str] = []
     reasons: Dict[str, str] = {}
     summary: str = ""
+    dataset_url: str = ""
+    dataset_id: str = ""
 
 
 class PIISanitizeRequest(BaseModel):

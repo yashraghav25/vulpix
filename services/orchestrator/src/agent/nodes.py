@@ -20,6 +20,7 @@ from .state import (
     create_artifact_info
 )
 from .tools import TOOL_REGISTRY
+from .workflow_retriever import workflow_retriever
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +58,17 @@ Analyze the user's request and create a step-by-step execution plan using availa
    - Counts/numbers: rows to generate, sample sizes
 3. **Chain Steps**: Output of one step can feed into the next.
 4. **Be Efficient**: Include only necessary steps.
+
+## Historical Examples (CRITICAL ROUTING RULES)
+Below are examples of how past data scientists correctly mapped similar requests to tools. 
+Pay strict attention to the *boundaries* demonstrated here, such as:
+- Using `process_codebox` vs `add_column_with_llm`.
+- The mandatory use of `sanitize_pii` before machine learning tools if sensitive data is involved.
+- The order of chained operations.
+
+```json
+{few_shot_examples}
+```
 
 ## Output Format
 
@@ -121,6 +133,9 @@ def planner_node(state: AgentState) -> Dict[str, Any]:
         artifacts_summary = summarize_artifacts_for_llm(state.get("artifacts", {}))
         scratchpad_summary = summarize_scratchpad(state.get("scratchpad", []), limit=3)
 
+        # Fetch relevant few-shot examples using Rag
+        few_shot_examples = workflow_retriever.get_relevant_few_shots(state["input"], k=10)
+
         prompt = ChatPromptTemplate.from_messages([
             ("system", PLANNER_SYSTEM_PROMPT),
             ("human", "Create an execution plan.")
@@ -134,7 +149,8 @@ def planner_node(state: AgentState) -> Dict[str, Any]:
             "datasets_summary": datasets_summary,
             "artifacts_summary": artifacts_summary,
             "user_id": state.get("user_id", "anonymous"),
-            "scratchpad_summary": scratchpad_summary
+            "scratchpad_summary": scratchpad_summary,
+            "few_shot_examples": few_shot_examples
         })
 
         steps = response.get("steps", [])

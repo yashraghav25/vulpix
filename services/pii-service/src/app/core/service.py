@@ -66,7 +66,9 @@ class PIIService:
         return {
             "pii_detected": len(pii_cols) > 0,
             "pii_columns": pii_cols,
-            "summary": f"Detected {len(pii_cols)} PII columns" if pii_cols else "No PII detected"
+            "summary": f"Detected {len(pii_cols)} PII columns" if pii_cols else "No PII detected",
+            "dataset_url": dataset_url,
+            "dataset_id": "original"
         }
 
     def sanitize(self, dataset_url: str, user_id: str) -> Dict[str, Any]:

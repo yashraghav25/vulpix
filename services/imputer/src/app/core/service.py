@@ -124,44 +124,24 @@ Output a single professional sentence."""
                     missing_before={},
                     message=summary,
                     summary=summary,
-                    trace=trace
+                    trace=trace,
+                    strategy="none"
                 )
             
             trace.append(f"Found {total_missing} missing cells")
             logger.info(f"Found {total_missing} missing cells")
             
-            # 3. Use Genuity preprocessor with imputation
-            final_strategy = strategy
+            # 3. Use standard Pandas imputation logic (User requested bypass of Genuity)
+            trace.append(f"Applying robust Pandas imputation logic. Strategy: {strategy}")
+            final_strategy = "standard_pandas"
+            
             try:
-                trace.append(f"Attempting imputation with strategy: {strategy}")
-                preprocessor = genuity.TabularPreprocessor(
-                    imputation_strategy=strategy,
-                    verbose=False
-                )
-                
-                result = preprocessor.fit_transform(df)
-                preprocessed_df = result['preprocessed']
-                
-                # Use postprocessor to get back to original space
-                postprocessor = genuity.TabularPostprocessor(
-                    preprocessor_object=preprocessor,
-                    verbose=False
-                )
-                
-                try:
-                    imputed_df = postprocessor.inverse_transform_modified_data(preprocessed_df)
-                except AttributeError:
-                    imputed_df = postprocessor.inverse_transform(preprocessed_df)
-                
-                trace.append(f"Genuity imputation successful using {strategy}")
-                    
-            except Exception as e:
-                # Fallback
-                logger.warning(f"Genuity imputation failed: {e}, using simple imputation fallback")
-                trace.append(f"Primary imputation failed: {e}. Falling back to simple imputation.")
                 imputed_df = self._simple_impute(df)
-                final_strategy = "simple_fallback"
-                trace.append("Fallback to Simple Imputation (Mean/Mode) successful")
+                trace.append("Standard Imputation (Mean/Mode) successful")
+            except Exception as e:
+                logger.error(f"Pandas imputation failed: {e}")
+                trace.append(f"Primary imputation failed: {e}. Attempting fallback.")
+                imputed_df = df.copy() # Will be caught by ultimate fallback below if needed
             
             # Generate Summary
             summary = self._generate_summary(trace, final_strategy, total_missing)
