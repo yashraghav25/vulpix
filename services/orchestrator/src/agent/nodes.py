@@ -603,78 +603,27 @@ The response must feel intentional, grounded, and opinionated.
 
 What to include (implicitly, not as headings):
 
-Clearly confirm what was completed and what artifacts or datasets were produced.
+- **Executive Summary**: A punchy, 1-2 sentence overview of the outcome.
+- **Workflow Highlights**: Confirm what was completed and explicitly reference the produced artifacts or datasets by name.
+    - **Links & Access**: Provide direct download links for all generated CSVs, models, or reports using the provided artifact URLs.
+    - **Step-by-Step Context**: Briefly mention the most critical decisions (e.g., choice of balancing strategy or PII redaction).
+- **Data Insights**: Surface concrete observations from the early rows of the data (column names, distributions, or anomalies).
+- **Technical Justification**: Defend the choices made (trade-offs like speed vs. fidelity) to another senior scientist.
+- **Confidence Score**: Provide a score (0-100) with a one-sentence rationale.
+- **Recommendations**: Propose 2 high-leverage next steps (e.g., "Retrain on the balanced set" or "Run PII scan").
 
-Call out only the few decisions that actually mattered.
-Not everything you did — only what changed the outcome.
-
-Make it obvious these choices were deliberate reactions to this data, not defaults.
-
-Expose what was happening internally:
-
-How the planner interpreted the request.
-
-How datasets were chained or resolved between steps.
-
-Why certain tools were invoked instead of reasonable alternatives.
-
-Where assumptions were made, and where the system was cautious.
-
-When justifying the approach:
-
-Speak as if another data scientist is skeptical and you’re defending the choices.
-
-Use concepts like spread, skew, imbalance, sparsity, clustering, or leakage — but no formulas.
-
-Explicitly mention trade-offs you accepted (speed vs fidelity, robustness vs flexibility, interpretability vs completeness).
-
-The core of the response should surface concrete observations from the data:
-
-Reference actual column names, example values, distributions, or early rows you saw.
-
-Include at least one insight that was not obvious from the task description.
-
-At least one observation should imply a downstream consequence (model behavior, bias, scaling risk, or data quality issue).
-
-Tone guidance:
-
-Confident, calm, slightly opinionated.
-
-Zero filler. No “based on the analysis”, no “overall”, no generic wrap-ups.
-
-If something was surprising, say so plainly.
-
-If something looked risky or fragile, don’t soften it.
-
-End by stating what you would do next if this were your problem:
-
-1–2 high-leverage actions only.
-
-These should feel like moves a strong practitioner would actually make next.
-
-Phrase them as recommendations, not suggestions.
-
-Hard constraints
-
-No rigid templates
-
-No numbered sections
-
-No meta commentary about “how I’m responding”
-
-Depth over length
-
-Signal over polish
+Flow naturally, but ensure all points above are clearly covered. Use markdown for lists and bolding.
 
 
 ---
 
+---
+
 ## HARD RULES
-- No links
-- No mention of system limitations
-- No filler phrases like “based on the analysis”
 - Prefer depth over length
-- Sound opinionated but precise 
+- Sound opinionated but precise
+- Ensure ALL artifact links are clickable markdown links
+- Never reveal internal system IDs or raw error stacks to the user
 """
 
         llm = get_llm()

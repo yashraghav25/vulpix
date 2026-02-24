@@ -15,7 +15,7 @@ interface ChatInputProps {
 export function ChatInput({
   onSend,
   onStop,
-  placeholder = 'Generate a dataset calculating the weather...',
+  placeholder = 'Ask anything about your data, e.g. "Balance this dataset and train a model"...',
   disabled = false,
   message = '',
   onMessageChange

@@ -15,12 +15,12 @@ function getRemainingTime(resetTimeStr: string) {
   const reset = new Date(resetTimeStr);
   const now = new Date();
   const diffMs = reset.getTime() - now.getTime();
-  
+
   if (diffMs <= 0) return "soon";
-  
+
   const hours = Math.floor(diffMs / (1000 * 60 * 60));
   const minutes = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
-  
+
   if (hours > 0) return `${hours}h ${minutes}m`;
   return `${minutes}m`;
 }
@@ -61,11 +61,11 @@ export default function HomePage() {
           })));
 
           setArtifacts(artifactsData.map((a: any) => ({
-             id: a.id,
-             type: a.type,
-             name: a.name,
-             url: a.url,
-             content: a.content // if available
+            id: a.id,
+            type: a.type,
+            name: a.name,
+            url: a.url,
+            content: a.content // if available
           })));
 
         } catch (error) {
@@ -112,48 +112,48 @@ export default function HomePage() {
 
 
     try {
-        // 3. Create Thread (Fast)
-        const thread = await chatService.createThread(user.uid, message.substring(0, 30));
-        
-        // 4. Redirect with params for ChatPage to pick up
-        const params = new URLSearchParams();
-        params.set('id', thread.id);
-        params.set('initialPrompt', message);
-        if (datasetUrl) params.set('datasetUrl', datasetUrl);
-        
-        router.push(`/chat?${params.toString()}`);
-        
+      // 3. Create Thread (Fast)
+      const thread = await chatService.createThread(user.uid, message.substring(0, 30));
+
+      // 4. Redirect with params for ChatPage to pick up
+      const params = new URLSearchParams();
+      params.set('id', thread.id);
+      params.set('initialPrompt', message);
+      if (datasetUrl) params.set('datasetUrl', datasetUrl);
+
+      router.push(`/chat?${params.toString()}`);
 
 
-// ... (imports)
 
-// Helper for formatting time remaining
-function getRemainingTime(resetTimeStr: string) {
-    const reset = new Date(resetTimeStr);
-    const now = new Date();
-    const diffMs = reset.getTime() - now.getTime();
-    
-    if (diffMs <= 0) return "soon";
-    
-    const hours = Math.floor(diffMs / (1000 * 60 * 60));
-    const minutes = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
-    
-    if (hours > 0) return `${hours}h ${minutes}m`;
-    return `${minutes}m`;
-}
+      // ... (imports)
 
-// ... inside handleSendMessage catch block ...
+      // Helper for formatting time remaining
+      function getRemainingTime(resetTimeStr: string) {
+        const reset = new Date(resetTimeStr);
+        const now = new Date();
+        const diffMs = reset.getTime() - now.getTime();
+
+        if (diffMs <= 0) return "soon";
+
+        const hours = Math.floor(diffMs / (1000 * 60 * 60));
+        const minutes = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
+
+        if (hours > 0) return `${hours}h ${minutes}m`;
+        return `${minutes}m`;
+      }
+
+      // ... inside handleSendMessage catch block ...
     } catch (error: any) {
       console.error("Failed to start chat:", error);
-      
+
       if (error.status === 429 && error.data?.resetTime) {
-          const timeLeft = getRemainingTime(error.data.resetTime);
-          toast.error(`Daily limit reached`, {
-              description: `You have reached your daily chat limit. Please come back in ${timeLeft}.`,
-              duration: 5000,
-          });
+        const timeLeft = getRemainingTime(error.data.resetTime);
+        toast.error(`Daily limit reached`, {
+          description: `You have reached your daily chat limit. Please come back in ${timeLeft}.`,
+          duration: 5000,
+        });
       } else {
-          toast.error("Failed to start conversation. Please try again.");
+        toast.error("Failed to start conversation. Please try again.");
       }
     }
   };
@@ -190,16 +190,19 @@ function getRemainingTime(resetTimeStr: string) {
               backgroundImage: 'url(/vulpix-bg.jpeg)',
             }}
           />
-
           {/* Content */}
           <div className="relative z-10 flex flex-col items-center justify-center min-h-full px-8 py-12">
-            {/* Hero Text */}
             <div className="text-center mb-12">
-              <h1 className="text-7xl font-bold text-neutral-900 mb-4 font-heading">
-                Vulpix &beta;
-              </h1>
+              <div className="relative inline-block">
+                <h1 className="text-7xl font-bold text-neutral-900 mb-4 font-heading">
+                  Vulpix
+                </h1>
+                <span className="absolute -top-1 -right-16 bg-violet-600 text-white text-[10px] px-2 py-0.5 rounded font-black tracking-tighter shadow-sm border border-violet-500">
+                  BETA
+                </span>
+              </div>
               <p className="text-xl text-neutral-600 font-body">
-                Do whatever you want to with data.
+                Generate <span className="text-violet-600 font-bold">Production ready</span> datasets in minutes
               </p>
             </div>
 
@@ -207,7 +210,7 @@ function getRemainingTime(resetTimeStr: string) {
             <div className="w-full max-w-4xl mb-8">
               <ChatInput
                 onSend={handleSendMessage}
-                placeholder="Generate a dataset calculating the weather..."
+                placeholder="Ask anything about your data..."
                 message={inputMessage}
                 onMessageChange={setInputMessage}
               />

@@ -211,7 +211,13 @@ export function LiveSteps({ isActive, requestPayload, abortSignal, onComplete, o
             }
             console.error('SSE connection error:', error);
             setIsConnected(false);
-            onError?.(error instanceof Error ? error.message : 'Connection failed');
+
+            // Transform common error messages for user empathy
+            let userFriendlyError = error instanceof Error ? error.message : 'Connection failed';
+            if (userFriendlyError.includes('429')) userFriendlyError = "Daily analysis limit reached. Please try again tomorrow.";
+            if (userFriendlyError.includes('fetch')) userFriendlyError = "Network hiccup. Let's try that again.";
+
+            onError?.(userFriendlyError);
         }
     }, [requestPayload, abortSignal, onComplete, onError]);
 
@@ -246,10 +252,12 @@ export function LiveSteps({ isActive, requestPayload, abortSignal, onComplete, o
                     <Loader2 className="w-4 h-4 animate-spin text-violet-600" />
                 </div>
                 <div className="flex-1">
-                    <p className="text-sm font-medium text-violet-900">{status}</p>
+                    <p className="text-sm font-semibold text-violet-900 leading-tight">
+                        {currentStep === -1 ? "Analyzing your request..." : status}
+                    </p>
                     {plan.length > 0 && (
-                        <p className="text-xs text-violet-600">
-                            Step {Math.min(currentStep + 1, plan.length)} of {plan.length}
+                        <p className="text-[11px] text-violet-600/80 font-medium uppercase tracking-wider">
+                            Step {Math.min(currentStep + 1, plan.length)} of {plan.length} • {Math.floor(progress)}% Complete
                         </p>
                     )}
                 </div>
