@@ -50,8 +50,16 @@ services:
       - EXTENSION_URL=http://row-extension:8012/v1
       - VISUALIZATION_URL=http://visualization-service:8010/v1
       - DATA_SERVICE_URL=http://data-service:8009/v1
+      # VulChat integrated services
+      - EDA_URL=http://eda-service:8014/v1
+      - SQL_URL=http://sql-service:8015/v1
+      - PII_URL=http://pii-service:8016/v1
+      - INSIGHTS_URL=http://insights-service:8017/v1
+      - JOIN_URL=http://join-service:8018/v1
+      - CODEBOX_URL=http://codebox:8019/v1
     volumes:
       - ./services/orchestrator/genuity_metadata.db:/app/service/genuity_metadata.db
+      - ./workflows.json:/data/workflows.json
     depends_on:
       - balancing
       - column-llm-adder
@@ -63,6 +71,12 @@ services:
       - row-extension
       - visualization-service
       - data-service
+      - eda-service
+      - sql-service
+      - pii-service
+      - insights-service
+      - join-service
+      - codebox
 
   data-service:
     build:
@@ -147,6 +161,62 @@ services:
       context: .
       dockerfile: services/privacy-evaluator/Dockerfile
     restart: always
+
+  # --- VulChat Integrated Services ---
+  eda-service:
+    build: { context: ., dockerfile: services/eda-service/Dockerfile }
+    restart: always
+    environment:
+      - DATA_SERVICE_URL=http://data-service:8009/v1
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+    depends_on: [ data-service ]
+
+  sql-service:
+    build: { context: ., dockerfile: services/sql-service/Dockerfile }
+    restart: always
+    environment:
+      - DATA_SERVICE_URL=http://data-service:8009/v1
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+    depends_on: [ data-service ]
+
+  pii-service:
+    build: { context: ., dockerfile: services/pii-service/Dockerfile }
+    restart: always
+    environment:
+      - DATA_SERVICE_URL=http://data-service:8009/v1
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+    depends_on: [ data-service ]
+
+  insights-service:
+    build: { context: ., dockerfile: services/insights-service/Dockerfile }
+    restart: always
+    environment:
+      - DATA_SERVICE_URL=http://data-service:8009/v1
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+    depends_on: [ data-service ]
+
+  join-service:
+    build: { context: ., dockerfile: services/join-service/Dockerfile }
+    restart: always
+    environment:
+      - DATA_SERVICE_URL=http://data-service:8009/v1
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+    depends_on: [ data-service ]
+
+  codebox:
+    build: { context: ., dockerfile: services/codebox/Dockerfile }
+    restart: always
+    environment:
+      - DATA_SERVICE_URL=http://data-service:8009/v1
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on: [ data-service ]
 
   # --- Vulpix Frontend ---
   vulpix-backend:
