@@ -5,6 +5,7 @@ import { MessageSquare, Plus, Search, LogOut, Database, FileText, PanelLeftClose
 import { Conversation, Dataset, Artifact } from '@/lib/types';
 import { useAuth } from '@/auth/useAuth';
 import Image from 'next/image';
+import Link from 'next/link';
 
 interface SidebarProps {
   conversations: Conversation[];
@@ -50,15 +51,15 @@ export function Sidebar({
       {/* Header with Logo and Collapse Toggle */}
       <div className={`flex items-center ${isCollapsed ? 'justify-center' : 'justify-between px-4'} py-4 h-16`}>
         {!isCollapsed && (
-          <div className="relative w-24 h-8 animate-in fade-in duration-200">
+          <Link href="https://www.genuitydata.com" className="relative w-24 h-8 animate-in fade-in duration-200 block hover:opacity-80 transition-opacity">
             <Image
               src="/genuity-logo.png"
               alt="Genuity"
               fill
-              className="object-contain object-left"
+              className="object-contain object-left cursor-pointer"
               priority
             />
-          </div>
+          </Link>
         )}
 
         <button
