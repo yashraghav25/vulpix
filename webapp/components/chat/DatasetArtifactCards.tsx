@@ -55,9 +55,11 @@ const ARTIFACT_COLORS: Record<string, { bg: string; border: string; iconBg: stri
 };
 
 export function ArtifactCard({ artifact }: ArtifactCardProps) {
-  const getColorKey = (type: string): string => {
-    if (type.includes('chart') || type.includes('viz')) return 'purple';
-    if (type.includes('model')) return 'green';
+  const getColorKey = (type?: string): string => {
+    if (!type) return 'orange';
+    const lowerType = type.toLowerCase();
+    if (lowerType.includes('chart') || lowerType.includes('viz')) return 'purple';
+    if (lowerType.includes('model')) return 'green';
     return 'orange';
   };
 

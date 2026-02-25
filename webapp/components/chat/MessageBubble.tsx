@@ -149,8 +149,8 @@ export function MessageBubble({ message, isLoading = false }: MessageBubbleProps
               {message.artifacts && message.artifacts.length > 0 && (
                 <div className="mt-6 space-y-3">
                   {message.artifacts.filter(a =>
-                    !a.type?.includes('markdown') && !a.name?.endsWith('.md') && !(a as any).filename?.endsWith('.md') &&
-                    !a.type?.includes('visualization') && !a.type?.includes('image') && !a.type?.includes('chart') &&
+                    !(a.type && a.type.includes('markdown')) && !a.name?.endsWith('.md') && !(a as any).filename?.endsWith('.md') &&
+                    !(a.type && a.type.includes('visualization')) && !(a.type && a.type.includes('image')) && !(a.type && a.type.includes('chart')) &&
                     !a.name?.endsWith('.png') && !a.name?.endsWith('.jpg') && !a.name?.endsWith('.jpeg') &&
                     !(a as any).filename?.endsWith('.png') && !(a as any).filename?.endsWith('.jpg') && !(a as any).filename?.endsWith('.jpeg')
                   ).length > 0 && (
@@ -158,8 +158,8 @@ export function MessageBubble({ message, isLoading = false }: MessageBubbleProps
                         <h4 className="text-xs font-semibold text-neutral-500 uppercase tracking-wider">Artifacts</h4>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                           {message.artifacts.filter(a =>
-                            !a.type?.includes('markdown') && !a.name?.endsWith('.md') && !(a as any).filename?.endsWith('.md') &&
-                            !a.type?.includes('visualization') && !a.type?.includes('image') && !a.type?.includes('chart') &&
+                            !(a.type && a.type.includes('markdown')) && !a.name?.endsWith('.md') && !(a as any).filename?.endsWith('.md') &&
+                            !(a.type && a.type.includes('visualization')) && !(a.type && a.type.includes('image')) && !(a.type && a.type.includes('chart')) &&
                             !a.name?.endsWith('.png') && !a.name?.endsWith('.jpg') && !a.name?.endsWith('.jpeg') &&
                             !(a as any).filename?.endsWith('.png') && !(a as any).filename?.endsWith('.jpg') && !(a as any).filename?.endsWith('.jpeg')
                           ).map((artifact) => (

@@ -29,15 +29,15 @@ export function Sidebar({
 
   // Filtering logic
   const filteredConversations = conversations.filter(c =>
-    c.title.toLowerCase().includes(searchQuery.toLowerCase())
+    (c.title || '').toLowerCase().includes(searchQuery.toLowerCase())
   );
 
   const filteredDatasets = datasets.filter(d =>
-    d.name.toLowerCase().includes(searchQuery.toLowerCase())
+    (d.name || '').toLowerCase().includes(searchQuery.toLowerCase())
   );
 
   const filteredArtifacts = artifacts.filter(a =>
-    a.name.toLowerCase().includes(searchQuery.toLowerCase())
+    (a.name || '').toLowerCase().includes(searchQuery.toLowerCase())
   );
 
   const hasResults = filteredConversations.length > 0 || filteredDatasets.length > 0 || filteredArtifacts.length > 0;
@@ -76,8 +76,8 @@ export function Sidebar({
         <button
           onClick={onNewChat}
           className={`flex items-center gap-2 ${isCollapsed
-              ? 'w-10 h-10 justify-center p-0'
-              : 'w-full px-4 py-2.5'
+            ? 'w-10 h-10 justify-center p-0'
+            : 'w-full px-4 py-2.5'
             } text-sm font-medium text-white bg-violet-600 hover:bg-violet-700 rounded-lg transition-all shadow-sm hover:shadow-md`}
           title="New Project"
         >
