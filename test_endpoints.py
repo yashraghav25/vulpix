@@ -16,7 +16,6 @@ SERVICES = {
     "modeling": "http://localhost:8011/v1",
     "outlier-detector": "http://localhost:8008/v1",
     "privacy-evaluator": "http://localhost:8013/v1",
-    "profile-service": "http://localhost:8002/v1",
     "row-extension": "http://localhost:8012/v1",
     "visualization-service": "http://localhost:8010/v1",
 }
@@ -67,8 +66,6 @@ def test_endpoint_schemas():
         "Modeling Predict": ("http://localhost:8011/v1/predict", "POST"),
         "Outlier Detection": ("http://localhost:8008/v1/detect", "POST"),
         "Privacy Evaluator": ("http://localhost:8013/v1/evaluate", "POST"),
-        "Profile Dataset": ("http://localhost:8002/v1/profile", "POST"),
-        "Profile Evaluate": ("http://localhost:8002/v1/evaluate", "POST"),
         "Row Extension": ("http://localhost:8012/v1/extend", "POST"),
         "Visualization": ("http://localhost:8010/v1/visualize", "POST"),
     }

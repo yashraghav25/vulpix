@@ -17,7 +17,7 @@ const manrope = Manrope({
 });
 
 export const metadata: Metadata = {
-  title: "Vulpix - Do whatever you want to with data",
+  title: "Vulpix - Generate Production ready datasets in minutes",
   description: "Manage the entire data lifecycle with Vulpix",
   icons: {
     icon: '/genuity-favicon.png',

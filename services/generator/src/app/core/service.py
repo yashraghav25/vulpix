@@ -104,7 +104,7 @@ class GeneratorService:
             trace.append(f"Downloading dataset from {meta['dataset_url']}")
             
             response = self._request_with_retry("GET", meta["dataset_url"], timeout=120)
-            df = pd.read_csv(io.StringIO(response.text))
+            df = pd.read_csv(io.BytesIO(response.content))
             
             initial_rows = len(df)
             logger.info(f"Loaded dataset: {initial_rows} rows, {len(df.columns)} columns")
@@ -181,11 +181,13 @@ class GeneratorService:
             
             fallback_models = []
             if model_type == "ctgan":
-                fallback_models = ["tvae", "copula", "bootstrap"]
+                fallback_models = ["tvae", "copula", "masked_predictor", "bootstrap"]
             elif model_type == "tvae":
-                fallback_models = ["copula", "bootstrap"]
+                fallback_models = ["copula", "masked_predictor", "bootstrap"]
             elif model_type == "tabudiff":
-                fallback_models = ["tvae", "copula", "bootstrap"]
+                fallback_models = ["tvae", "copula", "masked_predictor", "bootstrap"]
+            elif model_type == "masked_predictor":
+                fallback_models = ["copula", "tvae", "bootstrap"]
             else:
                  fallback_models = ["bootstrap"]
             
@@ -224,8 +226,15 @@ class GeneratorService:
             model = BootstrapModel(df)
             _models[generator_id] = model
             return
+            
+        elif model_type == "masked_predictor":
+            from genuity.core_generator.masked_predictor.utils.api import MaskedPredictorAPI
+            model = MaskedPredictorAPI()
+            model.fit(df)
+            _models[generator_id] = model
+            return
 
-        if model_type == "ctgan":
+        elif model_type == "ctgan":
             from genuity.core_generator.ctgan import CTGANAPI
             from genuity.data_processor import TabularPreprocessor
             
@@ -252,6 +261,9 @@ class GeneratorService:
                  # This EXCLUDES outlier flags and other metadata columns
                  train_df = pd.concat([cont_df, cat_df], axis=1)
                  train_data = train_df.values
+                 
+                 # SAVE the exact column names we used for reconstruction!
+                 meta["model_features"] = list(train_df.columns)
                  
                  n_cont = len(cont_df.columns)
                  n_cat = len(cat_df.columns)
@@ -336,6 +348,7 @@ class GeneratorService:
             from genuity.core_generator.copula import CopulaAPI
             from genuity.data_processor import TabularPreprocessor
             
+            
             preprocessor = TabularPreprocessor(verbose=False)
             proc_res = preprocessor.fit_transform(df)
             train_df = proc_res["preprocessed"] 
@@ -345,6 +358,8 @@ class GeneratorService:
                 cat_indices.extend(range(info['start_idx'], info['end_idx']))
             n_features = train_df.shape[1]
             cont_indices = [i for i in range(n_features) if i not in cat_indices]
+            
+            meta["model_features"] = list(train_df.columns)
             
             model = CopulaAPI()
             model.fit(
@@ -450,18 +465,30 @@ Output concise professional paragraph."""
             # CTGAN/Copula Logic (Numpy output -> Postprocess)
             raw_syn_numpy = model.generate(n_samples=num_rows)
             
-            if preprocessor and hasattr(preprocessor, 'feature_names_'):
+            if "model_features" in meta:
+                # Use the exact features we saved during training to prevent shape mismatches
+                raw_syn_df = pd.DataFrame(raw_syn_numpy, columns=meta["model_features"])
+                from genuity.data_processor import TabularPostprocessor
+                post = TabularPostprocessor(preprocessor_object=preprocessor)
+                synthetic_df = post.inverse_transform_modified_data(raw_syn_df)
+            elif preprocessor and hasattr(preprocessor, 'feature_names_'):
+                # Fallback to preprocessor max-features, which might fail if slices occurred
                 raw_syn_df = pd.DataFrame(raw_syn_numpy, columns=preprocessor.feature_names_)
                 from genuity.data_processor import TabularPostprocessor
                 post = TabularPostprocessor(preprocessor_object=preprocessor)
                 synthetic_df = post.inverse_transform_modified_data(raw_syn_df)
             else:
-                # Fallback if no preprocessor (shouldn't happen for these)
+                # Ultimate fallback if no preprocessor (shouldn't happen for these)
                 synthetic_df = pd.DataFrame(raw_syn_numpy)
                 
         elif meta["model_type"] == "tvae":
              # TVAE handles it internally
              synthetic_df = model.generate(num_rows)
+             
+        elif meta["model_type"] == "masked_predictor":
+             synthetic_df = model.generate()
+             if num_rows and len(synthetic_df) != num_rows:
+                 synthetic_df = synthetic_df.sample(n=num_rows, replace=True)
         
         else:
              synthetic_df = model.sample(num_rows)
@@ -534,7 +561,7 @@ Output concise professional paragraph."""
             trace.append("Downloading dataset...")
             logger.info(f"[Generate] Downloading dataset for {generator_id}")
             response = self._request_with_retry("GET", dataset_url, timeout=120)
-            df = pd.read_csv(io.StringIO(response.text))
+            df = pd.read_csv(io.BytesIO(response.content))
             
             initial_rows = len(df)
             trace.append(f"Loaded {initial_rows} rows, {len(df.columns)} columns")
@@ -565,9 +592,10 @@ Output concise professional paragraph."""
             logger.warning(f"[Generate] Primary {model_type} failed, attempting fallback")
             
             fallback_chain = {
-                "ctgan": ["tvae", "copula", "bootstrap"],
-                "tvae": ["copula", "bootstrap"],
-                "tabudiff": ["tvae", "copula", "bootstrap"],
+                "ctgan": ["tvae", "copula", "masked_predictor", "bootstrap"],
+                "tvae": ["copula", "masked_predictor", "bootstrap"],
+                "tabudiff": ["tvae", "copula", "masked_predictor", "bootstrap"],
+                "masked_predictor": ["copula", "tvae", "bootstrap"],
             }.get(model_type, ["bootstrap"])
             
             success = False
@@ -606,7 +634,13 @@ Output concise professional paragraph."""
                 
         elif model_type in ["ctgan", "copula"]:
             raw_syn_numpy = model.generate(n_samples=num_rows)
-            if preprocessor and hasattr(preprocessor, 'feature_names_'):
+            
+            if "model_features" in meta:
+                raw_syn_df = pd.DataFrame(raw_syn_numpy, columns=meta["model_features"])
+                from genuity.data_processor import TabularPostprocessor
+                post = TabularPostprocessor(preprocessor_object=preprocessor)
+                synthetic_df = post.inverse_transform_modified_data(raw_syn_df)
+            elif preprocessor and hasattr(preprocessor, 'feature_names_'):
                 raw_syn_df = pd.DataFrame(raw_syn_numpy, columns=preprocessor.feature_names_)
                 from genuity.data_processor import TabularPostprocessor
                 post = TabularPostprocessor(preprocessor_object=preprocessor)
@@ -616,6 +650,12 @@ Output concise professional paragraph."""
                 
         elif model_type == "tvae":
             synthetic_df = model.generate(num_rows)
+            
+        elif model_type == "masked_predictor":
+            synthetic_df = model.generate()
+            if num_rows and len(synthetic_df) != num_rows:
+                synthetic_df = synthetic_df.sample(n=num_rows, replace=True)
+                
         else:
             synthetic_df = model.sample(num_rows)
         

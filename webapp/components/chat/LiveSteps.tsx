@@ -1,13 +1,16 @@
 'use client';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { CheckCircle, Loader2, AlertCircle, Circle, ChevronRight } from 'lucide-react';
+import { CheckCircle, Loader2, AlertCircle, Circle, ChevronRight, Clock } from 'lucide-react';
+import { WorkflowStep } from '@/lib/types';
 
 interface Step {
     tool_name: string;
     description: string;
     status: 'pending' | 'running' | 'completed' | 'failed';
     output_summary?: string;
+    elapsed_ms?: number;
+    started_at?: number;
 }
 
 interface LiveStepsProps {
@@ -18,25 +21,40 @@ interface LiveStepsProps {
         prompt: string;
         datasetUrl?: string;
     } | null;
+    abortSignal?: AbortSignal;
     onComplete: (response: {
         content: string;
         thread_id: string;
         datasets?: Record<string, any>;
         artifacts?: Record<string, any>;
+        workflowSteps?: WorkflowStep[];
     }) => void;
     onError?: (error: string) => void;
 }
 
+function formatElapsed(ms: number): string {
+    if (ms < 1000) return `${ms}ms`;
+    return `${(ms / 1000).toFixed(1)}s`;
+}
+
 /**
- * LiveSteps component that shows streaming intermediate LLM steps via SSE
- * Similar to how Antigravity shows progress through execution
+ * LiveSteps component that shows streaming intermediate LLM steps via SSE.
+ * Tracks elapsed time per step and passes completed steps to parent for persistence.
  */
-export function LiveSteps({ isActive, requestPayload, onComplete, onError }: LiveStepsProps) {
+export function LiveSteps({ isActive, requestPayload, abortSignal, onComplete, onError }: LiveStepsProps) {
     const [status, setStatus] = useState<string>('');
     const [plan, setPlan] = useState<Step[]>([]);
     const [currentStep, setCurrentStep] = useState<number>(-1);
     const [traces, setTraces] = useState<string[]>([]);
     const [isConnected, setIsConnected] = useState(false);
+    const [elapsedTick, setElapsedTick] = useState(0);
+
+    // Tick every second to update running timer display
+    useEffect(() => {
+        if (!isConnected) return;
+        const interval = setInterval(() => setElapsedTick(t => t + 1), 1000);
+        return () => clearInterval(interval);
+    }, [isConnected]);
 
     const connectSSE = useCallback(async () => {
         if (!requestPayload) return;
@@ -48,12 +66,10 @@ export function LiveSteps({ isActive, requestPayload, onComplete, onError }: Liv
         setCurrentStep(-1);
 
         try {
-            // Use fetch with POST for SSE (EventSource only supports GET)
             const response = await fetch('/api/chat/stream', {
                 method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                },
+                headers: { 'Content-Type': 'application/json' },
+                signal: abortSignal,
                 body: JSON.stringify({
                     input: requestPayload.prompt,
                     thread_id: requestPayload.threadId,
@@ -66,13 +82,11 @@ export function LiveSteps({ isActive, requestPayload, onComplete, onError }: Liv
                 if (response.status === 429) {
                     try {
                         const errorData = await response.json();
-                        // Format error as "Rate limit reached|resetTime"
                         if (errorData.resetTime) {
                             throw new Error(`Rate limit reached|${errorData.resetTime}`);
                         }
                     } catch (e) {
-                         // Fallback if json parse fails or resetTime missing
-                         if (e instanceof Error && e.message.includes('|')) throw e;
+                        if (e instanceof Error && e.message.includes('|')) throw e;
                     }
                     throw new Error("Daily limit reached. Please try again later.");
                 }
@@ -87,23 +101,23 @@ export function LiveSteps({ isActive, requestPayload, onComplete, onError }: Liv
             }
 
             let buffer = '';
+            // Track step timing locally
+            let localPlan: Step[] = [];
 
             while (true) {
                 const { done, value } = await reader.read();
-
                 if (done) break;
 
                 buffer += decoder.decode(value, { stream: true });
 
-                // Process complete SSE events
                 const events = buffer.split('\n\n');
-                buffer = events.pop() || ''; // Keep incomplete event in buffer
+                buffer = events.pop() || '';
 
                 for (const eventStr of events) {
                     if (!eventStr.startsWith('data: ')) continue;
 
                     try {
-                        const jsonStr = eventStr.slice(6); // Remove 'data: '
+                        const jsonStr = eventStr.slice(6);
                         const data = JSON.parse(jsonStr);
 
                         switch (data.type) {
@@ -112,42 +126,72 @@ export function LiveSteps({ isActive, requestPayload, onComplete, onError }: Liv
                                 break;
 
                             case 'plan':
-                                setPlan(data.steps.map((s: any) => ({
+                                localPlan = data.steps.map((s: any) => ({
                                     tool_name: s.tool_name,
                                     description: s.description,
-                                    status: 'pending',
-                                })));
+                                    status: 'pending' as const,
+                                }));
+                                setPlan([...localPlan]);
                                 break;
 
-                            case 'step':
-                                setCurrentStep(data.step_index);
-                                setPlan(prev => prev.map((s, i) => ({
-                                    ...s,
-                                    status: i < data.step_index ? 'completed' :
-                                        i === data.step_index ? data.status : 'pending',
-                                    output_summary: i === data.step_index ? data.output_summary : s.output_summary,
-                                })));
+                            case 'step': {
+                                const idx = data.step_index;
+
                                 if (data.status === 'running') {
-                                    setStatus(`Running: ${data.tool_name}...`);
+                                    if (localPlan[idx]) {
+                                        localPlan[idx] = {
+                                            ...localPlan[idx],
+                                            status: 'running',
+                                            started_at: Date.now(),
+                                        };
+                                    }
+                                    for (let i = 0; i < idx; i++) {
+                                        if (localPlan[i] && localPlan[i].status !== 'completed' && localPlan[i].status !== 'failed') {
+                                            localPlan[i] = { ...localPlan[i], status: 'completed' };
+                                        }
+                                    }
+                                    setStatus(`Running: ${data.tool_name || data.description}...`);
+                                } else {
+                                    if (localPlan[idx]) {
+                                        const startedAt = localPlan[idx].started_at;
+                                        const elapsed = startedAt ? Date.now() - startedAt : (data.elapsed_ms || undefined);
+                                        localPlan[idx] = {
+                                            ...localPlan[idx],
+                                            status: data.status || 'completed',
+                                            output_summary: data.output_summary || localPlan[idx].output_summary,
+                                            elapsed_ms: elapsed,
+                                        };
+                                    }
                                 }
+
+                                setCurrentStep(idx);
+                                setPlan([...localPlan]);
                                 break;
+                            }
 
                             case 'trace':
                                 setTraces(prev => [...prev.slice(-4), data.message]);
                                 break;
 
-                            case 'response':
-                                console.log('[LiveSteps] Received response:', data);
-                                console.log('[LiveSteps] Datasets:', data.datasets);
-                                console.log('[LiveSteps] Artifacts:', data.artifacts);
+                            case 'response': {
+                                const finalSteps: WorkflowStep[] = localPlan.map(s => ({
+                                    tool_name: s.tool_name,
+                                    description: s.description,
+                                    status: s.status === 'running' ? 'completed' : s.status,
+                                    output_summary: s.output_summary,
+                                    elapsed_ms: s.elapsed_ms,
+                                }));
+
                                 setIsConnected(false);
                                 onComplete({
                                     content: data.content,
                                     thread_id: data.thread_id,
                                     datasets: data.datasets,
                                     artifacts: data.artifacts,
+                                    workflowSteps: finalSteps.length > 0 ? finalSteps : undefined,
                                 });
                                 return;
+                            }
 
                             case 'error':
                                 setIsConnected(false);
@@ -159,34 +203,46 @@ export function LiveSteps({ isActive, requestPayload, onComplete, onError }: Liv
                     }
                 }
             }
-        } catch (error) {
+        } catch (error: any) {
+            if (error.name === 'AbortError') {
+                console.log('Stream aborted by user');
+                setIsConnected(false);
+                return;
+            }
             console.error('SSE connection error:', error);
             setIsConnected(false);
-            onError?.(error instanceof Error ? error.message : 'Connection failed');
-        }
-    }, [requestPayload, onComplete, onError]);
 
-    // Use ref to prevent re-triggering connection on re-renders
+            // Transform common error messages for user empathy
+            let userFriendlyError = error instanceof Error ? error.message : 'Connection failed';
+            if (userFriendlyError.includes('429')) userFriendlyError = "Daily analysis limit reached. Please try again tomorrow.";
+            if (userFriendlyError.includes('fetch')) userFriendlyError = "Network hiccup. Let's try that again.";
+
+            onError?.(userFriendlyError);
+        }
+    }, [requestPayload, abortSignal, onComplete, onError]);
+
     const hasConnected = useRef(false);
 
     useEffect(() => {
         if (isActive && requestPayload && !hasConnected.current) {
             hasConnected.current = true;
             connectSSE();
-        } 
-        
-        // Reset on unmount or when isActive becomes false
+        }
         return () => {
             if (!isActive) {
                 hasConnected.current = false;
             }
         };
-    }, [isActive, requestPayload]); // Removed connectSSE from dependencies
+    }, [isActive, requestPayload]);
 
     if (!isActive || !isConnected) return null;
 
     const completedCount = plan.filter(s => s.status === 'completed').length;
     const progress = plan.length > 0 ? (completedCount / plan.length) * 100 : 0;
+
+    // Compute running step's live elapsed
+    const runningStep = plan.find(s => s.status === 'running');
+    const runningElapsed = runningStep?.started_at ? Date.now() - runningStep.started_at : 0;
 
     return (
         <div className="bg-gradient-to-r from-violet-50 to-fuchsia-50 border border-violet-200 rounded-xl p-4 mb-4 shadow-sm animate-in fade-in duration-300">
@@ -196,28 +252,43 @@ export function LiveSteps({ isActive, requestPayload, onComplete, onError }: Liv
                     <Loader2 className="w-4 h-4 animate-spin text-violet-600" />
                 </div>
                 <div className="flex-1">
-                    <p className="text-sm font-medium text-violet-900">{status}</p>
+                    <p className="text-sm font-semibold text-violet-900 leading-tight">
+                        {currentStep === -1 ? "Analyzing your request..." : status}
+                    </p>
                     {plan.length > 0 && (
-                        <p className="text-xs text-violet-600">
-                            Step {currentStep + 1} of {plan.length}
+                        <p className="text-[11px] text-violet-600/80 font-medium uppercase tracking-wider">
+                            Step {Math.min(currentStep + 1, plan.length)} of {plan.length} • {Math.floor(progress)}% Complete
                         </p>
                     )}
                 </div>
             </div>
 
+            {/* Progress Bar */}
+            {plan.length > 0 && (
+                <div className="h-1.5 bg-violet-100 rounded-full overflow-hidden mb-3">
+                    <div
+                        className="h-full bg-gradient-to-r from-violet-500 to-fuchsia-500 transition-all duration-500 ease-out"
+                        style={{ width: `${progress}%` }}
+                    />
+                </div>
+            )}
+
             {/* Execution Plan */}
             {plan.length > 0 && (
-                <div className="space-y-2 mb-3">
+                <div className="space-y-1.5 mb-3">
                     {plan.map((step, idx) => (
                         <div
                             key={idx}
-                            className={`flex items-center gap-2 text-sm px-3 py-2 rounded-lg transition-all duration-200 ${step.status === 'running'
-                                    ? 'bg-violet-100 border border-violet-300'
-                                    : step.status === 'completed'
-                                        ? 'bg-green-50'
+                            className={`flex items-center gap-2.5 text-sm px-3 py-2 rounded-lg transition-all duration-200 ${step.status === 'running'
+                                ? 'bg-violet-100 border border-violet-300'
+                                : step.status === 'completed'
+                                    ? 'bg-green-50/80'
+                                    : step.status === 'failed'
+                                        ? 'bg-red-50/80'
                                         : 'bg-white/50'
                                 }`}
                         >
+                            {/* Status Icon */}
                             {step.status === 'completed' && (
                                 <CheckCircle className="w-4 h-4 text-green-500 shrink-0" />
                             )}
@@ -231,20 +302,38 @@ export function LiveSteps({ isActive, requestPayload, onComplete, onError }: Liv
                                 <AlertCircle className="w-4 h-4 text-red-500 shrink-0" />
                             )}
 
+                            {/* Step Description */}
                             <span
                                 className={`flex-1 ${step.status === 'running'
-                                        ? 'text-violet-800 font-medium'
-                                        : step.status === 'completed'
-                                            ? 'text-green-700'
+                                    ? 'text-violet-800 font-medium'
+                                    : step.status === 'completed'
+                                        ? 'text-green-700'
+                                        : step.status === 'failed'
+                                            ? 'text-red-700'
                                             : 'text-neutral-500'
                                     }`}
                             >
                                 {step.description || step.tool_name.replace(/_/g, ' ')}
                             </span>
 
+                            {/* Output Summary */}
                             {step.output_summary && step.status === 'completed' && (
                                 <span className="text-xs text-neutral-400 truncate max-w-[150px]">
                                     {step.output_summary}
+                                </span>
+                            )}
+
+                            {/* Elapsed Time */}
+                            {step.status === 'completed' && step.elapsed_ms && (
+                                <span className="text-xs text-green-600 shrink-0 flex items-center gap-0.5">
+                                    <Clock className="w-3 h-3" />
+                                    {formatElapsed(step.elapsed_ms)}
+                                </span>
+                            )}
+                            {step.status === 'running' && runningElapsed > 0 && (
+                                <span className="text-xs text-violet-500 shrink-0 flex items-center gap-0.5 tabular-nums">
+                                    <Clock className="w-3 h-3" />
+                                    {formatElapsed(runningElapsed)}
                                 </span>
                             )}
                         </div>
@@ -252,17 +341,7 @@ export function LiveSteps({ isActive, requestPayload, onComplete, onError }: Liv
                 </div>
             )}
 
-            {/* Progress Bar */}
-            {plan.length > 0 && (
-                <div className="h-1.5 bg-violet-100 rounded-full overflow-hidden mb-3">
-                    <div
-                        className="h-full bg-gradient-to-r from-violet-500 to-fuchsia-500 transition-all duration-500 ease-out"
-                        style={{ width: `${progress}%` }}
-                    />
-                </div>
-            )}
-
-            {/* Trace Messages (collapsible) */}
+            {/* Trace Messages */}
             {traces.length > 0 && (
                 <div className="border-t border-violet-200 pt-2 mt-2">
                     <p className="text-xs font-medium text-violet-600 mb-1 flex items-center gap-1">

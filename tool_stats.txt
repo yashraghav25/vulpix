@@ -1,0 +1,21 @@
+Total Workflows: 500
+
+process_codebox: 105
+train_prediction_model: 97
+sanitize_pii: 79
+impute_missing: 63
+detect_outliers: 63
+visualize_dataset: 62
+generate_synthetic_data: 60
+balance_dataset: 53
+profile_dataset: 47
+query_dataset_sql: 46
+analyze_dataset_eda: 40
+evaluate_privacy: 37
+evaluate_synthetic_quality: 37
+add_column_with_llm: 34
+generate_dataset_insights: 30
+join_datasets: 30
+extend_dataset: 29
+detect_pii: 25
+predict_with_model: 14

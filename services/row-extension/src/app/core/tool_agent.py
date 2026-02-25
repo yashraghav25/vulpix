@@ -52,7 +52,7 @@ class RowExtensionToolAgent:
             # Download sample for analysis
             response = requests.get(dataset_url, timeout=60)
             response.raise_for_status()
-            df = pd.read_csv(io.StringIO(response.text), nrows=500)
+            df = pd.read_csv(io.BytesIO(response.content), nrows=500)
             
             current_size = len(df)
             

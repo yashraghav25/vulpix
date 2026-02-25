@@ -7,24 +7,24 @@ import { Header } from '@/components/header/Header';
 import { ChatInput } from '@/components/chat/ChatInput';
 import { MessageBubble } from '@/components/chat/MessageBubble';
 import { LiveSteps } from '@/components/chat/LiveSteps';
-import { Conversation, Dataset, Artifact, Message } from '@/lib/types';
+import { Conversation, Dataset, Artifact, Message, WorkflowStep } from '@/lib/types';
 import { chatService } from '../../lib/chatService';
 import { auth } from '@/firebase/firebaseClient';
 import { toast } from 'sonner';
 
 // Helper for formatting time remaining
 function getRemainingTime(resetTimeStr: string) {
-    const reset = new Date(resetTimeStr);
-    const now = new Date();
-    const diffMs = reset.getTime() - now.getTime();
-    
-    if (diffMs <= 0) return "soon";
-    
-    const hours = Math.floor(diffMs / (1000 * 60 * 60));
-    const minutes = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
-    
-    if (hours > 0) return `${hours}h ${minutes}m`;
-    return `${minutes}m`;
+  const reset = new Date(resetTimeStr);
+  const now = new Date();
+  const diffMs = reset.getTime() - now.getTime();
+
+  if (diffMs <= 0) return "soon";
+
+  const hours = Math.floor(diffMs / (1000 * 60 * 60));
+  const minutes = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
+
+  if (hours > 0) return `${hours}h ${minutes}m`;
+  return `${minutes}m`;
 }
 
 export default function ChatPage() {
@@ -44,6 +44,7 @@ export default function ChatPage() {
     prompt: string;
     datasetUrl?: string;
   } | null>(null);
+  const [abortController, setAbortController] = useState<AbortController | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -61,31 +62,33 @@ export default function ChatPage() {
           const history = await chatService.getHistory(conversationId);
 
           const messages: Message[] = history.messages.map((m: any) => {
-             // Extract datasets and artifacts from metadata
-             // The DB service returns metadata as a parsed object
-             const meta = m.metadata || {};
-             let datasets = meta.datasets ? (Array.isArray(meta.datasets) ? meta.datasets : Object.values(meta.datasets)) : undefined;
+            // Extract datasets and artifacts from metadata
+            // The DB service returns metadata as a parsed object
+            const meta = m.metadata || {};
+            let datasets = meta.datasets ? (Array.isArray(meta.datasets) ? meta.datasets : Object.values(meta.datasets)) : undefined;
 
-             // Fallback: If we have a legacy/simple datasetUrl but no datasets array
-             if (!datasets && meta.datasetUrl) {
-                 datasets = [{
-                     id: 'dataset-' + m.id,
-                     name: 'Uploaded Dataset',
-                     url: meta.datasetUrl,
-                     description: 'Uploaded dataset'
-                 }];
-             }
+            // Fallback: If we have a legacy/simple datasetUrl but no datasets array
+            if (!datasets && meta.datasetUrl) {
+              datasets = [{
+                id: 'dataset-' + m.id,
+                name: 'Uploaded Dataset',
+                url: meta.datasetUrl,
+                description: 'Uploaded dataset'
+              }];
+            }
 
-             const artifacts = meta.artifacts ? (Array.isArray(meta.artifacts) ? meta.artifacts : Object.values(meta.artifacts)) : undefined;
+            const artifacts = meta.artifacts ? (Array.isArray(meta.artifacts) ? meta.artifacts : Object.values(meta.artifacts)) : undefined;
+            const workflowSteps = meta.workflow_steps || meta.workflowSteps || undefined;
 
-             return {
-                id: m.id,
-                role: m.role,
-                content: m.content,
-                timestamp: new Date(m.timestamp),
-                datasets: datasets,
-                artifacts: artifacts
-             };
+            return {
+              id: m.id,
+              role: m.role,
+              content: m.content,
+              timestamp: new Date(m.timestamp),
+              datasets: datasets,
+              artifacts: artifacts,
+              workflowSteps: workflowSteps,
+            };
           });
 
           const conversation: Conversation = {
@@ -155,8 +158,8 @@ export default function ChatPage() {
             type: a.type,
             name: a.name,
             url: a.url,
-            content: a.content 
-         })));
+            content: a.content
+          })));
 
         } catch (error) {
           console.error("Failed to fetch sidebar data:", error);
@@ -178,7 +181,7 @@ export default function ChatPage() {
     const user = auth.currentUser;
     const initialPrompt = searchParams.get('initialPrompt');
     const initialDatasetUrl = searchParams.get('datasetUrl');
-    
+
     // Only auto-send if:
     // 1. We have an ID
     // 2. We have a prompt
@@ -186,12 +189,12 @@ export default function ChatPage() {
     // 4. User is authenticated
     // 5. Conversation state is initialized (so handleSendMessage doesn't bail)
     if (conversationId && initialPrompt && !hasAutoSent.current && user && currentConversation) {
-        console.log('Auto-sending initial prompt:', initialPrompt);
-        hasAutoSent.current = true;
-        // Small timeout to ensure state is stable?
-        setTimeout(() => {
-            handleSendMessage(initialPrompt, undefined, initialDatasetUrl || undefined);
-        }, 0);
+      console.log('Auto-sending initial prompt:', initialPrompt);
+      hasAutoSent.current = true;
+      // Small timeout to ensure state is stable?
+      setTimeout(() => {
+        handleSendMessage(initialPrompt, undefined, initialDatasetUrl || undefined);
+      }, 0);
     }
   }, [conversationId, searchParams, auth.currentUser, currentConversation]);
 
@@ -203,30 +206,30 @@ export default function ChatPage() {
     // 1. Create Optimistic Message
     const tempMessageId = Date.now().toString();
     const optimisticDatasetId = 'optimistic-' + tempMessageId;
-    
+
     let datasetUrl = datasetUrlOverride;
-    
+
     // Determine dataset display state
     let datasetsDisplay: Dataset[] | undefined = undefined;
-    
+
     if (file) {
-        datasetsDisplay = [{
-            id: optimisticDatasetId,
-            name: file.name,
-            url: '', 
-            description: 'Uploading...',
-            status: 'uploading'
-        }];
+      datasetsDisplay = [{
+        id: optimisticDatasetId,
+        name: file.name,
+        url: '',
+        description: 'Uploading...',
+        status: 'uploading'
+      }];
     } else if (datasetUrl) {
-         // If we have a URL but no file (e.g. from Home Page redirect)
-         // We consider it "uploaded" already (or at least valid)
-         datasetsDisplay = [{
-            id: optimisticDatasetId,
-            name: 'Uploaded Dataset',
-            url: datasetUrl, 
-            description: 'Uploaded dataset',
-            status: 'completed'
-        }];
+      // If we have a URL but no file (e.g. from Home Page redirect)
+      // We consider it "uploaded" already (or at least valid)
+      datasetsDisplay = [{
+        id: optimisticDatasetId,
+        name: 'Uploaded Dataset',
+        url: datasetUrl,
+        description: 'Uploaded dataset',
+        status: 'completed'
+      }];
     }
 
     const userMessage: Message = {
@@ -239,12 +242,12 @@ export default function ChatPage() {
 
     // Update UI immediately
     setCurrentConversation(prev => {
-        if (!prev) return null;
-        return {
-            ...prev,
-            messages: [...prev.messages, userMessage],
-            updatedAt: new Date()
-        };
+      if (!prev) return null;
+      return {
+        ...prev,
+        messages: [...prev.messages, userMessage],
+        updatedAt: new Date()
+      };
     });
 
     // 2. Upload file if provided (skip if we have override)
@@ -257,60 +260,63 @@ export default function ChatPage() {
 
         // Update message with success status
         setCurrentConversation(prev => {
-            if (!prev) return null;
-            return {
-                ...prev,
-                messages: prev.messages.map(msg => {
-                    if (msg.id === tempMessageId && msg.datasets) {
-                        return {
-                            ...msg,
-                            datasets: msg.datasets.map(ds => ds.id === optimisticDatasetId ? {
-                                ...ds,
-                                url: datasetUrl!,
-                                description: 'Uploaded dataset',
-                                status: 'completed'
-                            } : ds)
-                        };
-                    }
-                    return msg;
-                })
-            };
+          if (!prev) return null;
+          return {
+            ...prev,
+            messages: prev.messages.map(msg => {
+              if (msg.id === tempMessageId && msg.datasets) {
+                return {
+                  ...msg,
+                  datasets: msg.datasets.map(ds => ds.id === optimisticDatasetId ? {
+                    ...ds,
+                    url: datasetUrl!,
+                    description: 'Uploaded dataset',
+                    status: 'completed'
+                  } : ds)
+                };
+              }
+              return msg;
+            })
+          };
         });
 
 
 
-// ... inside component ...
+        // ... inside component ...
 
       } catch (error: any) {
         console.error('File upload failed:', error);
-        
+
         // Error handling for Upload (doesn't trigger chat limit but good to toast)
         toast.error("File upload failed", { description: error.message });
 
         // Update message with error status
         setCurrentConversation(prev => {
-            // ... (keep existing cleanup logic)
-            if (!prev) return null;
-            return {
-                ...prev,
-                messages: prev.messages.map(msg => {
-                    if (msg.id === tempMessageId && msg.datasets) {
-                        return {
-                            ...msg,
-                            datasets: msg.datasets.map(ds => ds.id === optimisticDatasetId ? {
-                                ...ds,
-                                status: 'error',
-                                description: 'Upload failed'
-                            } : ds)
-                        };
-                    }
-                    return msg;
-                })
-            };
+          // ... (keep existing cleanup logic)
+          if (!prev) return null;
+          return {
+            ...prev,
+            messages: prev.messages.map(msg => {
+              if (msg.id === tempMessageId && msg.datasets) {
+                return {
+                  ...msg,
+                  datasets: msg.datasets.map(ds => ds.id === optimisticDatasetId ? {
+                    ...ds,
+                    status: 'error',
+                    description: 'Upload failed'
+                  } : ds)
+                };
+              }
+              return msg;
+            })
+          };
         });
-        return; 
+        return;
       }
     }
+
+    const controller = new AbortController();
+    setAbortController(controller);
 
     setIsLoading(true);
     setIsStreaming(true);
@@ -320,7 +326,7 @@ export default function ChatPage() {
       prompt: content,
       datasetUrl: datasetUrl,
     });
-    
+
     // Note: Streaming errors are handled in handleStreamError via component.
     // However, if we move the POST request logic here from LiveSteps or catch it early...
     // Currently LiveSteps handles the streaming POST. We need it to handle 429 on init.
@@ -339,6 +345,7 @@ export default function ChatPage() {
     thread_id: string;
     datasets?: Record<string, any>;
     artifacts?: Record<string, any>;
+    workflowSteps?: WorkflowStep[];
   }) => {
     setIsStreaming(false);
     setStreamingRequest(null);
@@ -361,6 +368,7 @@ export default function ChatPage() {
       timestamp: new Date(),
       datasets: responseDatasets.length > 0 ? responseDatasets : undefined,
       artifacts: responseArtifacts.length > 0 ? responseArtifacts : undefined,
+      workflowSteps: response.workflowSteps,
       animate: true,
     };
 
@@ -369,14 +377,14 @@ export default function ChatPage() {
       setDatasets((prev: Dataset[]) => {
         // Filter out duplicates based on ID
         const newDatasets = responseDatasets.map((d: any) => ({
-             ...d, 
-             rows: d.row_count || d.rows, // Map row_count to rows
-             type: d.type || 'dataset'
+          ...d,
+          rows: d.row_count || d.rows, // Map row_count to rows
+          type: d.type || 'dataset'
         }));
-        
+
         const existingIds = new Set(prev.map(d => d.id));
         const uniqueNewDatasets = newDatasets.filter((d: any) => !existingIds.has(d.id));
-        
+
         return [...prev, ...uniqueNewDatasets];
       });
     }
@@ -396,6 +404,17 @@ export default function ChatPage() {
     });
   }, []);
 
+  // Handle manual stop
+  const handleStopMessage = useCallback(() => {
+    if (abortController) {
+      abortController.abort();
+      setAbortController(null);
+      setIsStreaming(false);
+      setIsLoading(false);
+      setStreamingRequest(null);
+    }
+  }, [abortController]);
+
   // Handle streaming error
   const handleStreamError = useCallback((error: string) => {
     setIsStreaming(false);
@@ -403,26 +422,26 @@ export default function ChatPage() {
     setIsLoading(false);
 
     if (error.includes('limit') || error.includes('429')) {
-         let description = "You have reached your daily limit. Please come back later.";
-         
-         // Parse resetTime if available (Format: "Rate limit reached|2023-10-27T10:00:00.000Z")
-         if (error.includes('|')) {
-             const parts = error.split('|');
-             if (parts.length > 1) {
-                 const remaining = getRemainingTime(parts[1]);
-                 description = `Limit reached. Come back in ${remaining}.`;
-             }
-         }
+      let description = "You have reached your daily limit. Please come back later.";
 
-         toast.error("Daily limit reached", {
-             description: description,
-             duration: 5000
-         });
-         // Don't add an error message bubble if it's just a rate limit? 
-         // Or maybe we do want to show it in chat too. 
-         // Let's show it in chat as well for persistence.
+      // Parse resetTime if available (Format: "Rate limit reached|2023-10-27T10:00:00.000Z")
+      if (error.includes('|')) {
+        const parts = error.split('|');
+        if (parts.length > 1) {
+          const remaining = getRemainingTime(parts[1]);
+          description = `Limit reached. Come back in ${remaining}.`;
+        }
+      }
+
+      toast.error("Daily limit reached", {
+        description: description,
+        duration: 5000
+      });
+      // Don't add an error message bubble if it's just a rate limit? 
+      // Or maybe we do want to show it in chat too. 
+      // Let's show it in chat as well for persistence.
     } else {
-        toast.error("An error occurred", { description: error });
+      toast.error("An error occurred", { description: error });
     }
 
     const errorMessage: Message = {
@@ -473,6 +492,7 @@ export default function ChatPage() {
               <LiveSteps
                 isActive={isStreaming}
                 requestPayload={streamingRequest}
+                abortSignal={abortController?.signal}
                 onComplete={handleStreamComplete}
                 onError={handleStreamError}
               />
@@ -498,6 +518,7 @@ export default function ChatPage() {
         {/* Chat Input */}
         <ChatInput
           onSend={handleSendMessage}
+          onStop={handleStopMessage}
           placeholder="Ask Vulpix..."
           disabled={isLoading}
         />

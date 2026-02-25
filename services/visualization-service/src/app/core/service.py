@@ -76,7 +76,7 @@ class VisualizationService:
         try:
             logger.info("Downloading dataset from GCS URL")
             response = self._request_with_retry("GET", dataset_url, timeout=120)
-            return pd.read_csv(io.StringIO(response.text))
+            return pd.read_csv(io.BytesIO(response.content))
         except Exception as e:
             raise ValueError(f"Failed to download dataset: {e}")
 
@@ -139,8 +139,16 @@ class VisualizationService:
             if columns:
                 valid_columns = [c for c in columns if c in df.columns]
                 if valid_columns:
-                    df = df[valid_columns]
-                    trace.append(f"Selected columns: {valid_columns}")
+                    # If the chart is multivariate or 'all', we must preserve the numeric context alongside the focus columns
+                    # Otherwise, selecting a single 'focus' column will crash operations like correlation matrices.
+                    if chart_type in ['correlation', 'pairplot', 'scatter', 'all', 'distribution_comparison']:
+                        numeric_cols = df.select_dtypes(include=[np.number]).columns.tolist()
+                        combined_cols = list(set(valid_columns + numeric_cols))
+                        df = df[combined_cols]
+                        trace.append(f"Selected focus columns {valid_columns} while preserving full numeric context for '{chart_type}'.")
+                    else:
+                        df = df[valid_columns]
+                        trace.append(f"Selected columns: {valid_columns}")
             
             columns_used = list(df.columns)
             
@@ -219,10 +227,21 @@ class VisualizationService:
                 
                 summary = self._generate_summary(trace, "Multiple Charts (All Mode)", columns_used)
                 
+                # Convert list to dict for standard Orchestrator artifact format
+                artifacts_dict = {}
+                for a in generated_artifacts:
+                    artifacts_dict[f"plot_{a['type']}"] = {
+                        "id": a["artifact_id"],
+                        "url": a["artifact_url"],
+                        "type": "image",
+                        "name": f"{a['type'].title()} Chart",
+                        "filename": f"{a['type']}_chart.{output_format}"
+                    }
+                
                 return {
                     "artifact_id": primary["artifact_id"],
                     "artifact_url": primary["artifact_url"],
-                    "artifacts": generated_artifacts,
+                    "artifacts": artifacts_dict,
                     "chart_type": "all",
                     "columns_used": columns_used,
                     "message": f"Generated {len(generated_artifacts)} charts: {[a['type'] for a in generated_artifacts]}",
@@ -254,6 +273,15 @@ class VisualizationService:
             return {
                 "artifact_id": result["artifact_id"],
                 "artifact_url": result["artifact_url"],
+                "artifacts": {
+                    f"plot_{chart_type}": {
+                        "id": result["artifact_id"],
+                        "url": result["artifact_url"],
+                        "type": "image",
+                        "name": f"{chart_type.title()} Chart",
+                        "filename": filename
+                    }
+                },
                 "chart_type": chart_type,
                 "columns_used": columns_used,
                 "message": f"Created {chart_type} chart visualizing {len(columns_used)} column(s)",
@@ -302,12 +330,20 @@ class VisualizationService:
                     return {
                         "artifact_id": result["artifact_id"],
                         "artifact_url": result["artifact_url"],
+                        "artifacts": {
+                            f"plot_fallback_{fallback_chart}": {
+                                "id": result["artifact_id"],
+                                "url": result["artifact_url"],
+                                "type": "image",
+                                "name": f"Fallback {fallback_chart.title()} Chart",
+                                "filename": filename
+                            }
+                        },
                         "chart_type": fallback_chart,
                         "columns_used": columns_used,
                         "message": f"Primary chart failed. Created {fallback_chart} as fallback.",
                         "summary": summary,
                         "trace": trace,
-                        "chart_type": fallback_chart,
                         "revolutionary_context": f"Simulated alternative visual perspective ({fallback_chart}) to maintain insight flow."
                     }
                     
@@ -337,6 +373,15 @@ class VisualizationService:
                 return {
                     "artifact_id": result["artifact_id"],
                     "artifact_url": result["artifact_url"],
+                    "artifacts": {
+                        "plot_error_fallback": {
+                            "id": result["artifact_id"],
+                            "url": result["artifact_url"],
+                            "type": "image",
+                            "name": "Visualization Error Fallback",
+                            "filename": filename
+                        }
+                    },
                     "chart_type": "error_fallback",
                     "columns_used": [],
                     "message": f"Visualization generation failed ({e}). Returned placeholder.",
@@ -602,6 +647,61 @@ Output a single "Revolutionary" sentence impacting the viewer."""
                     else:
                         stats.probplot(data, dist="norm", plot=ax)
                         ax.set_title(f'Q-Q Plot of {col}')
+
+            elif chart_type == 'violin':
+                if len(numeric_cols) == 0:
+                    ax.text(0.5, 0.5, 'No numeric columns for violin plot',
+                           ha='center', va='center', fontsize=12)
+                else:
+                    numeric_df = df[numeric_cols].dropna(how='all')
+                    if numeric_df.empty:
+                        ax.text(0.5, 0.5, 'All numeric values are NaN',
+                               ha='center', va='center', fontsize=12)
+                    else:
+                        sns.violinplot(data=numeric_df, ax=ax)
+                        ax.set_title('Violin Plot - Density and Distribution')
+                        plt.xticks(rotation=45, ha='right')
+
+            elif chart_type == 'line':
+                if len(numeric_cols) == 0:
+                    ax.text(0.5, 0.5, 'No numeric columns for line plot',
+                           ha='center', va='center', fontsize=12)
+                else:
+                    date_cols = [c for c in df.columns if 'date' in c.lower() or 'time' in c.lower()]
+                    y_cols = numeric_cols[:2]
+                    if date_cols:
+                        df_sorted = df.sort_values(by=date_cols[0]).dropna(subset=y_cols)
+                        df_sorted.plot.line(x=date_cols[0], y=y_cols, ax=ax)
+                        ax.set_title(f'Line Plot over {date_cols[0]}')
+                    else:
+                        df[y_cols].dropna().plot.line(ax=ax)
+                        ax.set_title(f'Line Plot of {len(y_cols)} Numeric Column(s)')
+
+            elif chart_type == 'pairplot':
+                if len(numeric_cols) < 2:
+                    ax.text(0.5, 0.5, 'Need ≥2 numeric columns for pairplot',
+                           ha='center', va='center', fontsize=12)
+                else:
+                    numeric_df = df[numeric_cols[:5]].dropna()
+                    if len(numeric_df) < 2:
+                        ax.text(0.5, 0.5, 'Insufficient data for pairplot',
+                               ha='center', va='center', fontsize=12)
+                    else:
+                        plt.close(fig) # close the default subplots figure
+                        g = sns.pairplot(numeric_df)
+                        g.fig.suptitle('Pairplot of Numeric Columns', y=1.02)
+                        return g.fig # Early return overriding `fig`
+
+            elif chart_type == 'distribution_comparison':
+                if len(numeric_cols) < 2:
+                    ax.text(0.5, 0.5, 'Need ≥2 numeric columns for distribution comparison',
+                           ha='center', va='center', fontsize=12)
+                else:
+                    col1, col2 = numeric_cols[0], numeric_cols[1]
+                    sns.kdeplot(df[col1].dropna(), ax=ax, label=col1, fill=True)
+                    sns.kdeplot(df[col2].dropna(), ax=ax, label=col2, fill=True)
+                    ax.set_title(f'Distribution Comparison: {col1} vs {col2}')
+                    ax.legend()
             
             else:
                 # Unknown chart type - fallback to histogram
@@ -748,6 +848,65 @@ Output a single "Revolutionary" sentence impacting the viewer."""
                                          xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False)
                     else:
                         fig = px.box(numeric_df, title=title)
+
+            elif chart_type == 'violin':
+                if len(numeric_cols) == 0:
+                    fig = go.Figure()
+                    fig.add_annotation(text='No numeric columns for violin plot',
+                                     xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False)
+                else:
+                    numeric_df = df[numeric_cols].dropna(how='all')
+                    if numeric_df.empty:
+                        fig = go.Figure()
+                        fig.add_annotation(text='All numeric values are NaN',
+                                         xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False)
+                    else:
+                        fig = px.violin(numeric_df, title=title)
+
+            elif chart_type == 'line':
+                if len(numeric_cols) == 0:
+                    fig = go.Figure()
+                    fig.add_annotation(text='No numeric columns for line plot',
+                                     xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False)
+                else:
+                    date_cols = [c for c in df.columns if 'date' in c.lower() or 'time' in c.lower()]
+                    y_cols = numeric_cols[:2]
+                    if date_cols:
+                        df_sorted = df.sort_values(by=date_cols[0]).dropna(subset=y_cols)
+                        fig = px.line(df_sorted, x=date_cols[0], y=y_cols, title=title)
+                    else:
+                        fig = px.line(df[y_cols].dropna(), y=y_cols, title=title)
+            
+            elif chart_type == 'pairplot':
+                if len(numeric_cols) < 2:
+                    fig = go.Figure()
+                    fig.add_annotation(text='Need ≥2 numeric columns for pairplot',
+                                     xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False)
+                else:
+                    numeric_df = df[numeric_cols[:5]].dropna()
+                    if len(numeric_df) < 2:
+                        fig = go.Figure()
+                        fig.add_annotation(text='Insufficient data for pairplot',
+                                         xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False)
+                    else:
+                        fig = px.scatter_matrix(numeric_df, dimensions=numeric_cols[:5], title=title)
+                        
+            elif chart_type == 'distribution_comparison':
+                if len(numeric_cols) < 2:
+                    fig = go.Figure()
+                    fig.add_annotation(text='Need ≥2 numeric columns for distribution comparison',
+                                     xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False)
+                else:
+                    import plotly.figure_factory as ff
+                    col1, col2 = numeric_cols[0], numeric_cols[1]
+                    hist_data = [df[col1].dropna(), df[col2].dropna()]
+                    group_labels = [col1, col2]
+                    try:
+                        fig = ff.create_distplot(hist_data, group_labels, show_hist=False)
+                        fig.update_layout(title_text=f'Distribution Comparison: {col1} vs {col2}')
+                    except Exception:
+                        fig = go.Figure() # fallback
+                        fig.add_annotation(text='Error computing KDE for distribution comparison', xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False)
             
             else:
                 # Unknown chart type

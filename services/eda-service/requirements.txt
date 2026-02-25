@@ -1,0 +1,13 @@
+fastapi
+uvicorn
+pandas
+numpy
+scipy
+requests
+pydantic
+langchain-google-genai
+langchain-openai
+langchain-core
+matplotlib
+seaborn
+tabulate

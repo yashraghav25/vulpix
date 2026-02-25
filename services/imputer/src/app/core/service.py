@@ -83,7 +83,7 @@ Output a single professional sentence."""
             trace.append(f"Downloading dataset from {dataset_url}")
             logger.info("Downloading dataset for imputation")
             response = self._request_with_retry("GET", dataset_url, timeout=120)
-            df = pd.read_csv(io.StringIO(response.text))
+            df = pd.read_csv(io.BytesIO(response.content))
             
             initial_rows = len(df)
             logger.info(f"Loaded dataset: {initial_rows} rows, {len(df.columns)} columns")
@@ -124,44 +124,24 @@ Output a single professional sentence."""
                     missing_before={},
                     message=summary,
                     summary=summary,
-                    trace=trace
+                    trace=trace,
+                    strategy="none"
                 )
             
             trace.append(f"Found {total_missing} missing cells")
             logger.info(f"Found {total_missing} missing cells")
             
-            # 3. Use Genuity preprocessor with imputation
-            final_strategy = strategy
+            # 3. Use standard Pandas imputation logic (User requested bypass of Genuity)
+            trace.append(f"Applying robust missingness diagnostics. Base Strategy: {strategy}")
+            final_strategy = "statistical_diagnostics"
+            
             try:
-                trace.append(f"Attempting imputation with strategy: {strategy}")
-                preprocessor = genuity.TabularPreprocessor(
-                    imputation_strategy=strategy,
-                    verbose=False
-                )
-                
-                result = preprocessor.fit_transform(df)
-                preprocessed_df = result['preprocessed']
-                
-                # Use postprocessor to get back to original space
-                postprocessor = genuity.TabularPostprocessor(
-                    preprocessor_object=preprocessor,
-                    verbose=False
-                )
-                
-                try:
-                    imputed_df = postprocessor.inverse_transform_modified_data(preprocessed_df)
-                except AttributeError:
-                    imputed_df = postprocessor.inverse_transform(preprocessed_df)
-                
-                trace.append(f"Genuity imputation successful using {strategy}")
-                    
+                imputed_df = self._simple_impute(df, trace)
+                trace.append("Diagnostic-driven imputation completed successfully.")
             except Exception as e:
-                # Fallback
-                logger.warning(f"Genuity imputation failed: {e}, using simple imputation fallback")
-                trace.append(f"Primary imputation failed: {e}. Falling back to simple imputation.")
-                imputed_df = self._simple_impute(df)
-                final_strategy = "simple_fallback"
-                trace.append("Fallback to Simple Imputation (Mean/Mode) successful")
+                logger.error(f"Pandas imputation failed: {e}")
+                trace.append(f"Primary imputation failed: {e}. Attempting fallback.")
+                imputed_df = df.copy() # Will be caught by ultimate fallback below if needed
             
             # Generate Summary
             summary = self._generate_summary(trace, final_strategy, total_missing)
@@ -212,17 +192,48 @@ Output a single professional sentence."""
             else:
                 raise ValueError(f"Imputation process failed (No Data): {e}")
 
-    def _simple_impute(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Simple fallback imputation: mean for numeric, mode for categorical"""
+    def _simple_impute(self, df: pd.DataFrame, trace: list) -> pd.DataFrame:
+        """Intelligent, diagnostically-driven imputation to prevent statistical bias."""
         imputed = df.copy()
+        
         for col in imputed.columns:
             if imputed[col].isna().any():
+                null_pct = imputed[col].isna().mean()
+                
+                # DIAGNOSTIC 1: Extreme missingness (MNAR Risk)
+                if null_pct > 0.60:
+                    trace.append(f"DIAGNOSTIC WARNING: '{col}' is {null_pct*100:.1f}% missing. High risk of MNAR (Missing Not At Random) bias. Dropping column entirely.")
+                    imputed.drop(columns=[col], inplace=True)
+                    continue
+
                 if pd.api.types.is_numeric_dtype(imputed[col]):
-                    imputed[col].fillna(imputed[col].mean(), inplace=True)
+                    # DIAGNOSTIC 2: Skewness Check to prevent mean-shifting
+                    skewness = imputed[col].skew()
+                    
+                    if abs(skewness) > 1.5:
+                        trace.append(f"DIAGNOSTIC: '{col}' is highly skewed (skew={skewness:.2f}). Enforcing 'median' strategy to prevent outlier distortion.")
+                        imputed[col].fillna(imputed[col].median(), inplace=True)
+                    else:
+                        trace.append(f"DIAGNOSTIC: '{col}' is symmetrically distributed. Safe to use 'mean' strategy.")
+                        imputed[col].fillna(imputed[col].mean(), inplace=True)
                 else:
-                    mode = imputed[col].mode()
-                    if len(mode) > 0:
-                        imputed[col].fillna(mode[0], inplace=True)
+                    # DIAGNOSTIC 3: Categorical Cardinality (ID Leakage)
+                    valid_counts = imputed[col].dropna()
+                    if len(valid_counts) > 0:
+                        unique_ratio = imputed[col].nunique() / len(valid_counts)
+                        if unique_ratio > 0.5 and len(imputed) > 100:
+                            trace.append(f"DIAGNOSTIC WARNING: '{col}' resembles a unique ID (high cardinality). Using mode risks target leakage. Filling with 'Unknown'.")
+                            imputed[col].fillna("Unknown", inplace=True)
+                        else:
+                            mode = imputed[col].mode()
+                            if len(mode) > 0:
+                                trace.append(f"DIAGNOSTIC: '{col}' is a standard categorical. Using 'mode' strategy ({mode[0]}).")
+                                imputed[col].fillna(mode[0], inplace=True)
+                            else:
+                                imputed[col].fillna("Unknown", inplace=True)
+                    else:
+                        imputed[col].fillna("Unknown", inplace=True)
+                        
         return imputed
 
     def _upload_and_return(

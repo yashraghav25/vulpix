@@ -126,7 +126,7 @@ Output concise professional paragraph."""
         try:
             logger.info("Downloading dataset from GCS URL")
             response = self._request_with_retry("GET", dataset_url, timeout=120)
-            return pd.read_csv(io.StringIO(response.text))
+            return pd.read_csv(io.BytesIO(response.content))
         except Exception as e:
             raise ValueError(f"Failed to download dataset: {e}")
 
@@ -219,11 +219,27 @@ Output concise professional paragraph."""
             
             trace.append(f"Genuity Preprocessing complete. Features: {X_encoded.shape[1]}")
             
-            # 3. Split data
+            # --- TEMPORAL DATA DETECTION (Leakage Prevention) ---
+            is_temporal = False
+            time_cols = []
+            for col in df.columns:
+                if col == target_column: continue
+                if pd.api.types.is_datetime64_any_dtype(df[col]) or any(k in col.lower() for k in ['date', 'time', 'timestamp', 'year', 'month']):
+                     is_temporal = True
+                     time_cols.append(col)
+                     break
+
+            # 3. Split data (Chronological vs Random)
             test_size = config.get('test_size', 0.2)
-            X_train, X_test, y_train, y_test = train_test_split(
-                X_encoded, y, test_size=test_size, random_state=42
-            )
+            if is_temporal:
+                 trace.append(f"DATA STRUCTURE DETECTED: Temporal/Time-Series variables found ({time_cols}). Enforcing chronological split to prevent target leakage. Random shuffling disabled.")
+                 X_train, X_test, y_train, y_test = train_test_split(
+                     X_encoded, y, test_size=test_size, shuffle=False
+                 )
+            else:
+                 X_train, X_test, y_train, y_test = train_test_split(
+                     X_encoded, y, test_size=test_size, random_state=42
+                 )
             
             # 4. Get model class
             if task_type == 'classification':
@@ -239,6 +255,20 @@ Output concise professional paragraph."""
             trace.append(f"Training {model_type}...")
             
             model_params = config.get('model_params', {})
+            
+            # --- HYPERPARAMETER BOUNDING (Compute Cap) ---
+            if model_type in ['xgboost', 'random_forest', 'lightgbm']:
+                 if 'n_estimators' in model_params and model_params['n_estimators'] > 500:
+                      trace.append(f"SECURITY CAP: Bounded 'n_estimators' from {model_params['n_estimators']} to 500 to prevent compute exhaust.")
+                      model_params['n_estimators'] = 500
+                 if 'max_depth' in model_params and model_params['max_depth'] > 15:
+                      trace.append(f"SECURITY CAP: Bounded 'max_depth' from {model_params['max_depth']} to 15 to prevent memory exhaustion.")
+                      model_params['max_depth'] = 15
+                 
+                 # Optimization defaults
+                 if 'n_estimators' not in model_params: model_params['n_estimators'] = 100
+                 if 'n_jobs' not in model_params: model_params['n_jobs'] = -1
+                 
             model = model_class(**model_params)
             model.fit(X_train, y_train)
             

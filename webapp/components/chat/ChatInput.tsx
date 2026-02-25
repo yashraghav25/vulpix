@@ -1,10 +1,11 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { Paperclip, ArrowRight, X } from 'lucide-react';
+import { Paperclip, ArrowRight, X, Square } from 'lucide-react';
 
 interface ChatInputProps {
   onSend: (message: string, file?: File) => void;
+  onStop?: () => void;
   placeholder?: string;
   disabled?: boolean;
   message?: string;
@@ -13,7 +14,8 @@ interface ChatInputProps {
 
 export function ChatInput({
   onSend,
-  placeholder = 'Generate a dataset calculating the weather...',
+  onStop,
+  placeholder = 'Ask anything about your data, e.g. "Balance this dataset and train a model"...',
   disabled = false,
   message = '',
   onMessageChange
@@ -23,20 +25,20 @@ export function ChatInput({
   // But hooks can't be conditional.
   // Let's make it fully controlled or uncontrolled with initial value?
   // User wants parent to set it.
-  
+
   const [internalMessage, setInternalMessage] = useState('');
-  
+
   // Decide which value to use
   const isControlled = onMessageChange !== undefined;
   const displayMessage = isControlled ? message : internalMessage;
 
   const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-      const val = e.target.value;
-      if (isControlled) {
-          onMessageChange(val);
-      } else {
-          setInternalMessage(val);
-      }
+    const val = e.target.value;
+    if (isControlled) {
+      onMessageChange(val);
+    } else {
+      setInternalMessage(val);
+    }
   };
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -56,13 +58,13 @@ export function ChatInput({
     e.preventDefault();
     if ((!displayMessage.trim() && !selectedFile) || disabled) return;
     onSend(displayMessage.trim(), selectedFile || undefined);
-    
+
     if (isControlled) {
-        onMessageChange('');
+      onMessageChange('');
     } else {
-        setInternalMessage('');
+      setInternalMessage('');
     }
-    
+
     setSelectedFile(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
@@ -80,15 +82,36 @@ export function ChatInput({
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
-      const validTypes = ['.csv', '.parquet', '.xlsx', '.xls'];
+      const validTypes = ['.csv'];
       const fileExtension = '.' + file.name.split('.').pop()?.toLowerCase();
-      
-      if (validTypes.includes(fileExtension)) {
-        setSelectedFile(file);
-      } else {
-        alert('Please select a CSV, Parquet, or Excel file');
+
+      if (!validTypes.includes(fileExtension)) {
+        alert('Upload Error: Only CSV files are allowed.');
         e.target.value = '';
+        return;
       }
+
+      if (file.size > 1024 * 1024) {
+        alert('Upload Error: File size exceeds the 1MB maximum limit.');
+        e.target.value = '';
+        return;
+      }
+
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const text = event.target?.result as string;
+        // Fast row counting for small files (1MB is tiny enough to split in memory)
+        const rowCount = text.split('\n').filter(row => row.trim().length > 0).length;
+
+        if (rowCount > 10001) { // 10k data rows + 1 header
+          alert(`Upload Error: Dataset contains ${rowCount} rows, which exceeds the 10,000 row limit.`);
+          if (fileInputRef.current) fileInputRef.current.value = '';
+          return;
+        }
+
+        setSelectedFile(file);
+      };
+      reader.readAsText(file);
     }
   };
 
@@ -135,15 +158,26 @@ export function ChatInput({
               className="flex-1 resize-none bg-transparent text-base text-neutral-900 placeholder:text-neutral-400 focus:outline-none"
             />
 
-            {/* Send Button */}
-            <button
-              type="submit"
-              disabled={(!displayMessage.trim() && !selectedFile) || disabled}
-              className="flex h-10 w-10 items-center justify-center rounded-full text-neutral-700 hover:bg-neutral-100 disabled:opacity-40"
-              aria-label="Send"
-            >
-              <ArrowRight size={22} />
-            </button>
+            {/* Send / Stop Button */}
+            {disabled && onStop ? (
+              <button
+                type="button"
+                onClick={onStop}
+                className="flex h-10 w-10 items-center justify-center rounded-full text-neutral-700 hover:bg-neutral-100"
+                aria-label="Stop generating"
+              >
+                <Square size={18} fill="currentColor" />
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={(!displayMessage.trim() && !selectedFile) || disabled}
+                className="flex h-10 w-10 items-center justify-center rounded-full text-neutral-700 hover:bg-neutral-100 disabled:opacity-40"
+                aria-label="Send"
+              >
+                <ArrowRight size={22} />
+              </button>
+            )}
           </div>
 
           {/* Bottom Row */}
@@ -152,11 +186,11 @@ export function ChatInput({
             <input
               ref={fileInputRef}
               type="file"
-              accept=".csv,.parquet,.xlsx,.xls"
+              accept=".csv"
               onChange={handleFileSelect}
               className="hidden"
             />
-            
+
             <button
               type="button"
               onClick={handleAttachClick}

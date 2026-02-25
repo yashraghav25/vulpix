@@ -20,6 +20,7 @@ from .state import (
     create_artifact_info
 )
 from .tools import TOOL_REGISTRY
+from .workflow_retriever import workflow_retriever
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +59,17 @@ Analyze the user's request and create a step-by-step execution plan using availa
 3. **Chain Steps**: Output of one step can feed into the next.
 4. **Be Efficient**: Include only necessary steps.
 
+## Historical Examples (CRITICAL ROUTING RULES)
+Below are examples of how past data scientists correctly mapped similar requests to tools. 
+Pay strict attention to the *boundaries* demonstrated here, such as:
+- Using `process_codebox` vs `add_column_with_llm`.
+- The mandatory use of `sanitize_pii` before machine learning tools if sensitive data is involved.
+- The order of chained operations.
+
+```json
+{few_shot_examples}
+```
+
 ## Output Format
 
 Return JSON with a "steps" array:
@@ -77,7 +89,9 @@ Return JSON with a "steps" array:
 }}
 ```
 
-For `dataset_url`, use the logical key (e.g., "input", "step_1_balance_dataset"). It will be resolved to the actual URL.
+**CRITICAL: Dataset URL Values**
+- For `dataset_url`, ALWAYS use logical keys: "input" (for the first dataset), or "step_N_tool_name" (for outputs of previous steps).
+- DO NOT use the dataset's name or description (e.g., "Uploaded Dataset", "Original dataset...") as the `dataset_url`. It must be a logical key starting with "input" or "step_".
 
 ## User Request
 {input}
@@ -121,6 +135,9 @@ def planner_node(state: AgentState) -> Dict[str, Any]:
         artifacts_summary = summarize_artifacts_for_llm(state.get("artifacts", {}))
         scratchpad_summary = summarize_scratchpad(state.get("scratchpad", []), limit=3)
 
+        # Fetch relevant few-shot examples using Rag
+        few_shot_examples = workflow_retriever.get_relevant_few_shots(state["input"], k=10)
+
         prompt = ChatPromptTemplate.from_messages([
             ("system", PLANNER_SYSTEM_PROMPT),
             ("human", "Create an execution plan.")
@@ -134,7 +151,8 @@ def planner_node(state: AgentState) -> Dict[str, Any]:
             "datasets_summary": datasets_summary,
             "artifacts_summary": artifacts_summary,
             "user_id": state.get("user_id", "anonymous"),
-            "scratchpad_summary": scratchpad_summary
+            "scratchpad_summary": scratchpad_summary,
+            "few_shot_examples": few_shot_examples
         })
 
         steps = response.get("steps", [])
@@ -254,9 +272,12 @@ def tool_executor_node(state: AgentState) -> Dict[str, Any]:
             except (KeyError, TypeError):
                 pass
         
-        # Case 2: Reference looks like a step output but doesn't exist
-        # OR it's just "input" which should resolve
-        if v.startswith("step_") or v == "input" or "_dataset" in v.lower():
+        # Case 2: Reference looks like a step output or "input" 
+        # OR it contains clues like "dataset" or "uploaded"
+        if (v.startswith("step_") or v == "input" or 
+            "dataset" in v.lower() or "uploaded" in v.lower() or 
+            "input" in v.lower()):
+            
             logger.warning(f"Dataset reference '{v}' not found directly. Searching chain...")
             
             # Find the most recent dataset from previous steps
@@ -305,6 +326,77 @@ def tool_executor_node(state: AgentState) -> Dict[str, Any]:
         cleaned_args = {k: v for k, v in tool_args.items() if k in valid_params and v is not None}
 
         result = tool_func(**cleaned_args)
+        
+        # --- NEW: Support Structured Dict Outputs (EDA Service Upgrade) ---
+        if isinstance(result, dict):
+            # Tool returned a structured response directly
+            step["status"] = "success"
+            step["result"] = str(result.get("summary", "Operation completed")) # Store summary as result for display
+
+            new_datasets = state.get("datasets", {}).copy()
+            new_artifacts = state.get("artifacts", {}).copy()
+            
+            # Merge Datasets
+            if result.get("datasets"):
+                for k, v in result["datasets"].items():
+                    # Ensure step info is preserved if not present
+                    if "step_" not in k:
+                        real_key = f"step_{idx+1}_{tool_name}_{k}"
+                    else:
+                        real_key = k
+                    new_datasets[real_key] = v
+            
+            # Merge Artifacts
+            if result.get("artifacts"):
+                for k, v in result["artifacts"].items():
+                     if "step_" not in k and "artifact_" not in k:
+                        real_key = f"artifact_{idx+1}_{tool_name}_{k}"
+                     else:
+                        real_key = k
+                     new_artifacts[real_key] = v
+
+            # metrics & trace
+            metrics = result.get("metrics", {})
+            trace_steps = result.get("trace", [])
+            output_summary = result.get("summary", _create_output_summary(tool_name, str(result)))
+
+            # Construct fields for workflow step
+            # We blindly take the first dataset/artifact key for the UI link if present
+            dataset_dict = result.get("datasets") or {}
+            dataset_key = next(iter(dataset_dict), None)
+            if dataset_key and "step_" not in dataset_key:
+                 dataset_key = f"step_{idx+1}_{tool_name}_{dataset_key}"
+
+            artifact_dict = result.get("artifacts") or {}
+            artifact_key = next(iter(artifact_dict), None)
+            if artifact_key and "artifact_" not in artifact_key:
+                artifact_key = f"artifact_{idx+1}_{tool_name}_{artifact_key}"
+
+            workflow_step = create_workflow_step(
+                step_id=idx + 1,
+                tool_name=tool_name,
+                status="completed",
+                description=step.get("description", ""),
+                output_summary=output_summary,
+                dataset_key=dataset_key,
+                artifact_key=artifact_key,
+                metrics=metrics if metrics else None,
+                trace=trace_steps
+            )
+
+            logger.info(f"Executor: Step {idx+1} completed successfully (Structured)")
+
+            return {
+                "plan": plan,
+                "current_step_index": idx + 1,
+                "scratchpad": [f"Step {idx+1} ({tool_name}): {output_summary}"],
+                "datasets": new_datasets,
+                "artifacts": new_artifacts,
+                "workflow_steps": state.get("workflow_steps", []) + [workflow_step]
+            }
+        
+        # --- END NEW: Fallback to String Parsing ---
+
         result_str = str(result)
         
         step["status"] = "success"
@@ -511,78 +603,27 @@ The response must feel intentional, grounded, and opinionated.
 
 What to include (implicitly, not as headings):
 
-Clearly confirm what was completed and what artifacts or datasets were produced.
+- **Executive Summary**: A punchy, 1-2 sentence overview of the outcome.
+- **Workflow Highlights**: Confirm what was completed and explicitly reference the produced artifacts or datasets by name.
+    - **Links & Access**: Provide direct download links for all generated CSVs, models, or reports using the provided artifact URLs.
+    - **Step-by-Step Context**: Briefly mention the most critical decisions (e.g., choice of balancing strategy or PII redaction).
+- **Data Insights**: Surface concrete observations from the early rows of the data (column names, distributions, or anomalies).
+- **Technical Justification**: Defend the choices made (trade-offs like speed vs. fidelity) to another senior scientist.
+- **Confidence Score**: Provide a score (0-100) with a one-sentence rationale.
+- **Recommendations**: Propose 2 high-leverage next steps (e.g., "Retrain on the balanced set" or "Run PII scan").
 
-Call out only the few decisions that actually mattered.
-Not everything you did — only what changed the outcome.
-
-Make it obvious these choices were deliberate reactions to this data, not defaults.
-
-Expose what was happening internally:
-
-How the planner interpreted the request.
-
-How datasets were chained or resolved between steps.
-
-Why certain tools were invoked instead of reasonable alternatives.
-
-Where assumptions were made, and where the system was cautious.
-
-When justifying the approach:
-
-Speak as if another data scientist is skeptical and you’re defending the choices.
-
-Use concepts like spread, skew, imbalance, sparsity, clustering, or leakage — but no formulas.
-
-Explicitly mention trade-offs you accepted (speed vs fidelity, robustness vs flexibility, interpretability vs completeness).
-
-The core of the response should surface concrete observations from the data:
-
-Reference actual column names, example values, distributions, or early rows you saw.
-
-Include at least one insight that was not obvious from the task description.
-
-At least one observation should imply a downstream consequence (model behavior, bias, scaling risk, or data quality issue).
-
-Tone guidance:
-
-Confident, calm, slightly opinionated.
-
-Zero filler. No “based on the analysis”, no “overall”, no generic wrap-ups.
-
-If something was surprising, say so plainly.
-
-If something looked risky or fragile, don’t soften it.
-
-End by stating what you would do next if this were your problem:
-
-1–2 high-leverage actions only.
-
-These should feel like moves a strong practitioner would actually make next.
-
-Phrase them as recommendations, not suggestions.
-
-Hard constraints
-
-No rigid templates
-
-No numbered sections
-
-No meta commentary about “how I’m responding”
-
-Depth over length
-
-Signal over polish
+Flow naturally, but ensure all points above are clearly covered. Use markdown for lists and bolding.
 
 
 ---
 
+---
+
 ## HARD RULES
-- No links
-- No mention of system limitations
-- No filler phrases like “based on the analysis”
 - Prefer depth over length
-- Sound opinionated but precise 
+- Sound opinionated but precise
+- Ensure ALL artifact links are clickable markdown links
+- Never reveal internal system IDs or raw error stacks to the user
 """
 
         llm = get_llm()

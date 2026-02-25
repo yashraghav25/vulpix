@@ -39,29 +39,41 @@ interface ArtifactCardProps {
   artifact: Artifact;
 }
 
+const ARTIFACT_COLORS: Record<string, { bg: string; border: string; iconBg: string; text: string; desc: string; hoverBg: string; linkHover: string }> = {
+  purple: {
+    bg: 'bg-purple-50', border: 'border-purple-200', iconBg: 'bg-purple-500',
+    text: 'text-purple-900', desc: 'text-purple-700', hoverBg: 'hover:bg-purple-100', linkHover: 'hover:bg-purple-200',
+  },
+  green: {
+    bg: 'bg-green-50', border: 'border-green-200', iconBg: 'bg-green-500',
+    text: 'text-green-900', desc: 'text-green-700', hoverBg: 'hover:bg-green-100', linkHover: 'hover:bg-green-200',
+  },
+  orange: {
+    bg: 'bg-orange-50', border: 'border-orange-200', iconBg: 'bg-orange-500',
+    text: 'text-orange-900', desc: 'text-orange-700', hoverBg: 'hover:bg-orange-100', linkHover: 'hover:bg-orange-200',
+  },
+};
+
 export function ArtifactCard({ artifact }: ArtifactCardProps) {
-  const getIconColor = (type: string) => {
-    if (type.includes('chart') || type.includes('viz')) return 'purple';
-    if (type.includes('model')) return 'green';
+  const getColorKey = (type?: string): string => {
+    if (!type) return 'orange';
+    const lowerType = type.toLowerCase();
+    if (lowerType.includes('chart') || lowerType.includes('viz')) return 'purple';
+    if (lowerType.includes('model')) return 'green';
     return 'orange';
   };
 
-  const color = getIconColor(artifact.type);
-  const bgColor = `bg-${color}-50`;
-  const borderColor = `border-${color}-200`;
-  const iconBg = `bg-${color}-500`;
-  const textColor = `text-${color}-900`;
-  const descColor = `text-${color}-700`;
+  const c = ARTIFACT_COLORS[getColorKey(artifact.type)];
 
   return (
-    <div className={`flex items-center gap-3 p-3 ${bgColor} border ${borderColor} rounded-lg hover:bg-${color}-100 transition-colors`}>
-      <div className={`shrink-0 w-10 h-10 ${iconBg} rounded-lg flex items-center justify-center`}>
+    <div className={`flex items-center gap-3 p-3 ${c.bg} border ${c.border} rounded-lg ${c.hoverBg} transition-colors`}>
+      <div className={`shrink-0 w-10 h-10 ${c.iconBg} rounded-lg flex items-center justify-center`}>
         <FileText className="text-white" size={20} />
       </div>
       <div className="flex-1 min-w-0">
-        <h4 className={`text-sm font-semibold ${textColor} truncate`}>{artifact.name}</h4>
+        <h4 className={`text-sm font-semibold ${c.text} truncate`}>{artifact.name}</h4>
         {artifact.description && (
-          <p className={`text-xs ${descColor} truncate`}>{artifact.description}</p>
+          <p className={`text-xs ${c.desc} truncate`}>{artifact.description}</p>
         )}
         <p className="text-xs text-neutral-500 mt-0.5">{artifact.type}</p>
       </div>
@@ -69,10 +81,10 @@ export function ArtifactCard({ artifact }: ArtifactCardProps) {
         href={artifact.url}
         target="_blank"
         rel="noopener noreferrer"
-        className={`shrink-0 p-2 hover:bg-${color}-200 rounded-lg transition-colors`}
+        className={`shrink-0 p-2 ${c.linkHover} rounded-lg transition-colors`}
         title="View artifact"
       >
-        <ExternalLink size={16} className={descColor} />
+        <ExternalLink size={16} className={c.desc} />
       </a>
     </div>
   );

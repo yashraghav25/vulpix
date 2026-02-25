@@ -29,28 +29,26 @@ export function Header({ title }: HeaderProps) {
           )}
         </div>
 
-        {/* Right: Links */}
-        <div className="flex items-center gap-6">
-          <a
-            href="/about-us"
-            className="text-sm text-neutral-600 hover:text-neutral-900 transition-colors"
-          >
-            About
-          </a>
+        {/* Right: Actions */}
+        <div className="flex items-center gap-4">
           <button
             onClick={() => setShowDocs(true)}
-            className="text-sm text-neutral-600 hover:text-neutral-900 transition-colors"
+            className="flex items-center gap-2 px-4 py-2 bg-violet-50 text-violet-700 hover:bg-violet-100 rounded-xl text-sm font-semibold transition-all border border-violet-200/50 shadow-sm active:scale-95"
           >
-            Docs
+            <span className="relative flex h-2 w-2">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-violet-400 opacity-75"></span>
+              <span className="relative inline-flex rounded-full h-2 w-2 bg-violet-500"></span>
+            </span>
+            How to use Vulpix
           </button>
         </div>
       </header>
 
-      <MarkdownModal 
-        isOpen={showDocs} 
-        onClose={() => setShowDocs(false)} 
-        title="Documentation" 
-        fileName="DOCUMENTATION.md" 
+      <MarkdownModal
+        isOpen={showDocs}
+        onClose={() => setShowDocs(false)}
+        title="Quick Start & Best Practices"
+        fileName="HOW_TO_USE.md"
       />
     </>
   );

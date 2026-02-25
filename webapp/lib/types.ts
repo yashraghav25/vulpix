@@ -1,5 +1,14 @@
 export type Role = 'user' | 'assistant' | 'system';
 
+export interface WorkflowStep {
+  tool_name: string;
+  description: string;
+  status: 'pending' | 'running' | 'completed' | 'failed';
+  output_summary?: string;
+  elapsed_ms?: number;
+  trace?: string[];
+}
+
 export interface Message {
   id: string;
   role: Role;
@@ -7,6 +16,7 @@ export interface Message {
   timestamp: Date;
   datasets?: Dataset[];
   artifacts?: Artifact[];
+  workflowSteps?: WorkflowStep[];
   animate?: boolean;
 }
 

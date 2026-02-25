@@ -52,7 +52,7 @@ class VisualizationToolAgent:
             # Download sample for analysis
             response = requests.get(dataset_url, timeout=60)
             response.raise_for_status()
-            df = pd.read_csv(io.StringIO(response.text), nrows=500)
+            df = pd.read_csv(io.BytesIO(response.content), nrows=500)
             
             # Try LLM-based decision first
             if self.llm and user_specification:
@@ -92,11 +92,16 @@ class VisualizationToolAgent:
 ## Available Chart Types
 - histogram: Distribution of numeric columns
 - boxplot: Distribution and outliers for numeric columns
+- violin: Density and distribution for numeric columns
 - scatter: Relationship between two numeric columns (if ≥2 numeric)
+- line: Trends over time or continuous sequence (if numeric/date series)
 - correlation: Heatmap of correlations (if ≥2 numeric)
+- pairplot: Pairwise scatter plots for multiple numeric columns (if ≥2 numeric)
 - bar: Comparison of categorical values
 - pie: Categorical distribution (if categorical columns exist)
 - kde: Kernel density estimation for numeric columns
+- qq_plot: Quantile-Quantile plot against normal distribution
+- distribution_comparison: Overlays distributions of two columns
 
 ## Your Task
 Return an ARRAY of ALL chart types that would be useful for this dataset.
@@ -107,14 +112,15 @@ Return an ARRAY of ALL chart types that would be useful for this dataset.
 3. **If user asks general question**: Return the 2-3 most relevant charts
 
 ## Data Type Rules
-- If dataset has numeric columns → Include: histogram, boxplot, kde
-- If dataset has ≥2 numeric columns → Also include: scatter, correlation
+- If dataset has numeric columns → Include: histogram, boxplot, kde, violin, qq_plot
+- If dataset has ≥2 numeric columns → Also include: scatter, correlation, pairplot
 - If dataset has categorical columns → Include: bar, pie
+- If user sequence implies time → Include: line
 - If user mentions specific chart type → Include it first
 
 ## Output Format
 Respond with ONLY a JSON object (no markdown):
-{{"chart_types": ["histogram", "boxplot", "scatter", "correlation", "bar"], "columns": []}}
+{{"chart_types": ["histogram", "boxplot", "scatter", "correlation", "bar", "violin", "line", "pairplot", "qq_plot"], "columns": []}}
 
 **Note: Return multiple chart types in the array, not just "all"**
 """

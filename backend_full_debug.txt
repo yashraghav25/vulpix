@@ -1,0 +1,81 @@
+
+> vulpix-backend@1.0.0 migrate
+> knex migrate:latest
+
+Already up to date
+
+> vulpix-backend@1.0.0 start
+> node src/server.js
+
+Vulpix Backend listening on port 3000
+Uploading file: s1.csv for user: yjBJrq8rDrg6lOkJPgY7ar8FkvY2
+Uploading file: yjBJrq8rDrg6lOkJPgY7ar8FkvY2/1771848672891-s1.csv to bucket: vulpix-datasets-beta
+File uploaded successfully: https://storage.googleapis.com/vulpix-datasets-beta/yjBJrq8rDrg6lOkJPgY7ar8FkvY2/1771848672891-s1.csv
+SSE Stream request received
+
+      corked: 0,
+      sync: false,
+      bufferProcessing: false,
+      onwrite: [Function: bound onwrite],
+      writecb: null,
+      writelen: 0,
+      afterWriteTickInfo: null,
+      buffered: [],
+      bufferedIndex: 0,
+      allBuffers: true,
+      allNoop: true,
+      pendingcb: 0,
+      constructed: true,
+      prefinished: true,
+      errorEmitted: false,
+      emitClose: true,
+      autoDestroy: true,
+      errored: null,
+      closed: true,
+      closeEmitted: true,
+      [Symbol(kOnFinished)]: []
+    },
+    allowHalfOpen: true,
+    statusCode: 403,
+    statusMessage: 'Forbidden',
+    request: {
+      agent: [Agent],
+      headers: [Object],
+      href: 'https://storage.googleapis.com/upload/storage/v1/b/vulpix-datasets-beta/o?uploadType=multipart&name=yjBJrq8rDrg6lOkJPgY7ar8FkvY2%2F1771532394263-s1.csv'
+    },
+    body: '{\n' +
+      '  "error": {\n' +
+      '    "code": 403,\n' +
+      '    "message": "The billing account for the owning project is disabled in state delinquent",\n' +
+      '    "errors": [\n' +
+      '      {\n' +
+      '        "message": "The billing account for the owning project is disabled in state delinquent",\n' +
+      '        "domain": "global",\n' +
+      '        "reason": "accountDisabled",\n' +
+      '        "locationType": "header",\n' +
+      '        "location": "Authorization"\n' +
+      '      }\n' +
+      '    ]\n' +
+      '  }\n' +
+      '}\n',
+    headers: {
+      'alt-svc': 'h3=":443"; ma=2592000,h3-29=":443"; ma=2592000',
+      'cache-control': 'no-cache, no-store, max-age=0, must-revalidate',
+      'content-length': '401',
+      'content-type': 'text/html; charset=UTF-8',
+      date: 'Thu, 19 Feb 2026 20:19:55 GMT',
+      expires: 'Mon, 01 Jan 1990 00:00:00 GMT',
+      pragma: 'no-cache',
+      server: 'UploadServer',
+      vary: 'Origin, X-Origin',
+      'x-guploader-uploadid': 'AGQBYWwtqYmyfjVMfmKpohRoemPO2HCc_p75hLE3oAjkldbgX4IIJrDwZFquS-8Gb4L4noUR8GldYJc'
+    },
+    toJSON: [Function: toJSON],
+    [Symbol(kCapture)]: false,
+    [Symbol(kCallback)]: null
+  }
+}
+Upload API Error: Error: Failed to upload file to GCS: The billing account for the owning project is disabled in state delinquent
+    at uploadToGCS (/app/src/api/upload.js:83:11)
+    at process.processTicksAndRejections (node:internal/process/task_queues:95:5)
+    at async /app/src/api/routes.js:26:17

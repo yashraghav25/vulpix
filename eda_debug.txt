@@ -1,0 +1,77 @@
+﻿docker : INFO:     
+Started server 
+process [1]
+At line:1 char:1
++ docker logs 
+vulpix-eda-service-1 
+--tail 50 2>&1 | 
+Out-File -Encoding  
+...
++ ~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~
+    + CategoryInfo   
+           : NotSpe  
+  cified: (INFO:     
+    Started serve    
+r process [1]:St    
+ring) [], Remote    
+Exception
+    + FullyQualified 
+   ErrorId : Native  
+  CommandError
+ 
+{"timestamp": "2026-02-23T12:07:45.988030Z", "level": "INFO", "service": "eda-service", "request_id": "454e46f3-0921-4929-abe8-4e73c5e57204", "message": "Downloading dataset from GCS URL", "logger": "app.core.service", "module": "service", "function": "_download_dataset", "line": 29}
+INFO:     Waiting 
+for application 
+startup.
+INFO:     
+Application startup 
+complete.
+INFO:     Uvicorn 
+running on 
+http://0.0.0.0:8014 
+(Press CTRL+C to 
+quit)
+{"timestamp": "2026-02-23T12:07:50.291061Z", "level": "INFO", "service": "eda-service", "request_id": "454e46f3-0921-4929-abe8-4e73c5e57204", "message": "Uploading artifact eda_report.md to http://data-service:8009/v1", "logger": "app.core.service", "module": "service", "function": "_upload_artifact", "line": 246}
+{"timestamp": "2026-02-23T12:07:52.090235Z", "level": "INFO", "service": "eda-service", "request_id": "454e46f3-0921-4929-abe8-4e73c5e57204", "message": "Uploading artifact correlation_heatmap.png to http://data-service:8009/v1", "logger": "app.core.service", "module": "service", "function": "_upload_artifact", "line": 246}
+{"timestamp": "2026-02-23T12:07:52.298757Z", "level": "INFO", "service": "eda-service", "request_id": "454e46f3-0921-4929-abe8-4e73c5e57204", "message": "Uploading artifact dist_sepal_length.png to http://data-service:8009/v1", "logger": "app.core.service", "module": "service", "function": "_upload_artifact", "line": 246}
+{"timestamp": "2026-02-23T12:07:52.459702Z", "level": "INFO", "service": "eda-service", "request_id": "454e46f3-0921-4929-abe8-4e73c5e57204", "message": "Uploading artifact dist_sepal_width.png to http://data-service:8009/v1", "logger": "app.core.service", "module": "service", "function": "_upload_artifact", "line": 246}
+{"timestamp": "2026-02-23T12:07:52.609293Z", "level": "INFO", "service": "eda-service", "request_id": "454e46f3-0921-4929-abe8-4e73c5e57204", "message": "Uploading artifact dist_petal_length.png to http://data-service:8009/v1", "logger": "app.core.service", "module": "service", "function": "_upload_artifact", "line": 246}
+{"timestamp": "2026-02-23T12:07:52.754185Z", "level": "INFO", "service": "eda-service", "request_id": "454e46f3-0921-4929-abe8-4e73c5e57204", "message": "Uploading artifact dist_petal_width.png to http://data-service:8009/v1", "logger": "app.core.service", "module": "service", "function": "_upload_artifact", "line": 246}
+{"timestamp": "2026-02-23T12:07:52.900557Z", "level": "INFO", "service": "eda-service", "request_id": "454e46f3-0921-4929-abe8-4e73c5e57204", "message": "Uploading artifact boxplot_sepal_length.png to http://data-service:8009/v1", "logger": "app.core.service", "module": "service", "function": "_upload_artifact", "line": 246}
+{"timestamp": "2026-02-23T12:07:53.039630Z", "level": "INFO", "service": "eda-service", "request_id": "454e46f3-0921-4929-abe8-4e73c5e57204", "message": "Uploading artifact boxplot_sepal_width.png to http://data-service:8009/v1", "logger": "app.core.service", "module": "service", "function": "_upload_artifact", "line": 246}
+{"timestamp": "2026-02-23T12:07:53.177085Z", "level": "INFO", "service": "eda-service", "request_id": "454e46f3-0921-4929-abe8-4e73c5e57204", "message": "Uploading artifact boxplot_petal_length.png to http://data-service:8009/v1", "logger": "app.core.service", "module": "service", "function": "_upload_artifact", "line": 246}
+{"timestamp": "2026-02-23T12:07:53.306698Z", "level": "INFO", "service": "eda-service", "request_id": "454e46f3-0921-4929-abe8-4e73c5e57204", "message": "Uploading artifact boxplot_petal_width.png to http://data-service:8009/v1", "logger": "app.core.service", "module": "service", "function": "_upload_artifact", "line": 246}
+{"timestamp": "2026-02-23T12:07:53.448393Z", "level": "INFO", "service": "eda-service", "request_id": "454e46f3-0921-4929-abe8-4e73c5e57204", "message": "Uploading artifact count_species.png to http://data-service:8009/v1", "logger": "app.core.service", "module": "service", "function": "_upload_artifact", "line": 246}
+INFO:     172.18.0.1:38040 - "POST /v1/analyze HTTP/1.1" 200 OK
+{"timestamp": "2026-02-23T12:11:19.992983Z", "level": "INFO", "service": "eda-service", "request_id": "8ad99446-d4de-425f-addb-05d549a8cee5", "message": "Downloading dataset from GCS URL", "logger": "app.core.service", "module": "service", "function": "_download_dataset", "line": 29}
+{"timestamp": "2026-02-23T12:11:23.250542Z", "level": "INFO", "service": "eda-service", "request_id": "8ad99446-d4de-425f-addb-05d549a8cee5", "message": "Uploading artifact eda_report.md to http://data-service:8009/v1", "logger": "app.core.service", "module": "service", "function": "_upload_artifact", "line": 246}
+{"timestamp": "2026-02-23T12:11:24.532981Z", "level": "INFO", "service": "eda-service", "request_id": "8ad99446-d4de-425f-addb-05d549a8cee5", "message": "Uploading artifact correlation_heatmap.png to http://data-service:8009/v1", "logger": "app.core.service", "module": "service", "function": "_upload_artifact", "line": 246}
+{"timestamp": "2026-02-23T12:11:24.757033Z", "level": "INFO", "service": "eda-service", "request_id": "8ad99446-d4de-425f-addb-05d549a8cee5", "message": "Uploading artifact dist_product_price.png to http://data-service:8009/v1", "logger": "app.core.service", "module": "service", "function": "_upload_artifact", "line": 246}
+{"timestamp": "2026-02-23T12:11:24.926881Z", "level": "INFO", "service": "eda-service", "request_id": "8ad99446-d4de-425f-addb-05d549a8cee5", "message": "Uploading artifact dist_shipping_cost.png to http://data-service:8009/v1", "logger": "app.core.service", "module": "service", "function": "_upload_artifact", "line": 246}
+{"timestamp": "2026-02-23T12:11:25.074439Z", "level": "INFO", "service": "eda-service", "request_id": "8ad99446-d4de-425f-addb-05d549a8cee5", "message": "Uploading artifact dist_assembly_cost.png to http://data-service:8009/v1", "logger": "app.core.service", "module": "service", "function": "_upload_artifact", "line": 246}
+{"timestamp": "2026-02-23T12:11:25.240913Z", "level": "INFO", "service": "eda-service", "request_id": "8ad99446-d4de-425f-addb-05d549a8cee5", "message": "Uploading artifact dist_total_amount.png to http://data-service:8009/v1", "logger": "app.core.service", "module": "service", "function": "_upload_artifact", "line": 246}
+{"timestamp": "2026-02-23T12:11:25.492193Z", "level": "INFO", "service": "eda-service", "request_id": "8ad99446-d4de-425f-addb-05d549a8cee5", "message": "Uploading artifact dist_delivery_window_days.png to http://data-service:8009/v1", "logger": "app.core.service", "module": "service", "function": "_upload_artifact", "line": 246}
+{"timestamp": "2026-02-23T12:11:25.658571Z", "level": "INFO", "service": "eda-service", "request_id": "8ad99446-d4de-425f-addb-05d549a8cee5", "message": "Uploading artifact boxplot_product_price.png to http://data-service:8009/v1", "logger": "app.core.service", "module": "service", "function": "_upload_artifact", "line": 246}
+{"timestamp": "2026-02-23T12:11:25.804291Z", "level": "INFO", "service": "eda-service", "request_id": "8ad99446-d4de-425f-addb-05d549a8cee5", "message": "Uploading artifact boxplot_shipping_cost.png to http://data-service:8009/v1", "logger": "app.core.service", "module": "service", "function": "_upload_artifact", "line": 246}
+{"timestamp": "2026-02-23T12:11:25.953723Z", "level": "INFO", "service": "eda-service", "request_id": "8ad99446-d4de-425f-addb-05d549a8cee5", "message": "Uploading artifact boxplot_assembly_cost.png to http://data-service:8009/v1", "logger": "app.core.service", "module": "service", "function": "_upload_artifact", "line": 246}
+{"timestamp": "2026-02-23T12:11:26.098326Z", "level": "INFO", "service": "eda-service", "request_id": "8ad99446-d4de-425f-addb-05d549a8cee5", "message": "Uploading artifact boxplot_total_amount.png to http://data-service:8009/v1", "logger": "app.core.service", "module": "service", "function": "_upload_artifact", "line": 246}
+{"timestamp": "2026-02-23T12:11:26.247992Z", "level": "INFO", "service": "eda-service", "request_id": "8ad99446-d4de-425f-addb-05d549a8cee5", "message": "Uploading artifact boxplot_delivery_window_days.png to http://data-service:8009/v1", "logger": "app.core.service", "module": "service", "function": "_upload_artifact", "line": 246}
+{"timestamp": "2026-02-23T12:11:26.381231Z", "level": "INFO", "service": "eda-service", "request_id": "8ad99446-d4de-425f-addb-05d549a8cee5", "message": "Uploading artifact count_product_category.png to http://data-service:8009/v1", "logger": "app.core.service", "module": "service", "function": "_upload_artifact", "line": 246}
+{"timestamp": "2026-02-23T12:11:26.525874Z", "level": "INFO", "service": "eda-service", "request_id": "8ad99446-d4de-425f-addb-05d549a8cee5", "message": "Uploading artifact count_product_subcategory.png to http://data-service:8009/v1", "logger": "app.core.service", "module": "service", "function": "_upload_artifact", "line": 246}
+{"timestamp": "2026-02-23T12:11:26.686024Z", "level": "INFO", "service": "eda-service", "request_id": "8ad99446-d4de-425f-addb-05d549a8cee5", "message": "Uploading artifact count_brand.png to http://data-service:8009/v1", "logger": "app.core.service", "module": "service", "function": "_upload_artifact", "line": 246}
+{"timestamp": "2026-02-23T12:11:26.824731Z", "level": "INFO", "service": "eda-service", "request_id": "8ad99446-d4de-425f-addb-05d549a8cee5", "message": "Uploading artifact count_delivery_status.png to http://data-service:8009/v1", "logger": "app.core.service", "module": "service", "function": "_upload_artifact", "line": 246}
+{"timestamp": "2026-02-23T12:11:26.977802Z", "level": "INFO", "service": "eda-service", "request_id": "8ad99446-d4de-425f-addb-05d549a8cee5", "message": "Uploading artifact count_payment_method.png to http://data-service:8009/v1", "logger": "app.core.service", "module": "service", "function": "_upload_artifact", "line": 246}
+INFO:     172.18.0.22:50998 - "POST /v1/analyze HTTP/1.1" 200 OK
+Disabling PyTorch 
+because PyTorch >= 
+2.4 is required but 
+found 2.2.2+cpu
+PyTorch was not 
+found. Models won't 
+be available and 
+only tokenizers, 
+configuration and 
+file/data utilities 
+can be used.

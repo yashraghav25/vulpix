@@ -11,7 +11,6 @@ SERVICES = {
     "column-llm-adder": {"endpoint": "/v1/add-column", "response_class": "AddColumnResponse"},
     "row-extension": {"endpoint": "/v1/extend", "response_class": "ExtendResponse"},
     "visualization-service": {"endpoint": "/v1/visualize", "response_class": "VisualizationResponse"},
-    "profile-service": {"endpoint": "/v1/profile", "response_class": "ProfileResponse"},
     "privacy-evaluator": {"endpoint": "/v1/evaluate", "response_class": "EvaluationResponse"}
 }
 

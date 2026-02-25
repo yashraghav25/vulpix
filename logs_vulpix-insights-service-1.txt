@@ -1,0 +1,7 @@
+{"timestamp": "2026-02-24T22:02:17.273433Z", "level": "INFO", "service": "insights-service", "request_id": "ddde8584-8631-4e61-bce9-dc552f84fe94", "message": "Downloading dataset from GCS URL", "logger": "app.core.service", "module": "service", "function": "_download_dataset", "line": 37}
+INFO:     172.18.0.23:53010 - "POST /v1/generate HTTP/1.1" 500 Internal Server Error
+
+INFO:     Started server process [1]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://0.0.0.0:8017 (Press CTRL+C to quit)

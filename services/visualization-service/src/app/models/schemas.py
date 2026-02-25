@@ -17,7 +17,7 @@ class VisualizationResponse(BaseModel):
     """Response - returns artifact_id AND artifact_url for orchestrator parsing"""
     artifact_id: Optional[str] = None  # ID of uploaded artifact (primary)
     artifact_url: Optional[str] = None  # GCS signed URL for artifact (primary)
-    artifacts: Optional[List[Dict[str, Any]]] = None  # List of all artifacts if multiple generated
+    artifacts: Optional[Dict[str, Dict[str, Any]]] = None  # Dict of all artifacts if multiple generated
     chart_type: str  # e.g., histogram, scatter, correlation
     columns_used: List[str]  # Columns that were visualized
     message: str

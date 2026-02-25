@@ -9,6 +9,9 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/v1", tags=["balancing"])
 
+# Singleton agent — reuse LLM client across requests
+_agent = BalancingToolAgent()
+
 
 def get_service():
     return BalancingService()
@@ -22,8 +25,7 @@ async def balance_dataset(
     """Balance a dataset with intelligent strategy selection"""
     try:
         # Tool agent analyzes dataset and decides target_column + strategy
-        agent = BalancingToolAgent()
-        decision = agent.analyze_and_decide(
+        decision = _agent.analyze_and_decide(
             request.dataset_url,
             request.user_specification
         )

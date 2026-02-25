@@ -74,7 +74,7 @@ Output a single authoritative, reassuring sentence."""
         try:
             logger.info("Downloading dataset from GCS URL")
             response = self._request_with_retry("GET", dataset_url, timeout=120)
-            return pd.read_csv(io.StringIO(response.text))
+            return pd.read_csv(io.BytesIO(response.content))
         except Exception as e:
             raise ValueError(f"Failed to download dataset: {e}")
 
@@ -143,6 +143,11 @@ Output a single authoritative, reassuring sentence."""
             if action not in self.ACTIONS:
                 trace.append(f"Unknown action '{action}', defaulting to flag")
                 action = "flag"
+
+            # --- Z-Score Specific Control (Utility Liability Fix) ---
+            if method == "zscore" and action == "remove":
+                trace.append("WARNING: Z-Score remove action blocked. Extreme values in power-law distributions must not be deleted. Modifying action to 'flag'.")
+                action = "flag"
             
             # 2. Select numeric columns
             if columns:
@@ -161,32 +166,39 @@ Output a single authoritative, reassuring sentence."""
             logger.info(f"Analyzing {len(numeric_cols)} numeric columns: {numeric_cols}")
             
             # 3. Detect outliers with safe fallback
-            outlier_mask = pd.DataFrame(False, index=df.index, columns=numeric_cols)
-            
-            for col in numeric_cols:
-                try:
-                    if method == "iqr":
-                        outlier_mask[col] = self._detect_iqr(df[col], threshold)
-                    elif method == "zscore":
-                        outlier_mask[col] = self._detect_zscore(df[col], threshold if threshold else 3.0)
-                    elif method == "isolation_forest":
-                        outlier_mask[col] = self._detect_isolation_forest(df[col])
-                    else:
-                        outlier_mask[col] = self._detect_iqr(df[col], threshold)
-                except Exception as e:
-                    # Safe fallback: if any method fails, use IQR
-                    logger.warning(f"Detection failed for column {col}: {e}. Using IQR fallback.")
-                    trace.append(f"Fallback to IQR for column {col}")
+            if method == "isolation_forest":
+                trace.append("Running Multivariate Isolation Forest with Adaptive Dimensionality Control.")
+                is_outlier = self._detect_multivariate_isolation_forest(df, numeric_cols, trace)
+                
+                # Multivariate results don't map to single columns
+                outlier_mask = pd.DataFrame(False, index=df.index, columns=numeric_cols)
+                outlier_count = int(is_outlier.sum())
+                outliers_by_column = {"Multivariate_Anomaly": outlier_count}
+            else:
+                outlier_mask = pd.DataFrame(False, index=df.index, columns=numeric_cols)
+                
+                for col in numeric_cols:
                     try:
-                        outlier_mask[col] = self._detect_iqr(df[col], 1.5)
-                    except:
-                        outlier_mask[col] = False  # Ultimate fallback: no outliers
-            
-            # 4. Combine outlier flags
-            is_outlier = outlier_mask.any(axis=1)
-            outlier_count = int(is_outlier.sum())
-            outliers_by_column = outlier_mask.sum().to_dict()
-            outliers_by_column = {k: int(v) for k, v in outliers_by_column.items()}
+                        if method == "iqr":
+                            outlier_mask[col] = self._detect_iqr(df[col], threshold)
+                        elif method == "zscore":
+                            outlier_mask[col] = self._detect_zscore(df[col], threshold if threshold else 3.0)
+                        else:
+                            outlier_mask[col] = self._detect_iqr(df[col], threshold)
+                    except Exception as e:
+                        # Safe fallback: if any method fails, use IQR
+                        logger.warning(f"Detection failed for column {col}: {e}. Using IQR fallback.")
+                        trace.append(f"Fallback to IQR for column {col}")
+                        try:
+                            outlier_mask[col] = self._detect_iqr(df[col], 1.5)
+                        except:
+                            outlier_mask[col] = False  # Ultimate fallback: no outliers
+                
+                # 4. Combine outlier flags
+                is_outlier = outlier_mask.any(axis=1)
+                outlier_count = int(is_outlier.sum())
+                outliers_by_column = outlier_mask.sum().to_dict()
+                outliers_by_column = {k: int(v) for k, v in outliers_by_column.items()}
             
             outlier_pct = round((outlier_count / initial_rows) * 100, 2) if initial_rows > 0 else 0
             trace.append(f"Found {outlier_count} outliers ({outlier_pct}%) using {method}")
@@ -325,25 +337,54 @@ Output a single authoritative, reassuring sentence."""
         mask.loc[series.dropna().index] = z_scores > threshold
         return mask
 
-    def _detect_isolation_forest(self, series: pd.Series) -> pd.Series:
-        """Detect outliers using Isolation Forest"""
+    def _detect_multivariate_isolation_forest(self, df: pd.DataFrame, numeric_cols: List[str], trace: list) -> pd.Series:
+        """Applies PCA and multivariate Isolation Forest to numeric data."""
         try:
             from sklearn.ensemble import IsolationForest
+            from sklearn.decomposition import PCA
+            from sklearn.preprocessing import StandardScaler
+            from sklearn.feature_selection import VarianceThreshold
             
-            valid_data = series.dropna().values.reshape(-1, 1)
-            if len(valid_data) < 10:
-                return pd.Series(False, index=series.index)
+            # Drop nulls for multivariate analysis
+            clean_data = df[numeric_cols].fillna(df[numeric_cols].median())
             
-            clf = IsolationForest(contamination=0.1, random_state=42)
-            predictions = clf.fit_predict(valid_data)
+            # 1. Variance Filter (Remove near-constant)
+            selector = VarianceThreshold(threshold=0.01)
+            high_variance_data = selector.fit_transform(clean_data)
+            retained_features = high_variance_data.shape[1]
+            total_features = len(numeric_cols)
             
-            mask = pd.Series(False, index=series.index)
-            mask.loc[series.dropna().index] = predictions == -1
-            return mask
+            if retained_features < total_features:
+                 trace.append(f"Dimensionality Control: Removed {total_features - retained_features} low-variance columns before Isolation Forest.")
+
+            if retained_features == 0:
+                 trace.append("All numeric columns had zero variance. Cannot run Isolation Forest.")
+                 return pd.Series(False, index=df.index)
+
+            # 2. Scaling
+            scaler = StandardScaler()
+            scaled_data = scaler.fit_transform(high_variance_data)
+            
+            # 3. Dimensionality Reduction (PCA) if highly dimensional
+            if retained_features > 10:
+                n_components = min(10, retained_features)
+                pca = PCA(n_components=n_components)
+                model_input = pca.fit_transform(scaled_data)
+                explained_var = sum(pca.explained_variance_ratio_) * 100
+                trace.append(f"Dimensionality Control: Applied PCA. Reduced {retained_features} features to {n_components} components (Retained {explained_var:.1f}% variance).")
+            else:
+                model_input = scaled_data
+
+            # 4. Isolation Forest
+            clf = IsolationForest(contamination=0.05, random_state=42, n_jobs=-1)
+            predictions = clf.fit_predict(model_input)
+            
+            return pd.Series(predictions == -1, index=df.index)
             
         except Exception as e:
-            logger.warning(f"Isolation Forest failed: {e}, falling back to IQR")
-            return self._detect_iqr(series)
+            logger.warning(f"Multivariate Isolation Forest failed: {e}")
+            trace.append(f"Multivariate Isolation Forest failed: {e}")
+            return pd.Series(False, index=df.index)
 
     def _apply_action(
         self,
