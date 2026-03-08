@@ -1,9 +1,11 @@
 """FastAPI routes for Insights Service"""
+import logging
 from fastapi import APIRouter, HTTPException, Depends
 from ..models.schemas import InsightsRequest, InsightsResponse
 from ..core.service import InsightsService
 
 router = APIRouter(prefix="/v1", tags=["insights"])
+logger = logging.getLogger(__name__)
 
 
 def get_service():
@@ -28,7 +30,13 @@ async def generate_insights(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"Insights generation failed: {e}")
+        return InsightsResponse(
+            insights=f"Could not generate insights. Error: {str(e)[:200]}",
+            focus="error",
+            summary=f"Insights generation failed ({str(e)[:100]}). Could not analyze dataset.",
+            trace=[f"FATAL_ERROR: {e}", "Fallback: No insights produced"]
+        )
 
 
 @router.get("/health")

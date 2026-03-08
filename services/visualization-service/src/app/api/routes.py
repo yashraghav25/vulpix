@@ -1,4 +1,5 @@
 """FastAPI routes for Visualization Service - Synced with Orchestrator"""
+import logging
 from typing import Optional
 from fastapi import APIRouter, HTTPException, Depends, Header
 from ..models.schemas import VisualizationRequest, VisualizationResponse
@@ -6,6 +7,7 @@ from ..core.service import VisualizationService
 from ..core.tool_agent import VisualizationToolAgent
 
 router = APIRouter(prefix="/v1", tags=["visualization"])
+logger = logging.getLogger(__name__)
 
 
 def get_service():
@@ -77,7 +79,19 @@ async def create_visualization(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        # GRACEFUL FALLBACK: Return empty visualization with error context
+        logger.error(f"Visualization failed: {e}")
+        return VisualizationResponse(
+            artifact_id=None,
+            artifact_url=None,
+            artifacts=None,
+            chart_type="error",
+            columns_used=[],
+            message=f"Visualization failed. No charts generated.",
+            summary=f"Service error ({str(e)[:100]}). Could not create charts.",
+            trace=[f"FATAL_ERROR: {e}", "Fallback: No charts produced"],
+            metadata={}
+        )
 
 
 @router.get("/health")

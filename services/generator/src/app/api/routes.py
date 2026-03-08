@@ -90,7 +90,15 @@ async def generate_synthetic_data(
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.error(f"Generate failed: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        return GenerateResponse(
+            dataset_id="generation-failed",
+            dataset_url=request.dataset_url,
+            rows_generated=0,
+            model_type="failed",
+            message=f"Synthetic data generation failed. Original dataset returned.",
+            summary=f"Service error ({str(e)[:100]}). Workflow continues with original data.",
+            trace=[f"FATAL_ERROR: {e}", "Fallback: Input data returned"]
+        )
 
 
 @router.get("/health")

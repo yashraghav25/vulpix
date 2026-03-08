@@ -1,9 +1,11 @@
 """FastAPI routes for SQL Service"""
+import logging
 from fastapi import APIRouter, HTTPException, Depends
 from ..models.schemas import SQLRequest, SQLResponse
 from ..core.service import SQLService
 
 router = APIRouter(prefix="/v1", tags=["sql"])
+logger = logging.getLogger(__name__)
 
 
 def get_service():
@@ -31,7 +33,17 @@ async def query_dataset(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"SQL query failed: {e}")
+        return SQLResponse(
+            summary=f"SQL query failed ({str(e)[:100]}). Could not execute query.",
+            columns=[],
+            rows=[],
+            row_count=0,
+            query_executed="FAILED",
+            dataset_id="query-failed",
+            dataset_url=request.dataset_url,
+            trace=[f"FATAL_ERROR: {e}", "Fallback: No results returned"]
+        )
 
 
 @router.get("/health")

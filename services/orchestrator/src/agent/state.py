@@ -125,6 +125,33 @@ def summarize_datasets_for_llm(datasets: Dict[str, DatasetInfo]) -> str:
     return "\n".join(lines)
 
 
+def truncate_datasets_summary(summary: str, max_chars: int = 4000) -> str:
+    """
+    Truncate dataset summary to prevent token overflow in LLM prompts.
+    If summary exceeds max_chars, keep first portion and append truncation notice.
+    """
+    if not summary or len(summary) <= max_chars:
+        return summary
+
+    # Split by dataset entries and keep as many as fit
+    lines = summary.split("\n")
+    kept = []
+    char_count = 0
+    truncated_count = 0
+
+    for line in lines:
+        if char_count + len(line) + 1 > max_chars - 100:  # Reserve space for notice
+            truncated_count += 1
+            continue
+        kept.append(line)
+        char_count += len(line) + 1
+
+    if truncated_count > 0:
+        kept.append(f"\n... and {truncated_count} more dataset entries (truncated to save context)")
+
+    return "\n".join(kept)
+
+
 def summarize_artifacts_for_llm(artifacts: Dict[str, ArtifactInfo]) -> str:
     """
     Create concise summary of artifacts for LLM context.
@@ -224,10 +251,21 @@ def get_dataset_preview(datasets: Dict[str, 'DatasetInfo'], max_rows: int = 20) 
                 # Format column info
                 columns_info = ", ".join([f"{col} ({df[col].dtype})" for col in df.columns])
                 
-                # Format data as markdown table (truncate long values)
-                def truncate_value(val, max_len=30):
-                    s = str(val)
-                    return s[:max_len-3] + "..." if len(s) > max_len else s
+                # Format data as markdown table (hash strings to prevent PII leak)
+                def sanitize_value(val, dtype):
+                    import pandas as pd
+                    import hashlib
+                    if pd.isna(val):
+                        return "NaN"
+                    if pd.api.types.is_numeric_dtype(dtype) or pd.api.types.is_bool_dtype(dtype):
+                        s = str(val)
+                        return s[:27] + "..." if len(s) > 30 else s
+                    else:
+                        s = str(val)
+                        if len(s.strip()) == 0:
+                            return "Empty"
+                        # Hash strings consistently so LLM can recognize cardinality (repeated categories) 
+                        return "Hash_" + hashlib.md5(s.encode('utf-8')).hexdigest()[:8]
                 
                 # Create header
                 table_lines = []
@@ -237,7 +275,7 @@ def get_dataset_preview(datasets: Dict[str, 'DatasetInfo'], max_rows: int = 20) 
                 
                 # Create rows
                 for _, row in df.iterrows():
-                    row_values = [truncate_value(row[col]) for col in headers]
+                    row_values = [sanitize_value(row[col], df[col].dtype) for col in headers]
                     table_lines.append("| " + " | ".join(row_values) + " |")
                 
                 preview_text = f"""### {name}

@@ -1,9 +1,11 @@
 """FastAPI routes for Join Service"""
+import logging
 from fastapi import APIRouter, HTTPException, Depends
 from ..models.schemas import JoinRequest, JoinResponse
 from ..core.service import JoinService
 
 router = APIRouter(prefix="/v1", tags=["join"])
+logger = logging.getLogger(__name__)
 
 
 def get_service():
@@ -30,7 +32,13 @@ async def join_datasets(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"Join failed: {e}")
+        return JoinResponse(
+            dataset_id="join-failed",
+            dataset_url=request.dataset_urls[0] if request.dataset_urls else "",
+            summary=f"Join failed ({str(e)[:100]}). Could not merge datasets.",
+            trace=[f"FATAL_ERROR: {e}", "Fallback: No joined dataset produced"]
+        )
 
 
 @router.get("/health")

@@ -6,7 +6,7 @@ import { DatasetCard, ArtifactCard } from './DatasetArtifactCards';
 import { WorkflowStepsSummary } from './WorkflowStepsSummary';
 import { MarkdownArtifactViewer } from './MarkdownArtifactViewer';
 import { ImageArtifactViewer } from './ImageArtifactViewer';
-import { ExternalLink, Paperclip } from 'lucide-react';
+import { ExternalLink, Paperclip, Sparkles, ChevronDown, ChevronUp } from 'lucide-react';
 import { useState, useEffect, useRef } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -14,6 +14,47 @@ import remarkGfm from 'remark-gfm';
 interface MessageBubbleProps {
   message: Message;
   isLoading?: boolean;
+}
+
+// ── Data Consultant Advice Card ─────────────────────────
+function ConsultantAdviceCard({ advice }: { advice: string }) {
+  const [isExpanded, setIsExpanded] = useState(false);
+
+  return (
+    <div className="mb-4 rounded-xl overflow-hidden border border-amber-200 bg-amber-50/50 shadow-sm">
+      {/* Gradient header bar */}
+      <div className="h-1 bg-gradient-to-r from-amber-400 via-orange-400 to-rose-400" />
+
+      {/* Header button */}
+      <button
+        onClick={() => setIsExpanded(!isExpanded)}
+        className="w-full flex items-center gap-2.5 px-4 py-2.5 text-left hover:bg-amber-100/50 transition-colors"
+      >
+        <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-amber-500 to-orange-500 flex items-center justify-center shrink-0 shadow-sm">
+          <Sparkles className="w-3.5 h-3.5 text-white" />
+        </div>
+        <div className="flex-1 min-w-0">
+          <span className="text-sm font-semibold text-amber-900">Data Consultant Analysis</span>
+          <span className="text-xs text-amber-600 ml-2">AI-enhanced plan guidelines</span>
+        </div>
+        {isExpanded
+          ? <ChevronUp className="w-4 h-4 text-amber-500 shrink-0" />
+          : <ChevronDown className="w-4 h-4 text-amber-500 shrink-0" />
+        }
+      </button>
+
+      {/* Expandable content with rendered markdown */}
+      {isExpanded && (
+        <div className="px-4 pb-4 border-t border-amber-200/60">
+          <div className="mt-3 prose prose-neutral prose-sm max-w-none text-amber-950 leading-relaxed prose-headings:text-amber-900 prose-headings:text-sm prose-headings:font-semibold prose-headings:mt-3 prose-headings:mb-1 prose-p:my-1 prose-ul:my-1 prose-li:my-0.5 prose-strong:text-amber-900 prose-code:text-amber-800 prose-code:bg-amber-100 prose-code:px-1 prose-code:rounded">
+            <ReactMarkdown remarkPlugins={[remarkGfm]}>
+              {advice}
+            </ReactMarkdown>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function MessageBubble({ message, isLoading = false }: MessageBubbleProps) {
@@ -98,6 +139,11 @@ export function MessageBubble({ message, isLoading = false }: MessageBubbleProps
             </div>
           ) : (
             <>
+              {/* Data Consultant Advice Card (persistent, rendered markdown) */}
+              {isAssistant && message.consultantAdvice && (
+                <ConsultantAdviceCard advice={message.consultantAdvice} />
+              )}
+
               {/* Workflow Steps Summary (persisted after streaming) */}
               {isAssistant && message.workflowSteps && message.workflowSteps.length > 0 && (
                 <WorkflowStepsSummary steps={message.workflowSteps} />
@@ -106,6 +152,33 @@ export function MessageBubble({ message, isLoading = false }: MessageBubbleProps
               {isUser ? (
                 <div className="text-sm font-body whitespace-pre-wrap wrap-break-word">
                   {message.content}
+                </div>
+              ) : message.workflowSteps && message.workflowSteps.length > 0 ? (
+                <div className="rounded-xl border border-neutral-200 bg-white overflow-hidden shadow-sm">
+                  <div className="h-1 bg-gradient-to-r from-violet-500 via-fuchsia-500 to-pink-500" />
+                  <div className="px-5 py-4 prose prose-neutral max-w-none text-sm font-body leading-relaxed prose-headings:text-base prose-headings:font-semibold prose-headings:mt-4 prose-headings:mb-2 prose-p:my-1.5 prose-ul:my-1.5 prose-li:my-0.5 prose-blockquote:border-violet-300 prose-blockquote:bg-violet-50/50 prose-blockquote:rounded-r-lg prose-blockquote:py-1 prose-blockquote:px-3 prose-strong:text-neutral-900">
+                    <ReactMarkdown
+                      remarkPlugins={[remarkGfm]}
+                      components={{
+                        code({ node, inline, className, children, ...props }: any) {
+                          const match = /language-(\w+)/.exec(className || '')
+                          return !inline && match ? (
+                            <pre className="bg-neutral-900 text-gray-100 rounded-md p-4 overflow-x-auto my-4">
+                              <code className={className} {...props}>
+                                {children}
+                              </code>
+                            </pre>
+                          ) : (
+                            <code className="bg-neutral-200 text-neutral-800 px-1.5 py-0.5 rounded text-xs font-mono" {...props}>
+                              {children}
+                            </code>
+                          )
+                        }
+                      }}
+                    >
+                      {message.content}
+                    </ReactMarkdown>
+                  </div>
                 </div>
               ) : (
                 <div className="prose prose-neutral max-w-none text-sm font-body leading-relaxed">

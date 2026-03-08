@@ -19,7 +19,8 @@ from ..core.conversation_manager import ConversationManager
 from ..models.db_models import Base
 from ..core.database import engine
 from ...agent.graph import create_agent_graph
-from ...agent.state import summarize_datasets_for_llm, summarize_artifacts_for_llm, get_dataset_preview
+from ...agent.state import summarize_datasets_for_llm, summarize_artifacts_for_llm, get_dataset_preview, summarize_scratchpad
+from ...agent.consultancy import run_consultancy_layer
 
 logger = logging.getLogger(__name__)
 
@@ -261,6 +262,17 @@ async def chat_endpoint(
             "run_config": {},
             "scratchpad": []  # Fresh for this request (will be merged on save)
         }
+        
+        # --- DATA CONSULTANCY LAYER INTERCEPTION (Sync path) ---
+        d_summary = summarize_datasets_for_llm(datasets)
+        a_summary = summarize_artifacts_for_llm(artifacts)
+        s_summary = summarize_scratchpad(initial_state.get("scratchpad", []), limit=3)
+        
+        enriched_prompt = run_consultancy_layer(request.input, d_summary, a_summary, s_summary)
+        # We append it to scratchpad for context
+        initial_state["scratchpad"].append(f"AI Consultant Advice Applied.")
+        initial_state["input"] = enriched_prompt
+        # --------------------------------------------------------
 
         # Run agent graph
         final_state = agent_graph.invoke(initial_state, config=config)
@@ -417,6 +429,11 @@ async def chat_stream_endpoint(
                     "created_at": datetime.utcnow().isoformat()
                 }
                 yield f"data: {json.dumps({'type': 'status', 'message': 'Dataset received'})}\n\n"
+
+            # Emit active dataset indicator (#16)
+            if datasets.get("input"):
+                ds_name = datasets["input"].get("name", "Unknown")
+                yield f"data: {json.dumps({'type': 'status', 'message': f'Working with: {ds_name}'})}\n\n"
             
             # Intent detection
             yield f"data: {json.dumps({'type': 'status', 'message': 'Understanding your request...'})}\n\n"
@@ -450,6 +467,33 @@ async def chat_stream_endpoint(
                 "scratchpad": []
             }
             
+            # --- DATA CONSULTANCY LAYER INTERCEPTION (SSE path) ---
+            yield f"data: {json.dumps({'type': 'status', 'message': 'AI Data Consultant is analyzing...'})}\n\n"
+            await asyncio.sleep(0.01)
+            
+            d_summary = summarize_datasets_for_llm(datasets)
+            a_summary = summarize_artifacts_for_llm(artifacts)
+            s_summary = summarize_scratchpad(initial_state.get("scratchpad", []), limit=3)
+            
+            enriched_prompt = run_consultancy_layer(request.input, d_summary, a_summary, s_summary)
+            
+            if enriched_prompt != request.input:
+                 # Extract just the advice portion for the frontend card
+                 advice_text = enriched_prompt
+                 if '--- AI DATA CONSULTANT ADVICE ---' in enriched_prompt:
+                     advice_text = enriched_prompt.split('--- AI DATA CONSULTANT ADVICE ---', 1)[1].strip()
+                 
+                 yield f"data: {json.dumps({'type': 'consultant_advice', 'content': advice_text})}\n\n"
+                 await asyncio.sleep(0.01)
+                 
+                 initial_state["scratchpad"].append(f"AI Consultant Advice Applied.")
+                 initial_state["consultant_advice"] = advice_text
+                 initial_state["input"] = enriched_prompt
+            # --------------------------------------------------------
+            
+            yield f"data: {json.dumps({'type': 'status', 'message': 'Planning execution...'})}\n\n"
+            await asyncio.sleep(0.01)
+            
             # Import node functions for step-by-step execution
             from ...agent.nodes import planner_node, tool_executor_node, responder_node
             
@@ -472,19 +516,21 @@ async def chat_stream_endpoint(
                     idx = current_state["current_step_index"]
                     step = plan[idx]
                     
-                    # Emit step start
+                    # Emit step start with descriptive phase message (#17)
                     yield f"data: {json.dumps({'type': 'step', 'step_index': idx, 'total_steps': len(plan), 'tool_name': step.get('tool_name', ''), 'description': step.get('description', ''), 'status': 'running'})}\n\n"
+                    tool_display_name = step.get('tool_name', '').replace('_', ' ')
+                    yield f"data: {json.dumps({'type': 'status', 'message': f'Loading data for {tool_display_name}...'})}\n\n"
                     await asyncio.sleep(0.01)
                     
                     # Execute step
                     step_result = tool_executor_node(current_state)
                     current_state.update(step_result)
                     
-                    # Emit step complete
+                    # Emit step complete with metrics and trace (#3)
                     workflow_steps = current_state.get("workflow_steps", [])
                     last_step = workflow_steps[-1] if workflow_steps else {}
                     
-                    yield f"data: {json.dumps({'type': 'step', 'step_index': idx, 'total_steps': len(plan), 'tool_name': step.get('tool_name', ''), 'status': last_step.get('status', 'completed'), 'output_summary': last_step.get('output_summary', '')})}\n\n"
+                    yield f"data: {json.dumps({'type': 'step', 'step_index': idx, 'total_steps': len(plan), 'tool_name': step.get('tool_name', ''), 'status': last_step.get('status', 'completed'), 'output_summary': last_step.get('output_summary', ''), 'metrics': last_step.get('metrics', {}), 'trace': last_step.get('trace', [])})}\n\n"
                     
                     # Emit trace if available
                     scratchpad = current_state.get("scratchpad", [])
@@ -527,7 +573,7 @@ async def chat_stream_endpoint(
             datasets_json = {k: dict(v) for k, v in final_datasets.items()}
             artifacts_json = {k: dict(v) for k, v in final_artifacts.items()}
             
-            yield f"data: {json.dumps({'type': 'response', 'content': current_state.get('response', ''), 'thread_id': thread_id, 'datasets': datasets_json, 'artifacts': artifacts_json})}\n\n"
+            yield f"data: {json.dumps({'type': 'response', 'content': current_state.get('response', ''), 'thread_id': thread_id, 'datasets': datasets_json, 'artifacts': artifacts_json, 'consultant_advice': current_state.get('consultant_advice', '')})}\n\n"
             
         except Exception as e:
             logger.error(f"SSE stream error: {e}")

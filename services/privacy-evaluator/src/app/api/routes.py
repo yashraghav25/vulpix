@@ -1,9 +1,11 @@
 """FastAPI routes for Privacy Evaluator - Synced with Orchestrator"""
+import logging
 from fastapi import APIRouter, HTTPException, Depends
 from ..models.schemas import PrivacyEvalRequest, PrivacyEvalResponse
 from ..core.service import PrivacyEvaluatorService
 
 router = APIRouter(prefix="/v1", tags=["privacy"])
+logger = logging.getLogger(__name__)
 
 
 def get_service():
@@ -50,7 +52,16 @@ async def evaluate_privacy(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"Privacy evaluation failed: {e}")
+        return PrivacyEvalResponse(
+            risk_level="unknown",
+            privacy_score=0.0,
+            recommendation=f"Privacy evaluation could not complete: {str(e)[:100]}",
+            metrics={},
+            message=f"Privacy evaluation failed.",
+            summary=f"Service error ({str(e)[:100]}). Could not assess privacy risk.",
+            trace=[f"FATAL_ERROR: {e}", "Fallback: No privacy metrics produced"]
+        )
 
 
 @router.get("/health")

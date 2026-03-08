@@ -7,6 +7,7 @@ export interface WorkflowStep {
   output_summary?: string;
   elapsed_ms?: number;
   trace?: string[];
+  metrics?: Record<string, any>;
 }
 
 export interface Message {
@@ -17,6 +18,7 @@ export interface Message {
   datasets?: Dataset[];
   artifacts?: Artifact[];
   workflowSteps?: WorkflowStep[];
+  consultantAdvice?: string;
   animate?: boolean;
 }
 

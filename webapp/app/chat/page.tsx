@@ -79,6 +79,7 @@ export default function ChatPage() {
 
             const artifacts = meta.artifacts ? (Array.isArray(meta.artifacts) ? meta.artifacts : Object.values(meta.artifacts)) : undefined;
             const workflowSteps = meta.workflow_steps || meta.workflowSteps || undefined;
+            const consultantAdvice = meta.consultant_advice || meta.consultantAdvice || undefined;
 
             return {
               id: m.id,
@@ -88,6 +89,7 @@ export default function ChatPage() {
               datasets: datasets,
               artifacts: artifacts,
               workflowSteps: workflowSteps,
+              consultantAdvice: consultantAdvice,
             };
           });
 
@@ -346,6 +348,7 @@ export default function ChatPage() {
     datasets?: Record<string, any>;
     artifacts?: Record<string, any>;
     workflowSteps?: WorkflowStep[];
+    consultantAdvice?: string;
   }) => {
     setIsStreaming(false);
     setStreamingRequest(null);
@@ -369,6 +372,7 @@ export default function ChatPage() {
       datasets: responseDatasets.length > 0 ? responseDatasets : undefined,
       artifacts: responseArtifacts.length > 0 ? responseArtifacts : undefined,
       workflowSteps: response.workflowSteps,
+      consultantAdvice: response.consultantAdvice,
       animate: true,
     };
 

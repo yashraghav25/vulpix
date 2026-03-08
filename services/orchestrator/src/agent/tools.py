@@ -102,7 +102,10 @@ def balance_dataset(dataset_url: str, user_id: str, user_specification: str) -> 
     formatted = {
         "summary": f"Dataset balanced. {resp.get('summary', '')}".strip(),
         "trace": resp.get('trace', []),
-        "metrics": {"new_counts": resp.get('new_counts', {})}
+        "metrics": {
+            "new_counts": resp.get('new_counts', {}),
+            "original_counts": resp.get('original_counts', {}),
+        }
     }
     if resp.get("dataset_url"):
         formatted["datasets"] = {
@@ -171,7 +174,11 @@ def generate_synthetic_data(dataset_url: str, user_id: str, user_specification: 
         
     formatted = {
         "summary": f"Synthetic data generated ({resp.get('rows_generated')} rows using {resp.get('model_type')}). {resp.get('summary', '')}".strip(),
-        "trace": resp.get('trace', [])
+        "trace": resp.get('trace', []),
+        "metrics": {
+            "rows_generated": resp.get("rows_generated"),
+            "model_type": resp.get("model_type"),
+        }
     }
     if resp.get("dataset_url"):
         formatted["datasets"] = {
@@ -204,8 +211,12 @@ def impute_missing(dataset_url: str, user_id: str, user_specification: str) -> s
         return {"error": resp["error"]}
         
     formatted = {
-        "summary": f"Imputation complete ({resp.get('cells_imputed')} cells using {resp.get('strategy_used')}). {resp.get('summary', '')}".strip(),
-        "trace": resp.get('trace', [])
+        "summary": f"Imputation complete ({resp.get('cells_imputed')} cells imputed). {resp.get('summary', '')}".strip(),
+        "trace": resp.get('trace', []),
+        "metrics": {
+            "cells_imputed": resp.get("cells_imputed"),
+            "missing_before": resp.get("missing_before"),
+        }
     }
     if resp.get("dataset_url"):
         formatted["datasets"] = {
@@ -237,9 +248,22 @@ def train_prediction_model(dataset_url: str, user_id: str, user_specification: s
     if resp.get("error"):
         return {"error": resp["error"]}
         
+    # Model metrics are nested inside resp["metrics"] dict
+    model_perf = resp.get("metrics", {})
     formatted = {
-        "summary": f"Model trained successfully ({resp.get('model_architecture', 'unknown')}). Accuracy/R2: {resp.get('performance_metric', 'N/A')}",
+        "summary": f"Model trained successfully ({resp.get('model_type', 'unknown')}). Accuracy/R2: {model_perf.get('accuracy', model_perf.get('r2', 'N/A'))}",
         "trace": resp.get('trace', []),
+        "metrics": {
+            "model_type": resp.get("model_type"),
+            "task_type": resp.get("task_type"),
+            "target_column": resp.get("target_column"),
+            "accuracy": model_perf.get("accuracy"),
+            "f1": model_perf.get("f1"),
+            "precision": model_perf.get("precision"),
+            "recall": model_perf.get("recall"),
+            "r2": model_perf.get("r2"),
+            "rmse": model_perf.get("rmse"),
+        },
         "datasets": {
             "model_training_input": {
                 "dataset_id": "original",
@@ -307,7 +331,14 @@ def detect_outliers(dataset_url: str, user_id: str, user_specification: str) -> 
         
     formatted = {
         "summary": f"Outlier detection complete ({resp.get('outlier_count')} outliers detected). Action taken: {resp.get('action_taken')}. {resp.get('summary', '')}".strip(),
-        "trace": resp.get('trace', [])
+        "trace": resp.get('trace', []),
+        "metrics": {
+            "outlier_count": resp.get("outlier_count"),
+            "total_rows": resp.get("total_rows"),
+            "outlier_percentage": resp.get("outlier_percentage"),
+            "outliers_by_column": resp.get("outliers_by_column"),
+            "action_taken": resp.get("action_taken"),
+        }
     }
     if resp.get("dataset_url"):
         formatted["datasets"] = {
@@ -338,9 +369,14 @@ def evaluate_privacy(real_dataset_url: str, synthetic_dataset_url: str, user_id:
     resp = _post(f"{PRIVACY_EVAL_URL}/evaluate", payload)
     if resp.get("error"):
         return {"error": resp["error"]}
+    priv_metrics = resp.get("metrics", {})
     return {
-        "summary": f"Privacy evaluation complete. Risk level: {resp.get('risk_level')}. Score: {resp.get('privacy_score')}. Details: {resp.get('metrics')}",
-        "trace": resp.get('trace', [])
+        "summary": f"Privacy evaluation complete. Risk level: {resp.get('risk_level', 'unknown')}. Score: {resp.get('privacy_score', 'N/A')}. {resp.get('summary', '')}".strip(),
+        "trace": resp.get('trace', []),
+        "metrics": {
+            "risk_level": resp.get("risk_level"),
+            "privacy_score": resp.get("privacy_score"),
+        }
     }
 
 
@@ -368,6 +404,12 @@ def extend_dataset(dataset_url: str, user_id: str, user_specification: str) -> s
     formatted = {
         "summary": f"Dataset extended. Summary: {resp.get('summary', 'No summary')}. Rows added: {resp.get('rows_added')}.",
         "trace": resp.get('trace', []),
+        "metrics": {
+            "rows_added": resp.get("rows_added"),
+            "original_size": resp.get("original_size"),
+            "extended_size": resp.get("extended_size"),
+            "method_used": resp.get("method_used"),
+        },
         "datasets": {
             "extended_output": {
                 "dataset_id": resp.get("dataset_id", "unknown"),
@@ -398,15 +440,29 @@ def visualize_dataset(dataset_url: str, user_id: str, user_specification: str, t
     if resp.get("error"):
         return {"error": resp["error"]}
 
-    resp["datasets"] = {
-        "visualized_dataset": {
-            "dataset_id": "original",
-            "url": dataset_url,
-            "tool_name": "visualize_dataset",
-            "description": "Original dataset used for visualization"
+    # Build chart URLs from artifacts
+    chart_artifacts = {k: v for k, v in resp.get("artifacts", {}).items()}
+    chart_urls = [v.get("url") for v in chart_artifacts.values() if v.get("url")]
+
+    formatted = {
+        "summary": resp.get("summary") or resp.get("message") or "Visualization complete.",
+        "trace": resp.get("trace", []),
+        "metrics": {
+            "chart_type": resp.get("chart_type"),
+            "columns_used": resp.get("columns_used"),
+            "chart_count": len(chart_artifacts),
+            "chart_urls": chart_urls[:6],
+        },
+        "datasets": {
+            "visualized_dataset": {
+                "dataset_id": "original",
+                "url": dataset_url,
+                "tool_name": "visualize_dataset",
+                "description": "Original dataset used for visualization"
+            }
         }
     }
-    return resp
+    return formatted
 
 
 # ==============================================================================
@@ -428,19 +484,27 @@ def analyze_dataset_eda(dataset_url: str, user_id: str, user_specification: str)
     if resp.get("error"):
         return {"error": resp["error"]}
     
-    # Return full valid response for tool_executor_node to parse artifacts
-    # Explicitly inject the input dataset so the orchestrator retains it
-    if "datasets" not in resp:
-        resp["datasets"] = {}
-        
-    resp["datasets"]["eda_input"] = {
-        "dataset_id": resp.get("dataset_id", "unknown"),
-        "url": dataset_url,
-        "tool_name": "analyze_dataset_eda",
-        "description": "Original dataset analyzed by EDA"
+    # Build chart URLs from artifacts
+    eda_artifacts = {k: v for k, v in resp.get("artifacts", {}).items()}
+    chart_urls = [v.get("url") for v in eda_artifacts.values() if v.get("url")]
+
+    formatted = {
+        "summary": resp.get("summary") or "EDA analysis complete.",
+        "trace": resp.get("trace", []),
+        "metrics": {
+            "analyses_run": len(eda_artifacts),
+            "chart_urls": chart_urls[:6],
+        },
+        "datasets": {
+            "eda_input": {
+                "dataset_id": resp.get("dataset_id", "unknown"),
+                "url": dataset_url,
+                "tool_name": "analyze_dataset_eda",
+                "description": "Original dataset analyzed by EDA"
+            }
+        }
     }
-    
-    return resp
+    return formatted
 
 
 # ==============================================================================
@@ -458,14 +522,26 @@ def query_dataset_sql(dataset_url: str, user_id: str, user_specification: str) -
         "user_id": user_id,
         "user_specification": user_specification
     }
+    # Enforce SQL result limiting to prevent context overflow
+    if "limit" not in user_specification.lower():
+        payload["user_specification"] = user_specification + " (LIMIT results to 50 rows max)"
+
     resp = _post(f"{SQL_URL}/query", payload)
     if resp.get("error"):
         return {"error": resp["error"]}
         
-    rows_text = str(resp.get('rows', []))[:3000]
+    rows = resp.get('rows', [])
+    rows_capped = rows[:50] if isinstance(rows, list) else rows
+    rows_text = str(rows_capped)[:3000]
     formatted = {
-        "summary": f"SQL executed: {resp.get('query_executed')}\nColumns: {resp.get('columns')}\nRows (showing max 3000 chars): {rows_text}",
+        "summary": f"SQL query executed successfully. {resp.get('row_count', len(rows))} rows returned. {resp.get('summary', '')}".strip(),
         "trace": resp.get('trace', []),
+        "metrics": {
+            "rows_returned": len(rows) if isinstance(rows, list) else None,
+            "query_executed": resp.get("query_executed"),
+            "columns": resp.get("columns"),
+            "preview_rows": rows_capped[:8] if isinstance(rows_capped, list) else [],
+        },
         "datasets": {
             "sql_target": {
                 "dataset_id": resp.get("dataset_id", "original"),
@@ -494,9 +570,15 @@ def detect_pii(dataset_url: str, user_id: str) -> str:
     resp = _post(f"{PII_URL}/detect", payload)
     if resp.get("error"):
         return {"error": resp["error"]}
+    pii_cols = resp.get('pii_columns', [])
     return {
-        "summary": f"PII detection complete. PII detected: {resp.get('pii_detected')}. Columns: {resp.get('pii_columns')}. Reasons: {resp.get('reasons')}",
+        "summary": f"PII detection complete. {'⚠️ PII found in: ' + ', '.join(pii_cols) if pii_cols else '✅ No PII detected.'} {resp.get('summary', '')}".strip(),
         "trace": resp.get('trace', []),
+        "metrics": {
+            "pii_detected": resp.get("pii_detected"),
+            "pii_columns": resp.get("pii_columns"),
+            "reasons": resp.get("reasons"),
+        },
         "datasets": {
             "pii_checked_dataset": {
                 "dataset_id": resp.get("dataset_id", "original"),
@@ -531,9 +613,16 @@ def sanitize_pii(dataset_url: str, user_id: str, user_specification: str = "Remo
     if resp.get("error"):
         return {"error": resp["error"]}
         
+    removed = resp.get('columns_removed', [])
     formatted = {
-        "summary": f"PII sanitization complete. Summary: {resp.get('summary')}. Removed: {resp.get('columns_removed')}.",
+        "summary": f"PII sanitization complete. {len(removed)} column(s) removed: {', '.join(removed) if removed else 'none'}. {resp.get('summary', '')}".strip(),
         "trace": resp.get('trace', []),
+        "metrics": {
+            "pii_detected": resp.get("pii_detected"),
+            "pii_columns": resp.get("pii_columns"),
+            "columns_removed": removed,
+            "reasons": resp.get("reasons"),
+        },
         "datasets": {
             "sanitized_output": {
                 "dataset_id": resp.get("dataset_id", "unknown"),
@@ -565,8 +654,11 @@ def generate_dataset_insights(dataset_url: str, user_id: str, user_specification
         return {"error": resp["error"]}
         
     formatted = {
-        "summary": f"Insights generated for {resp.get('focus', 'dataset')}. See the attached Business Narrative Report artifact for the full markdown breakdown.",
+        "summary": f"Insights generated for {resp.get('focus', 'dataset')}. {resp.get('summary', 'See the attached Business Narrative Report.')}".strip(),
         "trace": resp.get('trace', []),
+        "metrics": {
+            "focus": resp.get("focus"),
+        },
         "datasets": {
             "insights_target": {
                 "dataset_id": "original",
@@ -641,6 +733,12 @@ def process_codebox(dataset_url: str, user_id: str, user_specification: str) -> 
     resp = _post(f"{CODEBOX_URL}/process", payload)
     if resp.get("error"):
         return {"error": resp["error"]}
+    
+    # Ensure trace and metrics exist for consistency
+    if "trace" not in resp:
+        resp["trace"] = []
+    if "metrics" not in resp:
+        resp["metrics"] = {}
         
     return resp
 

@@ -1,10 +1,12 @@
 """FastAPI routes for Imputer Service - Synced with Orchestrator"""
+import logging
 from fastapi import APIRouter, HTTPException, Depends
 from ..models.schemas import ImputeRequest, ImputeResponse
 from ..core.service import ImputerService
 from ..core.tool_agent import ImputerToolAgent
 
 router = APIRouter(prefix="/v1", tags=["imputer"])
+logger = logging.getLogger(__name__)
 
 
 def get_service():

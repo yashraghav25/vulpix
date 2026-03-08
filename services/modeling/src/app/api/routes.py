@@ -1,10 +1,12 @@
 """FastAPI routes for Modeling Service - Synced with Orchestrator"""
+import logging
 from fastapi import APIRouter, HTTPException, Depends
 from ..models.schemas import TrainRequest, TrainResponse, PredictRequest, PredictResponse
 from ..core.service import ModelingService
 from ..core.tool_agent import ModelingToolAgent
 
 router = APIRouter(prefix="/v1", tags=["modeling"])
+logger = logging.getLogger(__name__)
 
 
 def get_service():
@@ -20,16 +22,6 @@ async def train_model(
     Train a predictive model (classification or regression).
     
     Downloads from GCS URL, trains model, uploads to Data Service /upload-artifact.
-    
-    Args via request body:
-    - dataset_url: GCS signed URL to download data
-    - user_id: For GCS upload path
-    - user_specification: Natural language (e.g., "predict income column")
-    
-    Returns model_id AND model_url for orchestrator parsing.
-    
-    Orchestrator expects response format:
-    "Model trained. Artifact ID: {model_id}. Artifact URL: {model_url}. Metrics: {...}"
     """
     try:
         # Tool agent analyzes dataset and decides parameters
@@ -71,7 +63,19 @@ async def train_model(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        # GRACEFUL FALLBACK: Return error context so workflow continues
+        logger.error(f"Model training failed: {e}")
+        return TrainResponse(
+            model_id="training-failed",
+            model_url="",
+            metrics={},
+            task_type="unknown",
+            model_type="failed",
+            target_column="unknown",
+            message=f"Model training failed. No model produced.",
+            summary=f"Service error ({str(e)[:100]}). Model training could not complete.",
+            trace=[f"FATAL_ERROR: {e}", "Fallback: No model artifact created"]
+        )
 
 
 @router.post("/predict", response_model=PredictResponse)

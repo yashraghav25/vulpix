@@ -2,6 +2,7 @@
 import os
 import re
 import logging
+import requests
 from typing import Dict, Any, List
 from datetime import datetime
 
@@ -17,7 +18,8 @@ from .state import (
     get_dataset_preview,
     create_workflow_step,
     create_dataset_info,
-    create_artifact_info
+    create_artifact_info,
+    truncate_datasets_summary
 )
 from .tools import TOOL_REGISTRY
 from .workflow_retriever import workflow_retriever
@@ -131,7 +133,10 @@ def planner_node(state: AgentState) -> Dict[str, Any]:
         tool_desc_str = "\n".join(tool_lines)
 
         # Get summaries (fail-safe functions)
-        datasets_summary = summarize_datasets_for_llm(state.get("datasets", {}))
+        datasets_summary = truncate_datasets_summary(
+            summarize_datasets_for_llm(state.get("datasets", {})),
+            max_chars=4000
+        )
         artifacts_summary = summarize_artifacts_for_llm(state.get("artifacts", {}))
         scratchpad_summary = summarize_scratchpad(state.get("scratchpad", []), limit=3)
 
@@ -317,6 +322,137 @@ def tool_executor_node(state: AgentState) -> Dict[str, Any]:
                 create_workflow_step(idx+1, tool_name, "failed", step.get("description", ""), error_msg)
             ]
         }
+
+    # =========================================================================
+    # DETERMINISTIC PII GUARD
+    # Before executing any ML-sensitive tool, check for PII in the dataset
+    # and auto-sanitize if needed. Uses Genuity's fast heuristic (no API call).
+    # =========================================================================
+    PII_SENSITIVE_TOOLS = {
+        "train_prediction_model", "generate_synthetic_data",
+        "process_codebox", "extend_dataset", "predict_with_model"
+    }
+
+    if tool_name in PII_SENSITIVE_TOOLS:
+        # Check if sanitize_pii already succeeded in a prior step
+        prior_sanitize_succeeded = False
+        for ws in state.get("workflow_steps", []):
+            if ws.get("tool_name") == "sanitize_pii" and ws.get("status") == "completed":
+                prior_sanitize_succeeded = True
+                break
+
+        if not prior_sanitize_succeeded:
+            # Use Genuity's fast heuristic to check dataset column names
+            pii_detected_columns = []
+            dataset_url_for_pii = None
+
+            try:
+                from genuity.compliance import get_pii_columns_heuristic
+
+                # Find the dataset URL being used by this tool
+                for arg_key in ("dataset_url", "real_dataset_url"):
+                    candidate_url = tool_args.get(arg_key)
+                    if candidate_url and isinstance(candidate_url, str) and candidate_url.startswith("http"):
+                        dataset_url_for_pii = candidate_url
+                        break
+
+                if dataset_url_for_pii:
+                    # Quick column-name fetch (just headers, not full data)
+                    import io
+                    import pandas as pd
+                    try:
+                        resp = requests.get(dataset_url_for_pii, timeout=30)
+                        resp.raise_for_status()
+                        df_preview = pd.read_csv(io.BytesIO(resp.content), nrows=0)
+                        column_names = list(df_preview.columns)
+                        pii_detected_columns = get_pii_columns_heuristic(column_names)
+                    except Exception as e:
+                        logger.warning(f"PII Guard: Could not fetch dataset headers: {e}")
+
+            except ImportError:
+                logger.warning("PII Guard: genuity.compliance not available, skipping heuristic check")
+
+            if pii_detected_columns:
+                logger.warning(
+                    f"PII Guard: Detected PII columns {pii_detected_columns} before {tool_name}. "
+                    f"Auto-sanitizing dataset."
+                )
+
+                # Auto-call sanitize_pii to clean the dataset
+                try:
+                    from .tools import sanitize_pii as _sanitize_pii_func
+                    sanitize_result = _sanitize_pii_func(
+                        dataset_url=dataset_url_for_pii,
+                        user_id=state.get("user_id", "anonymous"),
+                        user_specification="Auto-sanitize PII before ML operation"
+                    )
+
+                    if isinstance(sanitize_result, dict) and not sanitize_result.get("error"):
+                        # Sanitization succeeded — swap the dataset URL in tool_args
+                        new_datasets = state.get("datasets", {}).copy()
+                        sanitized_ds = sanitize_result.get("datasets", {})
+
+                        for ds_key, ds_val in sanitized_ds.items():
+                            new_url = ds_val.get("url")
+                            if new_url:
+                                # Replace the dataset URL in this tool's args
+                                for arg_key in ("dataset_url", "real_dataset_url"):
+                                    if arg_key in tool_args and tool_args[arg_key] == dataset_url_for_pii:
+                                        tool_args[arg_key] = new_url
+
+                                # Also register the sanitized dataset in state
+                                sanitized_key = f"step_{idx+1}_auto_sanitize_pii"
+                                new_datasets[sanitized_key] = ds_val
+                                datasets[sanitized_key] = ds_val  # Update local ref too
+
+                        # Record the auto-sanitization as a workflow step
+                        auto_sanitize_step = create_workflow_step(
+                            step_id=idx + 1,
+                            tool_name="sanitize_pii",
+                            status="completed",
+                            description=f"Auto-sanitized PII columns {pii_detected_columns} before {tool_name}",
+                            output_summary=sanitize_result.get("summary", f"Removed PII: {pii_detected_columns}")
+                        )
+
+                        logger.info(f"PII Guard: Auto-sanitization succeeded. Removed: {pii_detected_columns}")
+
+                        # Merge the auto-sanitization into state
+                        state_updates = {
+                            "datasets": new_datasets,
+                            "workflow_steps": state.get("workflow_steps", []) + [auto_sanitize_step],
+                            "scratchpad": [f"PII Guard: Auto-removed {pii_detected_columns} before {tool_name}"]
+                        }
+                        # Apply updates to local state references
+                        for k, v in state_updates.items():
+                            if k == "scratchpad":
+                                continue  # scratchpad handled at return
+                    else:
+                        error_detail = sanitize_result.get("error", "Unknown error") if isinstance(sanitize_result, dict) else str(sanitize_result)
+                        logger.error(f"PII Guard: Auto-sanitization failed: {error_detail}")
+                        # Block execution — cannot proceed with PII data
+                        step["status"] = "failed"
+                        step["result"] = f"PII detected ({pii_detected_columns}) but auto-sanitization failed: {error_detail}"
+
+                        return {
+                            "plan": plan,
+                            "current_step_index": idx + 1,
+                            "scratchpad": [
+                                f"PII Guard BLOCKED {tool_name}: PII columns {pii_detected_columns} detected. "
+                                f"Auto-sanitization failed: {error_detail}. "
+                                f"Please run sanitize_pii manually first."
+                            ],
+                            "workflow_steps": state.get("workflow_steps", []) + [
+                                create_workflow_step(
+                                    idx + 1, tool_name, "failed",
+                                    step.get("description", ""),
+                                    f"Blocked: PII detected {pii_detected_columns}, sanitization failed"
+                                )
+                            ]
+                        }
+
+                except Exception as e:
+                    logger.error(f"PII Guard: Exception during auto-sanitization: {e}")
+                    # Non-fatal: log and proceed (better than blocking everything)
 
     # Execute tool
     try:
