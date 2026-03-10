@@ -7,6 +7,7 @@ import pandas as pd
 import numpy as np
 from typing import Dict, Any
 from common.http_utils import request_with_retry
+from common.data_utils import load_dataframe_from_content
 
 logger = logging.getLogger(__name__)
 
@@ -48,8 +49,8 @@ class BalancingService:
             except:
                 pass
 
-            # Use BytesIO to handle encoding properly (pandas detects encoding from bytes better than requests.text)
-            return pd.read_csv(io.BytesIO(response.content))
+            # Use load_dataframe_from_content to elegantly handle format correctly
+            return load_dataframe_from_content(response.content, dataset_url)
             
         except Exception as e:
             logger.error(f"Failed to download/parse dataset: {e}")

@@ -11,6 +11,7 @@ from datetime import datetime
 from typing import Dict, Any, Optional
 
 import genuity
+from common.data_utils import load_dataframe_from_content
 
 logger = logging.getLogger(__name__)
 
@@ -104,7 +105,7 @@ class GeneratorService:
             trace.append(f"Downloading dataset from {meta['dataset_url']}")
             
             response = self._request_with_retry("GET", meta["dataset_url"], timeout=120)
-            df = pd.read_csv(io.BytesIO(response.content))
+            df = load_dataframe_from_content(response.content, meta["dataset_url"])
             
             initial_rows = len(df)
             logger.info(f"Loaded dataset: {initial_rows} rows, {len(df.columns)} columns")
@@ -561,7 +562,7 @@ Output concise professional paragraph."""
             trace.append("Downloading dataset...")
             logger.info(f"[Generate] Downloading dataset for {generator_id}")
             response = self._request_with_retry("GET", dataset_url, timeout=120)
-            df = pd.read_csv(io.BytesIO(response.content))
+            df = load_dataframe_from_content(response.content, dataset_url)
             
             initial_rows = len(df)
             trace.append(f"Loaded {initial_rows} rows, {len(df.columns)} columns")

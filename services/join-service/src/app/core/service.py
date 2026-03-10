@@ -5,6 +5,7 @@ import logging
 import requests
 import pandas as pd
 from typing import Dict, Any, List
+from common.data_utils import load_dataframe_from_content
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +45,7 @@ def _download_dataset(dataset_url: str) -> pd.DataFrame:
     try:
         resp = requests.get(dataset_url, timeout=120)
         resp.raise_for_status()
-        return pd.read_csv(io.StringIO(resp.text))
+        return load_dataframe_from_content(resp.content, dataset_url)
     except Exception as e:
         raise ValueError(f"Failed to download dataset: {e}")
 

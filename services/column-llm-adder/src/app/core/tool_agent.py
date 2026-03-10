@@ -2,9 +2,10 @@
 import os
 import io
 import logging
-import pandas as pd
 import requests
-from typing import Dict, Any, Optional, List
+import pandas as pd
+from typing import Dict, Any, List, Optional
+from common.data_utils import load_dataframe_from_content
 
 logger = logging.getLogger(__name__)
 
@@ -53,8 +54,7 @@ class ColumnLLMToolAgent:
             # Download sample for analysis
             response = requests.get(dataset_url, timeout=60)
             response.raise_for_status()
-            # Use BytesIO for encoding safety
-            df = pd.read_csv(io.BytesIO(response.content), nrows=50)
+            df = load_dataframe_from_content(response.content, dataset_url, nrows=50)
             
             # Try LLM-based decision first
             if self.llm and user_specification:

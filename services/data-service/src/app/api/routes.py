@@ -12,6 +12,7 @@ from google.cloud import storage
 from google.api_core import retry
 import pandas as pd
 import genuity
+from common.data_utils import load_dataframe_from_content
 
 from ..models.schemas import IngestResponse, UploadResponse
 
@@ -20,9 +21,9 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/v1", tags=["data"])
 
 # ===== CONFIGURATION =====
-MAX_FILE_SIZE_MB = 100
+MAX_FILE_SIZE_MB = 20
 MAX_FILE_SIZE_BYTES = MAX_FILE_SIZE_MB * 1024 * 1024
-ALLOWED_EXTENSIONS = {'csv'}
+ALLOWED_EXTENSIONS = {'csv', 'xlsx', 'parquet'}
 GCS_BUCKET = os.getenv("GCS_BUCKET", "vulpix-beta-datasets")
 GCS_RETRY_ATTEMPTS = 3
 GCS_RETRY_DELAY = 1  # seconds
@@ -247,12 +248,11 @@ async def ingest_file(
         # 3. Read content (only after size validation passes)
         content = await read_file_content(file)
         
-        # 4. Parse CSV
+        # 4. Parse Dataset
         try:
-            import io
-            df = pd.read_csv(io.BytesIO(content))
+            df = load_dataframe_from_content(content, file.filename)
         except Exception as e:
-            raise DataServiceError(f"Invalid CSV file: {str(e)}", "INVALID_CSV")
+            raise DataServiceError(f"Invalid dataset file: {str(e)}", "INVALID_DATASET")
         
         # 5. PII detection and removal
         try:
@@ -326,10 +326,10 @@ async def upload_dataset(
                 413
             )
         
-        # 3. Parse CSV to get metadata (BUG FIX #4: use Exception, not bare except)
+        # 3. Parse dataset to get metadata
         try:
-            import io
-            df = pd.read_csv(io.StringIO(data))
+            content_bytes = data.encode('utf-8') if isinstance(data, str) else data
+            df = load_dataframe_from_content(content_bytes, safe_filename)
             row_count = len(df)
             column_count = len(df.columns)
         except Exception as e:

@@ -12,6 +12,13 @@ class DatasetInfo(BaseModel):
     source_tool: Optional[str] = None
     row_count: Optional[int] = None
     column_count: Optional[int] = None
+    columns: Optional[List[str]] = None
+    preview: Optional[List[Dict[str, Any]]] = None
+    summary: Optional[str] = None
+    tags: Optional[List[str]] = None
+    parent_id: Optional[str] = None
+    embedding_id: Optional[str] = None
+    trusted: bool = True
     created_at: str
 
 

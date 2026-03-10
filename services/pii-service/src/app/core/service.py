@@ -6,6 +6,8 @@ import requests
 import pandas as pd
 from typing import Dict, Any, List
 
+from common.data_utils import load_dataframe_from_content
+
 logger = logging.getLogger(__name__)
 
 DATA_SERVICE_URL = os.getenv("DATA_SERVICE_URL", "http://data-service:8009/v1")
@@ -21,7 +23,7 @@ def _download_dataset(dataset_url: str) -> pd.DataFrame:
         logger.info("Downloading dataset from GCS URL")
         resp = requests.get(dataset_url, timeout=120)
         resp.raise_for_status()
-        return pd.read_csv(io.BytesIO(resp.content))
+        return load_dataframe_from_content(resp.content, dataset_url)
     except Exception as e:
         raise ValueError(f"Failed to download dataset: {e}")
 

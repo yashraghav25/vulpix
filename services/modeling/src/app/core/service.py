@@ -13,6 +13,7 @@ from sklearn.metrics import (
     accuracy_score, precision_score, recall_score, f1_score, roc_auc_score,
     mean_squared_error, mean_absolute_error, r2_score
 )
+from common.data_utils import load_dataframe_from_content
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
 from sklearn.linear_model import LogisticRegression, LinearRegression
 import xgboost as xgb
@@ -126,7 +127,7 @@ Output concise professional paragraph."""
         try:
             logger.info("Downloading dataset from GCS URL")
             response = self._request_with_retry("GET", dataset_url, timeout=120)
-            return pd.read_csv(io.BytesIO(response.content))
+            return load_dataframe_from_content(response.content, dataset_url)
         except Exception as e:
             raise ValueError(f"Failed to download dataset: {e}")
 

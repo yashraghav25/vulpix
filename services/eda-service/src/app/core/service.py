@@ -11,6 +11,7 @@ import matplotlib.pyplot as plt
 import seaborn as sns
 from typing import Dict, Any, List, Optional, Tuple
 from scipy import stats
+from common.data_utils import load_dataframe_from_content
 
 from .tool_agent import EDAToolAgent
 
@@ -29,8 +30,8 @@ def _download_dataset(dataset_url: str) -> pd.DataFrame:
         logger.info("Downloading dataset from GCS URL")
         resp = requests.get(dataset_url, timeout=120)
         resp.raise_for_status()
-        # Use BytesIO for robust encoding handling
-        return pd.read_csv(io.BytesIO(resp.content))
+        # Use load_dataframe_from_content for robust parsing of multiple formats
+        return load_dataframe_from_content(resp.content, dataset_url)
     except Exception as e:
         logger.error(f"Download failed: {e}")
         raise ValueError(f"Failed to download dataset: {e}")
@@ -179,72 +180,75 @@ def _generate_markdown_report(
     """Generate a comprehensive Markdown report."""
     
     report = []
-    report.append(f"# Exploratory Data Analysis Report")
-    report.append(f"**Date:** {pd.Timestamp.now().strftime('%Y-%m-%d %H:%M')}")
-    report.append(f"**Dataset:** {len(df)} rows, {len(df.columns)} columns")
-    report.append(f"**Focus:** {', '.join(decision.get('focus_columns', [])) or 'General Overview'}")
-    report.append("---\n")
+    report.append(f"# 📊 Exploratory Data Analysis Report\n")
+    
+    focus_str = ', '.join(decision.get('focus_columns', [])) or 'General Overview'
+    
+    # Overview blockquote
+    report.append(f"> **Dataset Overview**")
+    report.append(f"> - 📏 **Shape:** `{len(df)}` rows × `{len(df.columns)}` columns")
+    report.append(f"> - 🎯 **Focus:** `{focus_str}`")
+    report.append(f"> - 🕒 **Generated:** `{pd.Timestamp.now().strftime('%Y-%m-%d %H:%M')}`\n")
 
     # 1. Summary Stats
     if "summary" in analyses:
         s = analyses["summary"]
-        report.append("## 1. Summary Statistics")
+        report.append("### 📈 1. Summary Statistics")
         desc = pd.DataFrame(s["stats"]).T
         report.append(desc.to_markdown(tablefmt="github", floatfmt=".2f"))
-        report.append("\n")
+        report.append("\n---\n")
 
     # 2. Missingness
     if "missingness" in analyses:
         m = analyses["missingness"]
-        report.append("## 2. Missing Values")
+        report.append("### ❓ 2. Missing Values")
         high = m.get("high_missing_columns", [])
         if high:
-            report.append(f"> [!WARNING]\n> High missingness detected in: {', '.join(high)}")
+            report.append(f"> [!WARNING]\n> **High missingness detected in:** `{', '.join(high)}`\n")
         
         miss_df = pd.DataFrame({
             "Missing Count": m["missing_counts"],
-            "Percentage": m["missing_percent"]
+            "Percentage (%)": m["missing_percent"]
         })
-        # Filter only columns with missing values
         miss_df = miss_df[miss_df["Missing Count"] > 0]
         if not miss_df.empty:
             report.append(miss_df.to_markdown(tablefmt="github", floatfmt=".2f"))
         else:
-            report.append("No missing values found.")
-        report.append("\n")
+            report.append("✅ *No missing values found in the dataset.*")
+        report.append("\n---\n")
 
     # 3. Correlation
     if "correlation" in analyses:
         c = analyses["correlation"]
-        report.append("## 3. Correlation Analysis")
+        report.append("### 🔗 3. Correlation Analysis")
         strong = c.get("strong_correlations", [])
         if strong:
-            report.append("**Strong Correlations (|r| > 0.7):**")
+            report.append("**Strong Correlations (|r| > 0.7):**\n")
             for item in strong:
-                report.append(f"- **{item['col1']}** vs **{item['col2']}**: {item['correlation']}")
+                report.append(f"- `{item['col1']}` ↔️ `{item['col2']}` : **{item['correlation']}**")
         else:
-            report.append("No strong correlations found.")
-        report.append("\n")
+            report.append("ℹ️ *No strong correlations found.*")
+        report.append("\n---\n")
         
     # 4. Outliers
     if "outliers" in analyses:
         o = analyses["outliers"].get("outliers", {})
-        report.append("## 4. Outlier Detection (IQR Method)")
+        report.append("### ⚠️ 4. Outlier Detection (IQR Method)")
         outlier_list = []
         for col, data in o.items():
             if data["count"] > 0:
-                outlier_list.append(f"- **{col}**: {data['count']} outliers ({data['percent']}%)")
+                outlier_list.append(f"- **{col}**: `{data['count']}` outliers (*{data['percent']}%*)")
         
         if outlier_list:
             report.append("\n".join(outlier_list))
         else:
-            report.append("No significant outliers detected.")
-        report.append("\n")
+            report.append("✅ *No significant outliers detected.*")
+        report.append("\n---\n")
 
     # 5. Narrative / Insights
     if "narrative" in analyses:
         n = analyses["narrative"]
-        report.append("## 5. Automated Insights")
+        report.append("### 💡 5. Automated Insights")
         for insight in n.get("insights", []):
             report.append(f"- {insight}")
     

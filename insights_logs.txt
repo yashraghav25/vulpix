@@ -1,0 +1,2 @@
+{"timestamp": "2026-03-08T21:18:01.327292Z", "level": "INFO", "service": "insights-service", "request_id": "2ea1cb79-0fef-4292-8c4a-1e4c281b9197", "message": "Downloading dataset from GCS URL", "logger": "app.core.service", "module": "service", "function": "_download_dataset", "line": 37}
+INFO:     172.18.0.22:41570 - "POST /v1/generate HTTP/1.1" 200 OK

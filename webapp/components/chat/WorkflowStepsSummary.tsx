@@ -5,7 +5,7 @@ import { WorkflowStep } from '@/lib/types';
 import {
     CheckCircle, AlertCircle, ChevronDown, ChevronUp, Clock,
     Terminal, BarChart3, Wrench, TrendingUp, Database, Zap,
-    Shield, Eye, Table2, ArrowRight
+    Shield, Eye, Table2, ArrowRight, Sparkles
 } from 'lucide-react';
 
 interface WorkflowStepsSummaryProps {
@@ -244,12 +244,13 @@ function AnimatedMetric({ value, label, className }: { value: string | number; l
 
     useEffect(() => {
         if (typeof value === 'number') {
-            const duration = 600;
+            const duration = 800;
             const start = performance.now();
             const animate = (now: number) => {
                 const progress = Math.min((now - start) / duration, 1);
-                const eased = 1 - Math.pow(1 - progress, 3);
-                setDisplayed(Math.round(eased * value));
+                // Ease out expo
+                const eased = progress === 1 ? 1 : 1 - Math.pow(2, -10 * progress);
+                setDisplayed(Number((eased * value).toFixed(1)));
                 if (progress < 1) requestAnimationFrame(animate);
             };
             requestAnimationFrame(animate);
@@ -259,12 +260,76 @@ function AnimatedMetric({ value, label, className }: { value: string | number; l
     }, [value]);
 
     return (
-        <div ref={ref} className={`text-center ${className || ''}`}>
-            <p className="text-lg font-bold">{displayed}</p>
-            <p className="text-[9px] uppercase tracking-wider opacity-70">{label}</p>
+        <div ref={ref} className={`flex flex-col items-center justify-center ${className || ''}`}>
+            <p className="text-xl font-black tracking-tight">{displayed}{typeof value === 'number' ? '%' : ''}</p>
+            <p className="text-[9px] uppercase tracking-widest opacity-80 font-bold mt-0.5">{label}</p>
         </div>
     );
 }
+
+// ══════════════════════════════════════════════════════════════════════════════
+// NEW SUB-COMPONENTS: CONFIDENCE BADGE & STANDARD METRICS CARD
+// ══════════════════════════════════════════════════════════════════════════════
+
+function ConfidenceBadge({ score }: { score: number }) {
+    if (score >= 90) {
+        return (
+            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-green-100/80 border border-green-200">
+                <div className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />
+                <span className="text-[10px] font-bold text-green-800 uppercase tracking-widest">High Confidence</span>
+            </div>
+        );
+    } else if (score >= 75) {
+        return (
+            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-amber-100/80 border border-amber-200">
+                 <div className="w-2 h-2 rounded-full bg-amber-500" />
+                 <span className="text-[10px] font-bold text-amber-800 uppercase tracking-widest">Moderate</span>
+            </div>
+        );
+    } else {
+        return (
+            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-red-100/80 border border-red-200">
+                 <div className="w-2 h-2 rounded-full bg-red-500" />
+                 <span className="text-[10px] font-bold text-red-800 uppercase tracking-widest">Low Confidence</span>
+            </div>
+        );
+    }
+}
+
+function StandardMetricsCard({ quality, confidence, coverage }: { quality?: number, confidence?: number, coverage?: number }) {
+    if (quality === undefined && confidence === undefined && coverage === undefined) return null;
+    
+    return (
+        <div className="mt-3 p-3.5 rounded-xl bg-gradient-to-br from-white to-neutral-50/50 border border-neutral-200 shadow-xs space-y-3">
+            <div className="flex items-center justify-between">
+                <p className="text-[10px] font-bold text-neutral-500 uppercase tracking-widest flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-violet-500" />
+                    System Analysis
+                </p>
+                {confidence !== undefined && <ConfidenceBadge score={confidence} />}
+            </div>
+            
+            <div className="grid grid-cols-3 gap-0 divide-x divide-neutral-100/80 border-t border-neutral-100/80 pt-3">
+                {quality !== undefined && (
+                    <div className="px-2 text-center">
+                        <AnimatedMetric value={quality} label="Quality" className="text-violet-600" />
+                    </div>
+                )}
+                {confidence !== undefined && (
+                    <div className="px-2 text-center">
+                        <AnimatedMetric value={confidence} label="Confidence" className="text-blue-600" />
+                    </div>
+                )}
+                {coverage !== undefined && (
+                    <div className="px-2 text-center">
+                        <AnimatedMetric value={coverage} label="Coverage" className="text-emerald-600" />
+                    </div>
+                )}
+            </div>
+        </div>
+    );
+}
+
 
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -476,7 +541,7 @@ function ToolSpecificDetails({ toolName, metrics, theme }: { toolName: string; m
 // ══════════════════════════════════════════════════════════════════════════════
 function GenericMetricsPills({ metrics, theme }: { metrics: Record<string, any>; theme: any }) {
     // Filter out complex data already handled by specific renderers
-    const skip = new Set(['original_counts', 'new_counts', 'preview_rows', 'chart_urls', 'feature_importance', 'columns', 'columns_used', 'missing_before', 'missing_after', 'train_test_split', 'outliers_by_column', 'pii_columns', 'columns_removed', 'reasons']);
+    const skip = new Set(['original_counts', 'new_counts', 'preview_rows', 'chart_urls', 'feature_importance', 'columns', 'columns_used', 'missing_before', 'missing_after', 'train_test_split', 'outliers_by_column', 'pii_columns', 'columns_removed', 'reasons', 'vulpix_quality', 'vulpix_confidence', 'vulpix_coverage']);
     const entries = Object.entries(metrics).filter(([k, v]) =>
         !skip.has(k) && v !== null && v !== undefined && v !== '' && typeof v !== 'object'
     );
@@ -612,7 +677,15 @@ export function WorkflowStepsSummary({ steps }: WorkflowStepsSummaryProps) {
 
                                     {/* ▸ Tool-Specific Rich Details */}
                                     {step.metrics && (
-                                        <ToolSpecificDetails toolName={step.tool_name} metrics={step.metrics} theme={theme} />
+                                        <>
+                                            <ToolSpecificDetails toolName={step.tool_name} metrics={step.metrics} theme={theme} />
+                                            {/* Standard Metrics Card */}
+                                            <StandardMetricsCard 
+                                                quality={step.metrics.vulpix_quality}
+                                                confidence={step.metrics.vulpix_confidence}
+                                                coverage={step.metrics.vulpix_coverage}
+                                            />
+                                        </>
                                     )}
                                 </div>
 

@@ -8,6 +8,7 @@ import requests
 import pandas as pd
 import docker
 import tarfile
+from common.data_utils import load_dataframe_from_content
 
 from src.app.models.schemas import ProcessRequest
 
@@ -39,7 +40,7 @@ class CodeboxService:
             resp = requests.get(request.dataset_url, timeout=60)
             resp.raise_for_status()
             
-            df = pd.read_csv(io.BytesIO(resp.content))
+            df = load_dataframe_from_content(resp.content, request.dataset_url)
             
             # 2. Extract Schema Metadata for LLM
             logger.info(f"Extracting schema metadata from raw dataframe: {df.shape} shape")
@@ -181,7 +182,7 @@ First 20 rows:
                     logger.info("Parsing extracted bytecode into Pandas DataFrame")
                     with tarfile.open(fileobj=out_tar_stream, mode='r') as tar:
                         f = tar.extractfile("output.csv")
-                        df_out = pd.read_csv(f)
+                        df_out = load_dataframe_from_content(f.read(), "output.csv")
                 except docker.errors.NotFound:
                     return {"error": "Script executed successfully but did not produce /tmp/output.csv"}
                 except Exception as map_err:

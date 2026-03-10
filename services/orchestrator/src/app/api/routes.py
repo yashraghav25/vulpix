@@ -21,6 +21,7 @@ from ..core.database import engine
 from ...agent.graph import create_agent_graph
 from ...agent.state import summarize_datasets_for_llm, summarize_artifacts_for_llm, get_dataset_preview, summarize_scratchpad
 from ...agent.consultancy import run_consultancy_layer
+from common.data_utils import load_dataframe_from_content
 
 logger = logging.getLogger(__name__)
 
@@ -203,20 +204,73 @@ async def chat_endpoint(
         if request.dataset_url:
             # Generate ID if frontend didn't provide one
             dataset_id = request.dataset_id or f"input_{str(uuid.uuid4())[:8]}"
-            datasets["input"] = {
+            ds_name = request.dataset_name or "Uploaded Dataset"
+            ds_info = {
                 "id": dataset_id,
                 "url": request.dataset_url,
-                "name": request.dataset_name or "Uploaded Dataset",
+                "name": ds_name,
                 "description": "Original dataset uploaded by user",
                 "source_tool": "upload",
                 "row_count": None,
                 "column_count": None,
                 "created_at": datetime.utcnow().isoformat()
             }
+            # Enrich metadata
+            try:
+                import pandas as pd
+                import io
+                from ...agent.state import enrich_dataset_metadata, compute_dataset_embedding
+                resp = requests.get(request.dataset_url, timeout=30)
+                resp.raise_for_status()
+                # Parse universally
+                try:
+                    df = load_dataframe_from_content(resp.content, request.dataset_url)
+                except Exception as e:
+                    logger.error(f"Failed to load dataset content: {e}")
+                    raise HTTPException(status_code=400, detail="Invalid dataset format")
+                
+                ds_info["row_count"] = len(df)
+                ds_info["column_count"] = len(df.columns)
+                
+                meta = enrich_dataset_metadata(df, ds_name)
+                ds_info.update(meta)
+                
+                embedding = compute_dataset_embedding(meta, ds_name)
+                if embedding:
+                    # In a real vector DB, we'd store the embedding and save the ID.
+                    # For now, we store the vector directly in state or memory.
+                    ds_info["embedding"] = embedding
+            except Exception as e:
+                logger.warning(f"Metadata enrichment failed for upload: {e}")
+                
+            datasets["input"] = ds_info
 
         # === SMART ROUTING ===
         intent = detect_intent(request.input, bool(datasets), chat_history)
         logger.info(f"Detected intent: {intent}")
+
+        if intent == "tool_execution" and not datasets:
+            msg = "I don't see any dataset in this thread. Please upload a dataset or reference one by name before running tools."
+            try:
+                conv_manager.save_conversation(
+                    thread_id=thread_id,
+                    user_id=request.user_id,
+                    user_message=request.input,
+                    assistant_response=msg,
+                    state_snapshot={"datasets": datasets, "artifacts": artifacts},
+                    is_chat_only=True
+                )
+            except Exception as e:
+                logger.warning(f"Failed to save conversation: {e}")
+
+            return AgentResponse(
+                response=msg,
+                thread_id=thread_id,
+                datasets=_convert_datasets(datasets),
+                artifacts=_convert_artifacts(artifacts),
+                workflow_steps=_convert_workflow_steps(workflow_steps),
+                plan=None
+            )
 
         if intent == "chat_only":
             # Direct LLM response without tool execution
@@ -418,16 +472,49 @@ async def chat_stream_endpoint(
             # Handle new dataset
             if request.dataset_url:
                 dataset_id = request.dataset_id or f"input_{str(uuid.uuid4())[:8]}"
-                datasets["input"] = {
+                ds_name = request.dataset_name or "Uploaded Dataset"
+                ds_info = {
                     "id": dataset_id,
                     "url": request.dataset_url,
-                    "name": request.dataset_name or "Uploaded Dataset",
+                    "name": ds_name,
                     "description": "Original dataset uploaded by user",
                     "source_tool": "upload",
                     "row_count": None,
                     "column_count": None,
                     "created_at": datetime.utcnow().isoformat()
                 }
+                
+                yield f"data: {json.dumps({'type': 'status', 'message': 'Extracting dataset metadata...'})}\n\n"
+                await asyncio.sleep(0.01)
+                
+                # Enrich metadata
+                try:
+                    import pandas as pd
+                    import io
+                    import requests
+                    from ...agent.state import enrich_dataset_metadata, compute_dataset_embedding
+                    resp = requests.get(request.dataset_url, timeout=30)
+                    resp.raise_for_status()
+                    try:
+                        df = load_dataframe_from_content(resp.content, request.dataset_url)
+                    except Exception as e:
+                        logger.error(f"Failed to load dataset content in stream: {e}")
+                        yield f"data: {json.dumps({'type': 'error', 'message': 'Invalid dataset format'})}\n\n"
+                        return
+                        
+                    ds_info["row_count"] = len(df)
+                    ds_info["column_count"] = len(df.columns)
+                    
+                    meta = enrich_dataset_metadata(df, ds_name)
+                    ds_info.update(meta)
+                    
+                    embedding = compute_dataset_embedding(meta, ds_name)
+                    if embedding:
+                        ds_info["embedding"] = embedding
+                except Exception as e:
+                    logger.warning(f"Metadata enrichment failed for stream upload: {e}")
+
+                datasets["input"] = ds_info
                 yield f"data: {json.dumps({'type': 'status', 'message': 'Dataset received'})}\n\n"
 
             # Emit active dataset indicator (#16)
@@ -440,6 +527,24 @@ async def chat_stream_endpoint(
             await asyncio.sleep(0.01)
             
             intent = detect_intent(request.input, bool(datasets), chat_history)
+            
+            if intent == "tool_execution" and not datasets:
+                msg = "I don't see any dataset in this thread. Please upload a dataset or reference one by name before running tools."
+                yield f"data: {json.dumps({'type': 'status', 'message': 'Dataset required'})}\n\n"
+                yield f"data: {json.dumps({'type': 'response', 'content': msg, 'thread_id': thread_id})}\n\n"
+                
+                try:
+                    conv_manager.save_conversation(
+                        thread_id=thread_id,
+                        user_id=request.user_id,
+                        user_message=request.input,
+                        assistant_response=msg,
+                        state_snapshot={"datasets": datasets, "artifacts": artifacts},
+                        is_chat_only=True
+                    )
+                except Exception as e:
+                    logger.warning(f"Failed to save conversation: {e}")
+                return
             
             if intent == "chat_only":
                 yield f"data: {json.dumps({'type': 'status', 'message': 'Generating response...'})}\n\n"
@@ -570,10 +675,21 @@ async def chat_stream_endpoint(
             final_artifacts = current_state.get("artifacts", {})
             
             # Convert to JSON-serializable format
-            datasets_json = {k: dict(v) for k, v in final_datasets.items()}
-            artifacts_json = {k: dict(v) for k, v in final_artifacts.items()}
+            datasets_json = {k: v for k, v in final_datasets.items()}
+            artifacts_json = {k: v for k, v in final_artifacts.items()}
+            workflow_steps_json = current_state.get("workflow_steps", [])
             
-            yield f"data: {json.dumps({'type': 'response', 'content': current_state.get('response', ''), 'thread_id': thread_id, 'datasets': datasets_json, 'artifacts': artifacts_json, 'consultant_advice': current_state.get('consultant_advice', '')})}\n\n"
+            response_data = {
+                'type': 'response', 
+                'content': current_state.get('response', ''), 
+                'thread_id': thread_id, 
+                'datasets': datasets_json, 
+                'artifacts': artifacts_json, 
+                'workflow_steps': workflow_steps_json,
+                'consultant_advice': current_state.get('consultant_advice', '')
+            }
+            
+            yield f"data: {json.dumps(response_data)}\n\n"
             
         except Exception as e:
             logger.error(f"SSE stream error: {e}")

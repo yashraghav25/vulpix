@@ -5,7 +5,8 @@ import logging
 import pandas as pd
 import numpy as np
 import requests
-from typing import Dict, Any, Optional
+from typing import Dict, Any, List, Optional
+from common.data_utils import load_dataframe_from_content
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +54,7 @@ class OutlierDetectorToolAgent:
             # Download sample for analysis
             response = requests.get(dataset_url, timeout=60)
             response.raise_for_status()
-            df = pd.read_csv(io.StringIO(response.text), nrows=500)
+            df = load_dataframe_from_content(response.content, dataset_url, nrows=500)
             
             # Try LLM-based decision first
             if self.llm and user_specification:

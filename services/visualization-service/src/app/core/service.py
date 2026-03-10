@@ -8,6 +8,7 @@ import requests
 import pandas as pd
 import numpy as np
 from typing import Dict, Any, List, Optional
+from common.data_utils import load_dataframe_from_content
 
 import matplotlib
 matplotlib.use('Agg')  # Non-interactive backend
@@ -76,7 +77,7 @@ class VisualizationService:
         try:
             logger.info("Downloading dataset from GCS URL")
             response = self._request_with_retry("GET", dataset_url, timeout=120)
-            return pd.read_csv(io.BytesIO(response.content))
+            return load_dataframe_from_content(response.content, dataset_url)
         except Exception as e:
             raise ValueError(f"Failed to download dataset: {e}")
 

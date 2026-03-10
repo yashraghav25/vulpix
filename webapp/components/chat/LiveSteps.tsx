@@ -31,6 +31,7 @@ interface LiveStepsProps {
         artifacts?: Record<string, any>;
         workflowSteps?: WorkflowStep[];
         consultantAdvice?: string;
+        datasetCandidates?: any[]; // For dataset disambiguation
     }) => void;
     onError?: (error: string) => void;
 }
@@ -183,6 +184,15 @@ export function LiveSteps({ isActive, requestPayload, abortSignal, onComplete, o
                                 setConsultantAdvice(data.content || '');
                                 setStatus('Data Consultant analysis complete');
                                 break;
+
+                            case 'dataset_suggestion':
+                                setIsConnected(false);
+                                onComplete({
+                                    content: data.message || "I found multiple datasets that might match your request. Please select which one you'd like to use.",
+                                    thread_id: requestPayload.threadId,
+                                    datasetCandidates: data.candidates // Pass candidates to parent
+                                });
+                                return;
 
                             case 'response': {
                                 const finalSteps: WorkflowStep[] = localPlan.map(s => ({

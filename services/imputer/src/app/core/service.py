@@ -6,6 +6,7 @@ import requests
 import pandas as pd
 from typing import Dict, Any
 
+from common.data_utils import load_dataframe_from_content
 import genuity
 
 logger = logging.getLogger(__name__)
@@ -83,7 +84,7 @@ Output a single professional sentence."""
             trace.append(f"Downloading dataset from {dataset_url}")
             logger.info("Downloading dataset for imputation")
             response = self._request_with_retry("GET", dataset_url, timeout=120)
-            df = pd.read_csv(io.BytesIO(response.content))
+            df = load_dataframe_from_content(response.content, dataset_url)
             
             initial_rows = len(df)
             logger.info(f"Loaded dataset: {initial_rows} rows, {len(df.columns)} columns")

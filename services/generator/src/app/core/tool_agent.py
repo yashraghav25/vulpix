@@ -2,9 +2,10 @@
 import os
 import io
 import logging
-import pandas as pd
 import requests
-from typing import Dict, Any, Optional
+import pandas as pd
+from typing import Dict, Any, List, Optional
+from common.data_utils import load_dataframe_from_content
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +56,7 @@ class GeneratorToolAgent:
             # Download sample for analysis
             response = requests.get(dataset_url, timeout=60)
             response.raise_for_status()
-            df = pd.read_csv(io.StringIO(response.text), nrows=1000)
+            df = load_dataframe_from_content(response.content, dataset_url, nrows=1000)
             
             # Try LLM-based decision first
             if self.llm and user_specification:

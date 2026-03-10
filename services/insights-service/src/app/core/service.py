@@ -5,6 +5,7 @@ import logging
 import requests
 import pandas as pd
 from typing import Dict, Any
+from common.data_utils import load_dataframe_from_content
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +38,7 @@ def _download_dataset(dataset_url: str) -> pd.DataFrame:
         logger.info("Downloading dataset from GCS URL")
         resp = requests.get(dataset_url, timeout=120)
         resp.raise_for_status()
-        return pd.read_csv(io.BytesIO(resp.content))
+        return load_dataframe_from_content(resp.content, dataset_url)
     except Exception as e:
         raise ValueError(f"Failed to download dataset: {e}")
 
@@ -77,10 +78,14 @@ Provide a detailed narrative highlighting trends, anomalies, key findings, and a
 Be specific — mention actual column names and values.
 
 IMPORTANT FORMATTING RULES:
-1. Output MUST be formatted in clean, professional Markdown suitable for rendering in a UI.
-2. DO NOT use any emojis whatsoever.
-3. Use professional "business colors" (e.g., shades of blue, gray, dark green) if you use any color highlights or badges in HTML tags.
-4. Structure the report with clear headings (H2, H3), bullet points, and bold text for emphasis.
+1. Output MUST be formatted in highly polished, professional Markdown suitable for a modern UI.
+2. Start the report with an H1 header containing an appropriate emoji (e.g. `# 📊 Business Insights Report`).
+3. Use a markdown blockquote for an executive summary at the very beginning.
+4. Structure the report with clear H3 headings with emojis (e.g. `### 📈 Key Trends`, `### ⚠️ Anomalies Detect`, `### 💡 Recommendations`).
+5. Use markdown tables if you are comparing more than 2 numbers or categories.
+6. Use GitHub-style alerts for critical warnings or success notes (e.g., `> [!NOTE]`, `> [!WARNING]`, `> [!TIP]`).
+7. Bold important metrics and column names (e.g., "**Revenue** increased by **15%**").
+8. Ensure there is liberal spacing (`\n\n`) between sections and lists.
 """
 
         # 3. Generate

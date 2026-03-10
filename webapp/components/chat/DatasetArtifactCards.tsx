@@ -1,13 +1,14 @@
 'use client';
 
 import { Dataset, Artifact } from '@/lib/types';
-import { FileText, Download, ExternalLink } from 'lucide-react';
+import { FileText, Download, ExternalLink, CornerDownLeft } from 'lucide-react';
 
 interface DatasetCardProps {
   dataset: Dataset;
+  onInject?: (data: string | Dataset) => void;
 }
 
-export function DatasetCard({ dataset }: DatasetCardProps) {
+export function DatasetCard({ dataset, onInject }: DatasetCardProps) {
   return (
     <div className="flex items-center gap-3 p-3 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors">
       <div className="shrink-0 w-10 h-10 bg-blue-500 rounded-lg flex items-center justify-center">
@@ -22,6 +23,18 @@ export function DatasetCard({ dataset }: DatasetCardProps) {
           <p className="text-xs text-blue-600 mt-0.5">{dataset.rows.toLocaleString()} rows</p>
         )}
       </div>
+      {onInject && dataset.url && dataset.status !== 'uploading' && dataset.status !== 'error' && (
+        <button
+          onClick={(e) => {
+            e.preventDefault();
+            onInject(dataset);
+          }}
+          className="shrink-0 p-2 hover:bg-blue-200 rounded-lg transition-colors"
+          title="Use in input"
+        >
+          <CornerDownLeft size={16} className="text-blue-700" />
+        </button>
+      )}
       <a
         href={dataset.url}
         target="_blank"

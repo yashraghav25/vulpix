@@ -1,12 +1,12 @@
 'use client';
 
-import { Message } from '@/lib/types';
+import { Message, Dataset } from '@/lib/types';
 import Image from 'next/image';
 import { DatasetCard, ArtifactCard } from './DatasetArtifactCards';
 import { WorkflowStepsSummary } from './WorkflowStepsSummary';
 import { MarkdownArtifactViewer } from './MarkdownArtifactViewer';
 import { ImageArtifactViewer } from './ImageArtifactViewer';
-import { ExternalLink, Paperclip, Sparkles, ChevronDown, ChevronUp } from 'lucide-react';
+import { ExternalLink, Paperclip, Sparkles, ChevronDown, ChevronUp, Copy, Check, Pencil } from 'lucide-react';
 import { useState, useEffect, useRef } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -14,6 +14,61 @@ import remarkGfm from 'remark-gfm';
 interface MessageBubbleProps {
   message: Message;
   isLoading?: boolean;
+  onDatasetSelect?: (datasetName: string) => void;
+  onInjectInput?: (data: string | Dataset) => void;
+  onEditPrompt?: (content: string) => void;
+}
+
+// ── Dataset Disambiguation Modal ─────────────────────────
+function DatasetSelectorModal({ candidates, onSelect }: { candidates: any[], onSelect: (name: string) => void }) {
+  if (!candidates || candidates.length === 0) return null;
+
+  return (
+    <div className="mt-4 border border-violet-200 bg-violet-50/50 rounded-xl overflow-hidden shadow-xs">
+      <div className="p-4 border-b border-violet-100 bg-white/50 flex items-start gap-3">
+        <div className="w-8 h-8 rounded-full bg-violet-100 flex items-center justify-center shrink-0">
+          <Sparkles className="w-4 h-4 text-violet-600" />
+        </div>
+        <div>
+          <h4 className="text-sm font-semibold text-violet-900">Multiple Datasets Found</h4>
+          <p className="text-xs text-violet-700 mt-0.5">I found a few datasets that match your request. Which one should I use?</p>
+        </div>
+      </div>
+
+      <div className="p-3 divide-y divide-violet-100/50">
+        {candidates.map((cand, i) => (
+          <div key={cand.id || i} className="py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-4 group">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-medium text-neutral-800 truncate">{cand.name || cand.id}</span>
+              </div>
+              {cand.summary && (
+                <p className="text-xs text-neutral-500 line-clamp-1 mt-1">{cand.summary}</p>
+              )}
+              {cand.columns && cand.columns.length > 0 && (
+                <div className="flex flex-wrap gap-1 mt-1.5">
+                  {cand.columns.slice(0, 4).map((col: string) => (
+                    <span key={col} className="text-[10px] bg-white border border-neutral-200 text-neutral-600 px-1.5 py-0.5 rounded">
+                      {col}
+                    </span>
+                  ))}
+                  {cand.columns.length > 4 && (
+                    <span className="text-[10px] text-neutral-400 px-1 py-0.5">+{cand.columns.length - 4} more</span>
+                  )}
+                </div>
+              )}
+            </div>
+            <button
+              onClick={() => onSelect(cand.name || cand.id)}
+              className="shrink-0 px-3 py-1.5 bg-white border border-violet-200 text-violet-700 text-xs font-medium rounded-lg shadow-xs hover:bg-violet-50 hover:border-violet-300 transition-colors"
+            >
+              Use this
+            </button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 // ── Data Consultant Advice Card ─────────────────────────
@@ -57,9 +112,10 @@ function ConsultantAdviceCard({ advice }: { advice: string }) {
   );
 }
 
-export function MessageBubble({ message, isLoading = false }: MessageBubbleProps) {
+export function MessageBubble({ message, isLoading = false, onDatasetSelect, onInjectInput, onEditPrompt }: MessageBubbleProps) {
   const isUser = message.role === 'user';
   const isAssistant = message.role === 'assistant';
+  const [isCopied, setIsCopied] = useState(false);
 
   return (
     <div className={`flex gap-4 ${isUser ? 'justify-end' : 'justify-start w-full'} mb-8`}>
@@ -78,7 +134,7 @@ export function MessageBubble({ message, isLoading = false }: MessageBubbleProps
 
       {/* Message Container */}
       <div
-        className={`flex flex-col gap-2 ${isUser ? 'items-end max-w-[70%]' : 'items-start w-full max-w-none'
+        className={`flex flex-col gap-2 group ${isUser ? 'items-end max-w-[70%]' : 'items-start w-full max-w-none'
           }`}
       >
         {/* Dataset preview above user message (GPT-like UI) */}
@@ -144,14 +200,50 @@ export function MessageBubble({ message, isLoading = false }: MessageBubbleProps
                 <ConsultantAdviceCard advice={message.consultantAdvice} />
               )}
 
+              {/* Dataset Disambiguation Modal */}
+              {isAssistant && message.datasetCandidates && message.datasetCandidates.length > 0 && (
+                <DatasetSelectorModal
+                  candidates={message.datasetCandidates}
+                  onSelect={(name) => {
+                    if (onDatasetSelect) onDatasetSelect(name);
+                  }}
+                />
+              )}
+
               {/* Workflow Steps Summary (persisted after streaming) */}
               {isAssistant && message.workflowSteps && message.workflowSteps.length > 0 && (
                 <WorkflowStepsSummary steps={message.workflowSteps} />
               )}
               {/* Content Rendering */}
               {isUser ? (
-                <div className="text-sm font-body whitespace-pre-wrap wrap-break-word">
-                  {message.content}
+                <div className="flex flex-col gap-1 items-end">
+                  <div className="text-sm font-body whitespace-pre-wrap wrap-break-word">
+                    {message.content}
+                  </div>
+                  
+                  {/* Actions Row (Hover to show) */}
+                  <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity mt-1">
+                    <button
+                      onClick={() => {
+                        navigator.clipboard.writeText(message.content);
+                        setIsCopied(true);
+                        setTimeout(() => setIsCopied(false), 2000);
+                      }}
+                      className="p-1 px-[5px] text-neutral-400 hover:text-neutral-700 hover:bg-neutral-200 rounded transition-colors flex items-center gap-1"
+                      title="Copy Prompt"
+                    >
+                      {isCopied ? <Check size={14} className="text-green-600" /> : <Copy size={14} />}
+                    </button>
+                    {onEditPrompt && (
+                      <button
+                        onClick={() => onEditPrompt(message.content)}
+                        className="p-1 px-[5px] text-neutral-400 hover:text-neutral-700 hover:bg-neutral-200 rounded transition-colors flex items-center gap-1"
+                        title="Edit Prompt"
+                      >
+                        <Pencil size={14} />
+                      </button>
+                    )}
+                  </div>
                 </div>
               ) : message.workflowSteps && message.workflowSteps.length > 0 ? (
                 <div className="rounded-xl border border-neutral-200 bg-white overflow-hidden shadow-sm">
@@ -212,7 +304,7 @@ export function MessageBubble({ message, isLoading = false }: MessageBubbleProps
                   <h4 className="text-xs font-semibold text-neutral-500 uppercase tracking-wider">Datasets</h4>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     {message.datasets.map((dataset) => (
-                      <DatasetCard key={dataset.id} dataset={dataset} />
+                      <DatasetCard key={dataset.id} dataset={dataset} onInject={onInjectInput} />
                     ))}
                   </div>
                 </div>

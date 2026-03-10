@@ -3,7 +3,7 @@ import os
 import re
 import logging
 import requests
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 from datetime import datetime
 
 from langchain_openai import ChatOpenAI
@@ -23,6 +23,7 @@ from .state import (
 )
 from .tools import TOOL_REGISTRY
 from .workflow_retriever import workflow_retriever
+from common.data_utils import load_dataframe_from_content
 
 logger = logging.getLogger(__name__)
 
@@ -218,80 +219,155 @@ def tool_executor_node(state: AgentState) -> Dict[str, Any]:
     logger.info(f"Executor: Step {idx+1}/{len(plan)} - {tool_name}")
 
     # =========================================================================
-    # SMART DATASET CHAINING
+    # SMART DATASET RESOLUTION CASCADE
     # Logic: 
-    # 1. Try to resolve explicit reference (e.g., "input", "step_2_impute")
-    # 2. If reference is unresolved, find most recent dataset from PREVIOUS steps
-    # 3. Ultimate fallback: use "input" dataset
+    # 1. Explicit ID/URL Match
+    # 2. Filename Fuzzy Match
+    # 3. Tag Match
+    # 4. Semantic Embedding Similarity
+    # 5. Chain Resolution (Fallback to latest from previous steps)
     # =========================================================================
     datasets = state.get("datasets", {})
+    user_prompt = state.get("input", "")
     
-    def get_latest_dataset_url(before_step_idx: int) -> str:
-        """Get the URL of the most recent dataset created BEFORE the given step index."""
-        # Check steps in reverse order (most recent first)
-        for check_idx in range(before_step_idx - 1, -1, -1):
-            key = f"step_{check_idx + 1}_"
-            # Find any dataset key starting with this step prefix
-            matching_keys = [k for k in datasets.keys() if k.startswith(key)]
-            if matching_keys:
-                try:
-                    url = datasets[matching_keys[0]]["url"]
-                    if "localhost:4443" in url:
-                        url = url.replace("localhost:4443", "gcs:4443")
-                    return url
-                except (KeyError, TypeError):
-                    continue
+    def cosine_similarity(v1, v2):
+        import numpy as np
+        if v1 is None or v2 is None: return 0.0
+        v1, v2 = np.array(v1), np.array(v2)
+        norm = np.linalg.norm(v1) * np.linalg.norm(v2)
+        return float(np.dot(v1, v2) / norm) if norm > 0 else 0.0
+
+    def select_dataset_by_prompt(prompt_text: str, available_datasets: Dict[str, Any], workflow_steps: List[Dict[str, Any]] = None) -> Optional[str]:
+        if not available_datasets: return None
+        ds_list = list(available_datasets.values())
         
-        # No previous step created a dataset, use input
-        if "input" in datasets:
-            try:
-                url = datasets["input"]["url"]
-                if "localhost:4443" in url:
-                    url = url.replace("localhost:4443", "gcs:4443")
-                return url
-            except (KeyError, TypeError):
-                pass
-        
+        # 1. Explicit ID match
+        for d in ds_list:
+            if d.get("id") and d["id"] in prompt_text:
+                logger.info(f"Dataset Resolution: Explicit ID match found -> {d['name']}")
+                return d["url"]
+                
+        # 2. Filename Fuzzy Match
+        import difflib
+        names = {d["name"]: d for d in ds_list if d.get("name")}
+        matches = difflib.get_close_matches(prompt_text, list(names.keys()), n=1, cutoff=0.7)
+        if matches:
+            ds = names[matches[0]]
+            logger.info(f"Dataset Resolution: Fuzzy name match found '{matches[0]}' -> {ds['name']}")
+            return ds["url"]
+            
+        # 3. LLM Evaluator Match
+        # If simple text heuristics fail, use the LLM to understand context and pick the right dataset ID
+        try:
+            from langchain_core.prompts import PromptTemplate
+            
+            # Prepare dataset list for LLM context
+            dataset_context = []
+            for d in ds_list:
+                dataset_context.append({
+                    "id": d.get("id"),
+                    "name": d.get("name"),
+                    "description": d.get("description", ""),
+                    "summary": d.get("summary", ""),
+                    "tags": d.get("tags", [])
+                })
+                
+            # Prepare workflow lineage context
+            lineage_context = []
+            if workflow_steps:
+                for s in workflow_steps:
+                    lineage_context.append(f"Step {s.get('step_id')}: {s.get('tool_name')} - Produced: {s.get('output_summary', 'No summary')}")
+                    
+            lineage_str = "\n".join(lineage_context) if lineage_context else "No prior steps."
+                
+            prompt = PromptTemplate.from_template(
+                "You are an AI data router. Your job is to select the BEST dataset for the user's request.\n"
+                "USER REQUEST: {user_prompt}\n\n"
+                "WORKFLOW LINEAGE (How we got here):\n{lineage}\n\n"
+                "AVAILABLE DATASETS in Memory:\n{datasets}\n\n"
+                "Review the lineage to understand what each dataset represents. "
+                "Determine which dataset the user is referring to. "
+                "Output ONLY the exact 'id' of the chosen dataset, or 'NONE' if no dataset matches."
+            )
+            
+            import json
+            chain = prompt | get_llm()
+            llm_result = chain.invoke({
+                "user_prompt": prompt_text,
+                "lineage": lineage_str,
+                "datasets": json.dumps(dataset_context, indent=2)
+            })
+            
+            chosen_id = llm_result.content.strip()
+            
+            if chosen_id != "NONE":
+                for d in ds_list:
+                    if d.get("id") == chosen_id:
+                        logger.info(f"Dataset Resolution: LLM Evaluator chose '{chosen_id}' -> {d['name']}")
+                        return d["url"]
+        except Exception as e:
+            logger.warning(f"Dataset Resolution: LLM Evaluator failed: {e}")
+
+
+
+        # Ultimate Fallback
+        if len(ds_list) == 1:
+            logger.info(f"Dataset Resolution: Only one dataset available, auto-selecting -> {ds_list[0].get('name')}")
+            return ds_list[0]["url"]
+
+        if "input" in available_datasets:
+            logger.info("Dataset Resolution: Ultimate fallback to 'input'")
+            return available_datasets["input"]["url"]
+            
         return None
-    
+
     for k, v in tool_args.items():
         if not isinstance(v, str):
             continue
             
-        # Skip if already a valid URL
+        # Fix localhost references directly if it's already a URL
         if v.startswith("http://") or v.startswith("https://"):
-            # Just fix localhost for docker
             if "localhost:4443" in v:
                 tool_args[k] = v.replace("localhost:4443", "gcs:4443")
             continue
-        
-        # Case 1: Explicit reference exists in datasets dict
-        if v in datasets:
-            try:
-                url = datasets[v]["url"]
-                if "localhost:4443" in url:
-                    url = url.replace("localhost:4443", "gcs:4443")
-                tool_args[k] = url
-                logger.debug(f"Resolved '{v}' -> {url[:60]}...")
-                continue
-            except (KeyError, TypeError):
-                pass
-        
-        # Case 2: Reference looks like a step output or "input" 
-        # OR it contains clues like "dataset" or "uploaded"
-        if (v.startswith("step_") or v == "input" or 
-            "dataset" in v.lower() or "uploaded" in v.lower() or 
-            "input" in v.lower()):
             
-            logger.warning(f"Dataset reference '{v}' not found directly. Searching chain...")
+        # If the argument is a dataset reference (e.g. from LLM hallucination like 'input' or 'my_data')
+        if k in ["dataset_url", "real_dataset_url", "table1_url", "table2_url"] or "dataset" in k.lower():
+            resolved_url = None
             
-            # Find the most recent dataset from previous steps
-            fallback_url = get_latest_dataset_url(idx)
-            if fallback_url:
-                tool_args[k] = fallback_url
-                logger.info(f"Chain resolution: Using latest available dataset for step {idx + 1}")
+            # Rule 1: A -> B -> C Chaining (Prioritize output of previous steps)
+            # If the LLM passes "input" or a generic dataset word, BUT we're in > step 0,
+            # we forcefully rewrite it to the previous step's output to maintain chaining.
+            if idx > 0 and (v == "input" or str(v).startswith("step_") or "dataset" in str(v).lower() or "data" in str(v).lower()):
+                for check_idx in range(idx - 1, -1, -1):
+                    key_prefix = f"step_{check_idx + 1}_"
+                    matching_keys = [dk for dk in datasets.keys() if dk.startswith(key_prefix)]
+                    if matching_keys:
+                        try:
+                            ds = datasets[matching_keys[0]]
+                            resolved_url = ds["url"]
+                            logger.info(f"Dataset Resolution: Forced Chain A->B->C for arg '{v}' -> {ds.get('name')}")
+                            break
+                        except (KeyError, TypeError):
+                            continue
+                            
+            # Rule 2: Exact Key Match in state (if LLM passed explicit dataset key AND it exists)
+            if not resolved_url and v in datasets and isinstance(datasets[v], dict) and "url" in datasets[v]:
+                resolved_url = datasets[v]["url"]
+                logger.info(f"Dataset Resolution: Exact state match '{v}' -> {datasets[v].get('name', 'Unknown')}")
+                
+            # Rule 3: Smart Cascade Fallback
+            if not resolved_url:
+                workflow_steps = state.get("workflow_steps", [])
+                resolved_url = select_dataset_by_prompt(user_prompt if v in ["input", "dataset", "data"] else v, datasets, workflow_steps)
+                
+            if resolved_url:
+                if "localhost:4443" in resolved_url:
+                    resolved_url = resolved_url.replace("localhost:4443", "gcs:4443")
+                tool_args[k] = resolved_url
+                logger.info(f"Resolved dataset arg '{k}' -> {resolved_url[:60]}...")
             else:
-                logger.error(f"No dataset available for step {idx + 1}. Cannot resolve '{v}'.")
+                logger.error(f"Failed to resolve dataset for `{k}`='{v}'.")
 
     # Ensure user_id
     if "user_id" not in tool_args:
@@ -363,7 +439,8 @@ def tool_executor_node(state: AgentState) -> Dict[str, Any]:
                     try:
                         resp = requests.get(dataset_url_for_pii, timeout=30)
                         resp.raise_for_status()
-                        df_preview = pd.read_csv(io.BytesIO(resp.content), nrows=0)
+                        df_preview = load_dataframe_from_content(resp.content, dataset_url_for_pii)
+                        # We only need columns for heuristic, so slicing afterwards is fine for now
                         column_names = list(df_preview.columns)
                         pii_detected_columns = get_pii_columns_heuristic(column_names)
                     except Exception as e:
@@ -472,15 +549,67 @@ def tool_executor_node(state: AgentState) -> Dict[str, Any]:
             new_datasets = state.get("datasets", {}).copy()
             new_artifacts = state.get("artifacts", {}).copy()
             
-            # Merge Datasets
+            # Merge Datasets (with metadata enrichment)
             if result.get("datasets"):
+                import pandas as pd
+                import io
+                import requests
+                from .state import enrich_dataset_metadata, compute_dataset_embedding
+
                 for k, v in result["datasets"].items():
                     # Ensure step info is preserved if not present
                     if "step_" not in k:
                         real_key = f"step_{idx+1}_{tool_name}_{k}"
                     else:
                         real_key = k
-                    new_datasets[real_key] = v
+
+                    ds_info = v.copy()
+                    
+                    # Try to fetch and enrich the newly generated dataset
+                    if ds_info.get("url"):
+                        try:
+                            # Replace gcs/localhost references for internal cluster fetching
+                            fetch_url = ds_info["url"]
+                            if "gcs:4443" in fetch_url:
+                                fetch_url = fetch_url.replace("gcs:4443", "data-service:8009")
+                            elif "localhost:4443" in fetch_url:
+                                fetch_url = fetch_url.replace("localhost:4443", "data-service:8009")
+
+                            resp = requests.get(fetch_url, timeout=30)
+                            if resp.status_code == 200:
+                                try:
+                                    df = load_dataframe_from_content(resp.content, fetch_url)
+                                except Exception as e:
+                                    logger.error(f"Failed to load dataset content from new artifact: {e}")
+                                    continue
+
+                                ds_info["row_count"] = len(df)
+                                ds_info["column_count"] = len(df.columns)
+
+                                ds_name = ds_info.get("name", f"Step {idx+1} Output")
+                                meta = enrich_dataset_metadata(df, ds_name)
+                                ds_info.update(meta)
+
+                                # Set parent_id based on what was passed into the tool
+                                # Find the first argument that looks like a dataset URL
+                                parent_url = next((arg_v for arg_k, arg_v in tool_args.items() 
+                                                 if isinstance(arg_v, str) and "http" in arg_v), None)
+                                
+                                # Try to look up that URL in our state to get the parent ID
+                                if parent_url:
+                                    for parent_ds in state.get("datasets", {}).values():
+                                        if parent_ds.get("url") == parent_url:
+                                            ds_info["parent_id"] = parent_ds.get("id")
+                                            break
+
+                                embedding = compute_dataset_embedding(meta, ds_name)
+                                if embedding:
+                                    ds_info["embedding"] = embedding
+
+                        except Exception as e:
+                            logger.warning(f"Failed to enrich newly generated dataset {real_key}: {e}")
+
+                    new_datasets[real_key] = ds_info
             
             # Merge Artifacts
             if result.get("artifacts"):

@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Optional
 import pandas as pd
 import boto3
+from .data_utils import load_dataframe_from_content
 
 
 class StorageManager:
@@ -54,18 +55,36 @@ class StorageManager:
         if self.storage_type == 'local':
             full_path = self.base_path / path
             full_path.parent.mkdir(parents=True, exist_ok=True)
-            df.to_csv(full_path, index=False)
+            
+            ext = full_path.suffix.lower()
+            if ext == '.parquet':
+                df.to_parquet(full_path, index=False)
+            elif ext in ['.xlsx', '.xls']:
+                df.to_excel(full_path, index=False)
+            else:
+                df.to_csv(full_path, index=False)
+                
             return str(full_path)
         
         else:  # s3
             import io
-            buffer = io.StringIO()
-            df.to_csv(buffer, index=False)
+            buffer = io.BytesIO()
+            ext = str(path).split('.')[-1].lower() if '.' in str(path) else 'csv'
+            
+            if ext == 'parquet':
+                df.to_parquet(buffer, index=False)
+            elif ext in ['xlsx', 'xls']:
+                df.to_excel(buffer, index=False)
+            else:
+                str_buffer = io.StringIO()
+                df.to_csv(str_buffer, index=False)
+                buffer.write(str_buffer.getvalue().encode('utf-8'))
+                
             buffer.seek(0)
             self.s3_client.put_object(
                 Bucket=self.bucket_name,
                 Key=path,
-                Body=buffer.getvalue().encode('utf-8')
+                Body=buffer.getvalue()
             )
             return f"s3://{self.bucket_name}/{path}"
     
@@ -81,7 +100,9 @@ class StorageManager:
         """
         if self.storage_type == 'local':
             full_path = self.base_path / path
-            return pd.read_csv(full_path)
+            with open(full_path, 'rb') as f:
+                content = f.read()
+            return load_dataframe_from_content(content, str(full_path))
         
         else:  # s3
             import io
@@ -90,7 +111,7 @@ class StorageManager:
                 path = path.replace(f's3://{self.bucket_name}/', '')
             
             obj = self.s3_client.get_object(Bucket=self.bucket_name, Key=path)
-            return pd.read_csv(io.BytesIO(obj['Body'].read()))
+            return load_dataframe_from_content(obj['Body'].read(), path)
     
     def save_file(self, source_path: str, dest_path: str) -> str:
         """

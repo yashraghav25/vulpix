@@ -5,6 +5,7 @@ import logging
 import requests
 import pandas as pd
 from typing import List, Dict, Any, Optional
+from common.data_utils import load_dataframe_from_content
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +52,7 @@ class ColumnLLMService:
             logger.info("Downloading dataset from GCS URL")
             response = requests.get(dataset_url, timeout=120)
             response.raise_for_status()
-            return pd.read_csv(io.StringIO(response.text))
+            return load_dataframe_from_content(response.content, dataset_url)
         except Exception as e:
             raise ValueError(f"Failed to download dataset: {e}")
 
@@ -297,8 +298,8 @@ Your response:"""
         try:
             logger.info("Downloading dataset from GCS URL")
             response = self._request_with_retry("GET", dataset_url, timeout=120)
-            # Use BytesIO to allow pandas to detect encoding (fixes Latin-1/Windows-1252 issues)
-            return pd.read_csv(io.BytesIO(response.content))
+            # Use load_dataframe_from_content to allow pandas to detect encoding (fixes Latin-1/Windows-1252 issues)
+            return load_dataframe_from_content(response.content, dataset_url)
         except Exception as e:
             raise ValueError(f"Failed to download dataset: {e}")
 

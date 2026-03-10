@@ -8,6 +8,7 @@ import numpy as np
 from typing import Dict, Any
 from scipy import stats
 from scipy.spatial.distance import cdist
+from common.data_utils import load_dataframe_from_content
 
 logger = logging.getLogger(__name__)
 
@@ -73,7 +74,7 @@ Output a single reassuring, professional sentence."""
         try:
             logger.info("Downloading dataset from GCS URL")
             response = self._request_with_retry("GET", dataset_url, timeout=120)
-            return pd.read_csv(io.StringIO(response.text))
+            return load_dataframe_from_content(response.content, dataset_url)
         except Exception as e:
             raise ValueError(f"Failed to download dataset: {e}")
 

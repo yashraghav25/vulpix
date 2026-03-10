@@ -19,6 +19,7 @@ export interface Message {
   artifacts?: Artifact[];
   workflowSteps?: WorkflowStep[];
   consultantAdvice?: string;
+  datasetCandidates?: any[];
   animate?: boolean;
 }
 

@@ -7,6 +7,7 @@ import pandas as pd
 import numpy as np
 from typing import Dict, Any, List, Optional
 from sklearn.utils import resample
+from common.data_utils import load_dataframe_from_content
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +75,7 @@ Output a single visionary sentence."""
         try:
             logger.info("Downloading dataset from GCS URL")
             response = self._request_with_retry("GET", dataset_url, timeout=120)
-            return pd.read_csv(io.BytesIO(response.content))
+            return load_dataframe_from_content(response.content, dataset_url)
         except Exception as e:
             raise ValueError(f"Failed to download dataset: {e}")
 
