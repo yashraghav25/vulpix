@@ -434,19 +434,7 @@ def _perform_outliers(df: pd.DataFrame) -> Dict[str, Any]:
         }
     return {"outliers": outliers}
 
-def _generate_narrative_text(df: pd.DataFrame, analyses: Dict[str, Any]) -> Dict[str, Any]:
-    insights = []
-    if "missingness" in analyses:
-         high = analyses["missingness"].get("high_missing_columns", [])
-         if high: insights.append(f"Data quality warning: High missingness in {', '.join(high)}.")
-    
-    if "correlation" in analyses:
-        strong = analyses["correlation"].get("strong_correlations", [])
-        if strong:
-            top = strong[0]
-            insights.append(f"Key relationship: {top['col1']} is strongly correlated with {top['col2']}.")
-
-    return {"insights": insights}
+# Replaced by EDAToolAgent.generate_insights ()
 
 
 ANALYSIS_DISPATCH = {
@@ -488,7 +476,9 @@ class EDAService:
 
             # Add narrative logic (depends on other results)
             if "narrative" in decision["analyses"] or "summary" in decision["analyses"]:
-                results["narrative"] = _generate_narrative_text(df, results)
+                trace.append("Generating deep LLM business insights...")
+                results["narrative"] = self.agent.generate_insights(user_specification, results)
+                trace.append("Completed narrative insight generation")
 
             # 4. Generate Artifacts (Report + Plots)
             artifacts_metadata: Dict[str, Any] = {}

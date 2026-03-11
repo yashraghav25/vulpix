@@ -369,22 +369,39 @@ function ToolSpecificDetails({ toolName, metrics, theme }: { toolName: string; m
     }
 
     // ─── SQL QUERY: Data table ───
-    if ((n.includes('sql') || n.includes('query')) && metrics.preview_rows?.length > 0) {
+    const previewRows = metrics.preview_rows || metrics['preview rows'];
+    if ((n.includes('sql') || n.includes('query')) && previewRows?.length > 0) {
         return (
-            <MiniDataTable
-                columns={metrics.columns || []}
-                rows={metrics.preview_rows || []}
-            />
+            <div className="space-y-2 mt-2">
+                {(metrics.query_executed || metrics['query executed']) && (
+                    <div className="p-2.5 bg-neutral-900 rounded-lg overflow-x-auto border border-neutral-800">
+                        <code className="text-xs font-mono text-cyan-400">
+                            {metrics.query_executed || metrics['query executed']}
+                        </code>
+                    </div>
+                )}
+                <MiniDataTable
+                    columns={metrics.columns || []}
+                    rows={previewRows}
+                />
+            </div>
         );
     }
 
     // ─── VISUALIZE / EDA: Chart thumbnails + chart_type/columns_used pills ───
     if ((n.includes('visualize') || n.includes('eda') || n.includes('analyze'))) {
+        const chartUrls = metrics.chart_urls || metrics['chart urls'];
+        const analysesRun = metrics.analyses_run || metrics['analyses run'];
         return (
             <div className="space-y-2">
                 {/* Chart type + columns used pills */}
-                {(metrics.chart_type || metrics.columns_used) && (
+                {(metrics.chart_type || metrics.columns_used || analysesRun) && (
                     <div className="flex flex-wrap gap-1.5 mt-2">
+                        {analysesRun && (
+                            <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium border ${theme.pill}`}>
+                                {analysesRun} analyses run
+                            </span>
+                        )}
                         {metrics.chart_type && (
                             <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium border ${theme.pillAccent}`}>
                                 {metrics.chart_type}
@@ -398,7 +415,7 @@ function ToolSpecificDetails({ toolName, metrics, theme }: { toolName: string; m
                     </div>
                 )}
                 {/* Chart thumbnails */}
-                {metrics.chart_urls?.length > 0 && <ChartThumbnails chartUrls={metrics.chart_urls} />}
+                {chartUrls?.length > 0 && <ChartThumbnails chartUrls={chartUrls} />}
             </div>
         );
     }
@@ -554,13 +571,31 @@ function ToolSpecificDetails({ toolName, metrics, theme }: { toolName: string; m
 // ══════════════════════════════════════════════════════════════════════════════
 function GenericMetricsPills({ metrics, theme }: { metrics: Record<string, any>; theme: any }) {
     // Filter out complex data already handled by specific renderers
-    const skipExact = new Set(['original_counts', 'new_counts', 'preview_rows', 'chart_urls', 'feature_importance', 'columns', 'columns_used', 'missing_before', 'missing_after', 'train_test_split', 'outliers_by_column', 'pii_columns', 'columns_removed', 'reasons', 'vulpix_quality', 'vulpix_confidence', 'vulpix_coverage']);
+    const skipExact = new Set([
+        'original_counts', 'new_counts', 'preview_rows', 'chart_urls', 'feature_importance', 
+        'columns', 'columns_used', 'missing_before', 'missing_after', 'train_test_split', 
+        'outliers_by_column', 'pii_columns', 'columns_removed', 'reasons', 'vulpix_quality', 
+        'vulpix_confidence', 'vulpix_coverage', 'analyses_run', 'analyses run', 'chart urls', 
+        'preview rows', 'query executed', 'rows returned', 'dataset_url', 'output_summary'
+    ]);
     
     const entries = Object.entries(metrics).filter(([k, v]) => {
         // Aggressively filter out unformatted URLs, preview arrays, and explicit skips
         const kLower = k.toLowerCase().trim();
-        if (skipExact.has(kLower)) return false;
-        if (kLower.includes("url") || kLower.includes("preview") || kLower.includes("column")) return false;
+        if (skipExact.has(kLower) || skipExact.has(kLower.replace(/ /g, '_'))) return false;
+        
+        // Exclude specific fragments that point to visually distinct components we don't want as pills
+        if (
+            kLower.includes("url") || 
+            kLower.includes("preview") || 
+            kLower.includes("column") || 
+            kLower.includes("analyses_run") || 
+            kLower.includes("analyses run") ||
+            kLower.includes("query executed")
+        ) {
+            return false; 
+        }
+
         if (v === null || v === undefined || v === '') return false;
         
         // Treat strings that look like arrays or objects as objects

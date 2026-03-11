@@ -854,15 +854,15 @@ Produce **only** the final briefing as GitHub-flavored Markdown. Follow these se
 - **1–2 sentences only.** Summarize the core achievement and its immediate value. Be concise and factual.
 
 #### 2. Key Results  
-- Provide a clear, professional markdown table containing the core numeric metrics. Ensure no redundant bullet lists for the same data points. At minimum include:
+- Provide a clear, professional markdown table containing ONLY the available and computable core numeric metrics. Ensure no redundant bullet lists for the same data points. Consider including:
   - original_rows  
   - cleaned_rows  
   - rows_removed_as_outliers  
   - missing_values_imputed_count  
   - synthetic_rows_generated  
   - model_name  
-  - model metrics: accuracy, precision, recall, f1, roc_auc (use `N/A` if unavailable)  
-- If a number is not computable from the supplied placeholders, use `N/A`.
+  - model metrics: accuracy, precision, recall, f1, roc_auc  
+- CRITICAL: If a metric is not available or not computable from the supplied placeholders, OMIT it entirely from the table. DO NOT output `N/A` or `null`.
 
 #### 3. Notable Data Patterns  
 - 3–6 concise bullets describing the most important distributional patterns, correlations, or anomalies (e.g., high variance columns, strong correlations, class imbalance, multimodal distributions). Each bullet should include a supporting metric where possible (e.g., correlation = -0.39; variance = 74.3).
@@ -893,7 +893,7 @@ Provide **exactly two** actions ordered by priority. For each action include:
 ### FORMATTING & CONTENT HARD RULES (follow verbatim)
 1. **Do not repeat or re-list delivered artifact links.** The UI already shows artifacts; only reference an artifact by name or URL if required to explain a metric or validate a decision. If referencing an artifact, keep it to one short sentence and do not reproduce full lists.  
 2. **Executive Brief must be 1–2 sentences** — truncate if longer.  
-3. **Numeric specificity required:** every claim about effect or change must include a supporting metric or the exact SQL snippet that produced it. If metric unavailable, state `N/A`.  
+3. **Numeric specificity required:** every claim about effect or change must include a supporting metric or the exact SQL snippet that produced it. If metric unavailable, omit it rather than stating N/A.  
 4. **Include exact parameter values** for algorithms or methods used. Do not use vague phrases like "default settings" without specifying what defaults were.  
 5. **Do not reveal internal system IDs, stack traces, or backend framework names.** High-level references to "the orchestrator" or "the tool" are acceptable.  
 6. **No marketing copy, no emojis.** Maintain an authoritative, technical tone.  

@@ -253,6 +253,32 @@ export function MessageBubble({ message, isLoading = false, onDatasetSelect, onI
                     <ReactMarkdown
                       remarkPlugins={[remarkGfm]}
                       components={{
+                        table: ({ node, ...props }: any) => (
+                          <div className="my-6 w-full overflow-hidden rounded-xl border border-violet-100 shadow-sm bg-white">
+                            <div className="overflow-x-auto">
+                              <table className="w-full text-left text-sm" {...props} />
+                            </div>
+                          </div>
+                        ),
+                        thead: ({ node, ...props }: any) => <thead className="bg-violet-50/80 border-b border-violet-100 text-violet-900" {...props} />,
+                        tbody: ({ node, ...props }: any) => <tbody className="divide-y divide-violet-50/50" {...props} />,
+                        tr: ({ node, ...props }: any) => <tr className="hover:bg-violet-50/30 transition-colors" {...props} />,
+                        th: ({ node, ...props }: any) => <th className="px-5 py-3.5 font-semibold tracking-wide" {...props} />,
+                        td: ({ node, ...props }: any) => <td className="px-5 py-3 text-neutral-700" {...props} />,
+                        h4: ({ node, ...props }: any) => (
+                          <h4 className="flex items-center gap-2 text-[15px] font-semibold text-violet-900 mt-8 mb-4 border-b border-violet-100 pb-2" {...props}>
+                            <div className="w-1.5 h-4 rounded-full bg-violet-400" />
+                            {props.children}
+                          </h4>
+                        ),
+                        ul: ({ node, ...props }: any) => <ul className="space-y-2 my-4" {...props} />,
+                        li: ({ node, ...props }: any) => (
+                          <li className="flex items-start gap-2.5 text-neutral-700" {...props}>
+                            <div className="mt-[6px] w-[5px] h-[5px] shrink-0 rounded-full bg-violet-400" />
+                            <span className="flex-1 min-w-0 leading-relaxed">{props.children}</span>
+                          </li>
+                        ),
+                        p: ({ node, ...props }: any) => <p className="leading-relaxed text-neutral-700 my-3" {...props} />,
                         code({ node, inline, className, children, ...props }: any) {
                           const match = /language-(\w+)/.exec(className || '')
                           return !inline && match ? (
@@ -278,6 +304,32 @@ export function MessageBubble({ message, isLoading = false, onDatasetSelect, onI
                   <ReactMarkdown
                     remarkPlugins={[remarkGfm]}
                     components={{
+                      table: ({ node, ...props }: any) => (
+                        <div className="my-6 w-full overflow-hidden rounded-xl border border-violet-100 shadow-sm bg-white">
+                          <div className="overflow-x-auto">
+                            <table className="w-full text-left text-sm" {...props} />
+                          </div>
+                        </div>
+                      ),
+                      thead: ({ node, ...props }: any) => <thead className="bg-violet-50/80 border-b border-violet-100 text-violet-900" {...props} />,
+                      tbody: ({ node, ...props }: any) => <tbody className="divide-y divide-violet-50/50" {...props} />,
+                      tr: ({ node, ...props }: any) => <tr className="hover:bg-violet-50/30 transition-colors" {...props} />,
+                      th: ({ node, ...props }: any) => <th className="px-5 py-3.5 font-semibold tracking-wide" {...props} />,
+                      td: ({ node, ...props }: any) => <td className="px-5 py-3 text-neutral-700" {...props} />,
+                      h4: ({ node, ...props }: any) => (
+                        <h4 className="flex items-center gap-2 text-[15px] font-semibold text-violet-900 mt-8 mb-4 border-b border-violet-100 pb-2" {...props}>
+                          <div className="w-1.5 h-4 rounded-full bg-violet-400" />
+                          {props.children}
+                        </h4>
+                      ),
+                      ul: ({ node, ...props }: any) => <ul className="space-y-2 my-4" {...props} />,
+                      li: ({ node, ...props }: any) => (
+                        <li className="flex items-start gap-2.5 text-neutral-700" {...props}>
+                          <div className="mt-[6px] w-[5px] h-[5px] shrink-0 rounded-full bg-violet-400" />
+                          <span className="flex-1 min-w-0 leading-relaxed">{props.children}</span>
+                        </li>
+                      ),
+                      p: ({ node, ...props }: any) => <p className="leading-relaxed text-neutral-700 my-3" {...props} />,
                       code({ node, inline, className, children, ...props }: any) {
                         const match = /language-(\w+)/.exec(className || '')
                         return !inline && match ? (
