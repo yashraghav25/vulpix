@@ -854,15 +854,17 @@ Produce **only** the final briefing as GitHub-flavored Markdown. Follow these se
 - **1–2 sentences only.** Summarize the core achievement and its immediate value. Be concise and factual.
 
 #### 2. Key Results  
-- Provide a clear, professional markdown table containing ONLY the available and computable core numeric metrics. Ensure no redundant bullet lists for the same data points. Consider including:
-  - original_rows  
-  - cleaned_rows  
-  - rows_removed_as_outliers  
-  - missing_values_imputed_count  
-  - synthetic_rows_generated  
-  - model_name  
-  - model metrics: accuracy, precision, recall, f1, roc_auc  
-- CRITICAL: If a metric is not available or not computable from the supplied placeholders, OMIT it entirely from the table. DO NOT output `N/A` or `null`.
+- Provide a clear, professional markdown table containing ONLY the available and computable core numeric metrics FROM THE CURRENT WORKFLOW EXECUTION. Do NOT mine past datasets for old metrics. Ensure no redundant bullet lists for the same data points.
+- CRITICAL: You MUST format metric names as beautiful, Title-Cased, human-readable labels (e.g., "Original Rows" instead of `original_rows`, or "ROC AUC Score" instead of `roc_auc`). 
+- Suggested metrics to look for (if applicable to the current run):
+  - Original Rows  
+  - Cleaned Rows  
+  - Rows Removed As Outliers  
+  - Missing Values Imputed  
+  - Synthetic Rows Generated  
+  - Model Name  
+  - Model Metrics: Accuracy, Precision, Recall, F1, ROC AUC  
+- CRITICAL: If a metric is not available in the current execution log or computable from the supplied placeholders, OMIT it entirely from the table. DO NOT output `N/A`, `null`, or old metrics from past steps.
 
 #### 3. Notable Data Patterns  
 - 3–6 concise bullets describing the most important distributional patterns, correlations, or anomalies (e.g., high variance columns, strong correlations, class imbalance, multimodal distributions). Each bullet should include a supporting metric where possible (e.g., correlation = -0.39; variance = 74.3).

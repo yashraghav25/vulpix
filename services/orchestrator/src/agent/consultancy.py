@@ -5,6 +5,8 @@ from typing import Dict, Any
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_openai import ChatOpenAI
 
+from .tools import TOOL_REGISTRY
+
 logger = logging.getLogger(__name__)
 
 CONSULTANCT_SYSTEM_PROMPT = """You are the AI Data Consultant for Vulpix, a sophisticated data science copilot.
@@ -14,14 +16,7 @@ You DO NOT execute tools. You DO NOT output JSON.
 You simply output an enriched, highly detailed set of instructions that the Planner should follow to accomplish the user's goal.
 
 ## Currently Available Tools:
-- Balance Class Distributions (oversampling, undersampling, smote)
-- Impute Missing Values
-- Generate Synthetic Data (CTGAN, TVAE)
-- Train ML Models
-- Detect Outliers
-- Create Visualizations
-- Evaluate Privacy
-- PII Sanitization (CRITICAL before ML if sensitive data exists)
+{tool_descriptions}
 
 ## Current Context
 **Datasets Summary:**
@@ -81,7 +76,12 @@ def run_consultancy_layer(
         
         chain = prompt_template | llm
         
+        tool_desc_str = ""
+        for i, tool in enumerate(TOOL_REGISTRY, 1):
+            tool_desc_str += f"{i}. **{tool['name']}**: {tool['description']}\n"
+
         response = chain.invoke({
+            "tool_descriptions": tool_desc_str,
             "user_prompt": user_prompt,
             "datasets_summary": datasets_summary,
             "artifacts_summary": artifacts_summary,
