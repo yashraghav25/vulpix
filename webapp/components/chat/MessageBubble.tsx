@@ -5,6 +5,7 @@ import Image from 'next/image';
 import { DatasetCard, ArtifactCard } from './DatasetArtifactCards';
 import { WorkflowStepsSummary } from './WorkflowStepsSummary';
 import { MarkdownArtifactViewer } from './MarkdownArtifactViewer';
+import { HtmlArtifactViewer } from './HtmlArtifactViewer';
 import { ImageArtifactViewer } from './ImageArtifactViewer';
 import { ExternalLink, Paperclip, Sparkles, ChevronDown, ChevronUp, Copy, Check, Pencil } from 'lucide-react';
 import { useState, useEffect, useRef } from 'react';
@@ -315,6 +316,7 @@ export function MessageBubble({ message, isLoading = false, onDatasetSelect, onI
                 <div className="mt-6 space-y-3">
                   {message.artifacts.filter(a =>
                     !(a.type && a.type.includes('markdown')) && !a.name?.endsWith('.md') && !(a as any).filename?.endsWith('.md') &&
+                    !(a.type && a.type.includes('html')) && !a.name?.endsWith('.html') && !(a as any).filename?.endsWith('.html') &&
                     !(a.type && a.type.includes('visualization')) && !(a.type && a.type.includes('image')) && !(a.type && a.type.includes('chart')) &&
                     !a.name?.endsWith('.png') && !a.name?.endsWith('.jpg') && !a.name?.endsWith('.jpeg') &&
                     !(a as any).filename?.endsWith('.png') && !(a as any).filename?.endsWith('.jpg') && !(a as any).filename?.endsWith('.jpeg')
@@ -324,6 +326,7 @@ export function MessageBubble({ message, isLoading = false, onDatasetSelect, onI
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                           {message.artifacts.filter(a =>
                             !(a.type && a.type.includes('markdown')) && !a.name?.endsWith('.md') && !(a as any).filename?.endsWith('.md') &&
+                            !(a.type && a.type.includes('html')) && !a.name?.endsWith('.html') && !(a as any).filename?.endsWith('.html') &&
                             !(a.type && a.type.includes('visualization')) && !(a.type && a.type.includes('image')) && !(a.type && a.type.includes('chart')) &&
                             !a.name?.endsWith('.png') && !a.name?.endsWith('.jpg') && !a.name?.endsWith('.jpeg') &&
                             !(a as any).filename?.endsWith('.png') && !(a as any).filename?.endsWith('.jpg') && !(a as any).filename?.endsWith('.jpeg')
@@ -334,6 +337,7 @@ export function MessageBubble({ message, isLoading = false, onDatasetSelect, onI
                       </>
                     )}
                   <MarkdownArtifactViewer artifacts={message.artifacts} />
+                  <HtmlArtifactViewer artifacts={message.artifacts} />
                   <ImageArtifactViewer artifacts={message.artifacts} />
                 </div>
               )}

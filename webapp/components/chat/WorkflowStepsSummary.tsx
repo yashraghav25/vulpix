@@ -106,12 +106,21 @@ function BeforeAfterBar({ label, before, after, color }: { label: string; before
 // ══════════════════════════════════════════════════════════════════════════════
 // SUB-COMPONENT: MINI DATA TABLE (for SQL results)
 // ══════════════════════════════════════════════════════════════════════════════
-function MiniDataTable({ columns, rows }: { columns: string[]; rows: any[] }) {
-    if (!columns || !rows || rows.length === 0) return null;
-    const displayCols = columns.slice(0, 6);
-    const displayRows = rows.slice(0, 5);
-    const hasMoreCols = columns.length > 6;
-    const hasMoreRows = rows.length > 5;
+function MiniDataTable({ columns, rows }: { columns: string[] | string; rows: any[] | string }) {
+    let parsedCols = columns;
+    if (typeof columns === 'string') {
+        try { parsedCols = JSON.parse(columns); } catch (e) { }
+    }
+    let parsedRows = rows;
+    if (typeof rows === 'string') {
+        try { parsedRows = JSON.parse(rows); } catch (e) { return null; }
+    }
+    if (!Array.isArray(parsedCols) || !Array.isArray(parsedRows) || parsedRows.length === 0) return null;
+
+    const displayCols = parsedCols.slice(0, 6);
+    const displayRows = parsedRows.slice(0, 5);
+    const hasMoreCols = parsedCols.length > 6;
+    const hasMoreRows = parsedRows.length > 5;
 
     return (
         <div className="mt-3 rounded-lg overflow-hidden border border-neutral-200">
@@ -158,14 +167,18 @@ function MiniDataTable({ columns, rows }: { columns: string[]; rows: any[] }) {
 // ══════════════════════════════════════════════════════════════════════════════
 // SUB-COMPONENT: CHART THUMBNAILS (for EDA/Visualize with chart URLs)
 // ══════════════════════════════════════════════════════════════════════════════
-function ChartThumbnails({ chartUrls }: { chartUrls: string[] }) {
-    if (!chartUrls || chartUrls.length === 0) return null;
+function ChartThumbnails({ chartUrls }: { chartUrls: string[] | string }) {
+    let parsedUrls = chartUrls;
+    if (typeof chartUrls === 'string') {
+        try { parsedUrls = JSON.parse(chartUrls); } catch (e) { return null; }
+    }
+    if (!Array.isArray(parsedUrls) || parsedUrls.length === 0) return null;
 
     return (
         <div className="mt-3">
             <p className="text-[10px] font-semibold text-neutral-500 uppercase tracking-wider mb-2">Generated Charts</p>
             <div className="grid grid-cols-3 gap-2">
-                {chartUrls.slice(0, 6).map((url, i) => (
+                {parsedUrls.slice(0, 6).map((url: string, i: number) => (
                     <a
                         key={i}
                         href={url}
@@ -541,10 +554,23 @@ function ToolSpecificDetails({ toolName, metrics, theme }: { toolName: string; m
 // ══════════════════════════════════════════════════════════════════════════════
 function GenericMetricsPills({ metrics, theme }: { metrics: Record<string, any>; theme: any }) {
     // Filter out complex data already handled by specific renderers
-    const skip = new Set(['original_counts', 'new_counts', 'preview_rows', 'chart_urls', 'feature_importance', 'columns', 'columns_used', 'missing_before', 'missing_after', 'train_test_split', 'outliers_by_column', 'pii_columns', 'columns_removed', 'reasons', 'vulpix_quality', 'vulpix_confidence', 'vulpix_coverage']);
-    const entries = Object.entries(metrics).filter(([k, v]) =>
-        !skip.has(k) && v !== null && v !== undefined && v !== '' && typeof v !== 'object'
-    );
+    const skipExact = new Set(['original_counts', 'new_counts', 'preview_rows', 'chart_urls', 'feature_importance', 'columns', 'columns_used', 'missing_before', 'missing_after', 'train_test_split', 'outliers_by_column', 'pii_columns', 'columns_removed', 'reasons', 'vulpix_quality', 'vulpix_confidence', 'vulpix_coverage']);
+    
+    const entries = Object.entries(metrics).filter(([k, v]) => {
+        // Aggressively filter out unformatted URLs, preview arrays, and explicit skips
+        const kLower = k.toLowerCase().trim();
+        if (skipExact.has(kLower)) return false;
+        if (kLower.includes("url") || kLower.includes("preview") || kLower.includes("column")) return false;
+        if (v === null || v === undefined || v === '') return false;
+        
+        // Treat strings that look like arrays or objects as objects
+        if (typeof v === 'string' && ((v.startsWith('[') && v.endsWith(']')) || (v.startsWith('{') && v.endsWith('}')))) {
+            return false;
+        }
+        
+        return typeof v !== 'object';
+    });
+
     if (entries.length === 0) return null;
 
     return (

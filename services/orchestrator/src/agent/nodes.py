@@ -834,7 +834,7 @@ def responder_node(state: AgentState) -> Dict[str, Any]:
 
         prompt = f"""You are **Vulpix**, an elite, precision-first AI Data Scientist and Technical Consultant.
 
-You have just completed a multi-step data workflow. Your job is to synthesize the execution into a single, authoritative final briefing the user will read and act on.
+You have just completed a multi-step data workflow. Your job is to synthesize the execution into a single, final briefing the user will read and act on.
 
 At runtime you will be provided these exact placeholders (do not rename them):
 
@@ -854,7 +854,7 @@ Produce **only** the final briefing as GitHub-flavored Markdown. Follow these se
 - **1–2 sentences only.** Summarize the core achievement and its immediate value. Be concise and factual.
 
 #### 2. Key Results  
-- Provide a compact bullet list and then a small markdown table containing the most important numeric metrics. At minimum include:
+- Provide a clear, professional markdown table containing the core numeric metrics. Ensure no redundant bullet lists for the same data points. At minimum include:
   - original_rows  
   - cleaned_rows  
   - rows_removed_as_outliers  
@@ -899,7 +899,6 @@ Provide **exactly two** actions ordered by priority. For each action include:
 6. **No marketing copy, no emojis.** Maintain an authoritative, technical tone.  
 7. **If model metrics are all zeros or clearly invalid, include a one-line diagnostic** explaining likely causes (e.g., "all-zero metrics — likely target mis-encoding or single-class target").  
 8. **If synthetic data was generated, include at least one validation metric** comparing synthetic → real (KS statistic, correlation matrix difference, or `validation: N/A` if unavailable).  
-9. **Provide a small single-line JSON summary (optional but recommended)** on its own final line containing: `{"cleaned_rows": int or null, "rows_removed": int or null, "synthetic_rows": int or null, "model": "<name or null>", "model_metric": {"roc_auc": float or null}}`. The JSON must be valid and on its own line.
 
 ---
 
@@ -909,7 +908,12 @@ Now: when the runtime placeholders are supplied, generate the briefing **only** 
         llm = get_llm()
         resp = llm.invoke(prompt)
         
-        return {"response": resp.content}
+        content = resp.content.strip()
+        # Remove overarching markdown code blocks if the LLM wrapped the whole response
+        content = re.sub(r"^```(?:markdown|md)?\s*", "", content, flags=re.IGNORECASE)
+        content = re.sub(r"\s*```$", "", content)
+        
+        return {"response": content.strip()}
 
     except Exception as e:
         logger.error(f"Responder failed: {e}")

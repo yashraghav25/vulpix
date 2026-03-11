@@ -528,10 +528,10 @@ def analyze_dataset_eda(dataset_url: str, user_id: str, user_specification: str)
         "eda_report": {
             "id": "eda_report",
             "name": "Exploratory Data Analysis Report",
-            "type": "markdown",
-            "filename": "eda_report.md",
-            "url": next((a.get('url') for a in eda_artifacts.values() if a.get('type') == 'markdown'), ""),
-            "content": next((a.get('content') for a in eda_artifacts.values() if a.get('type') == 'markdown'), "No EDA report generated.")
+            "type": "html",
+            "filename": "eda_report.html",
+            "url": next((a.get('url') for a in eda_artifacts.values() if a.get('type') in ['markdown', 'html', 'report']), ""),
+            "content": next((a.get('content') for a in eda_artifacts.values() if a.get('type') in ['markdown', 'html', 'report']), "No EDA report generated.")
         }
     }
     
@@ -734,8 +734,8 @@ def generate_dataset_insights(dataset_url: str, user_id: str, user_specification
             "insights_report": {
                 "id": "insights",
                 "name": "Business Narrative Report",
-                "type": "markdown",
-                "filename": "insights_report.md",
+                "type": "html",
+                "filename": "insights_report.html",
                 "url": resp.get('url', ''),
                 "content": resp.get('insights', 'No insights found.')
             }
