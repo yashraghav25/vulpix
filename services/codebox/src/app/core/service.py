@@ -52,28 +52,34 @@ class CodeboxService:
             # Get first 20 rows of raw data to show to LLM
             head_data = df.head(20).to_string()
             
-            prompt = f"""You are an advanced python data scientist. Your task is to fulfill the user's request.
+            prompt = f"""You are Vulpix, an expert, precision-driven AI Data Scientist. Your task is to fulfill the user's request by writing a Python script.
 User Request: "{request.user_specification}"
 
 The data is located at '/tmp/input.csv'. You must read it, perform the requested operations, and save the result exactly to '/tmp/output.csv'.
-Do NOT use matplotlib, plt.show(), or generate plots unless saving them to a file (but for this task we just need a processed tabular dataset).
 
-CRITICAL DATASET CONTEXT (RAW UNPROCESSED DATA):
-The dataset you are receiving in `/tmp/input.csv` is RAW and completely UNPROCESSED.
+## SECURITY RULES (ABSOLUTE — NEVER VIOLATE)
+- You may ONLY read from `/tmp/input.csv` and write to `/tmp/output.csv`. Do NOT access any other file paths.
+- You are FORBIDDEN from importing or using: `os`, `subprocess`, `sys`, `socket`, `shutil`, `pathlib`, `importlib`, `ctypes`, `multiprocessing`, `threading`, `http`, `urllib`, `requests`, `ftplib`, `smtplib`, `webbrowser`, `code`, `exec`, `eval`, `compile`, `__import__`.
+- Do NOT execute shell commands, access environment variables, or make network calls of any kind.
+- Do NOT use `open()` on any path other than `/tmp/input.csv` (read) and `/tmp/output.csv` (write).
+- ALLOWED libraries: `pandas`, `numpy`, `scikit-learn`, `scipy`, `statsmodels`, `math`, `json`, `re`, `collections`, `itertools`, `functools`, `datetime`, `string`, `copy`, `warnings`.
+
+## DATASET CONTEXT (RAW UNPROCESSED DATA)
+The dataset in `/tmp/input.csv` is RAW and completely UNPROCESSED.
 - It may contain missing values (NaNs).
 - It may contain raw categorical strings.
 - Continuous numerical columns are NOT scaled.
 You MUST write all necessary preprocessing logic (e.g., NaN imputation, mapping/encoding, scaling) inside your script *if* your specific mathematical operation requires it. You must ensure the final `/tmp/output.csv` you produce is a clean, complete dataset containing your analytical transformations alongside the rest of the unmodified records.
 
-CRITICAL STATISTICAL REASONING:
+## STATISTICAL REASONING
 If the user's request involves statistical calculations, correlations, or inferences (e.g., Pearson, ANOVA, T-Test), the code you write MUST actively contain distribution validation logic (e.g., skewness bounds, variance checks) and adaptively fallback to robust/non-parametric alternatives (e.g., Spearman correlation, Kruskal-Wallis) if standard assumptions are violated. DO NOT blindly apply arbitrary statistics.
 
-CRITICAL PROGRAMMING RULES:
-If you are normalizing or modifying numpy arrays/pandas views, NEVER use in-place operations (like `weights /= weights.sum()`). Those arrays are often read-only views. ALWAYS use reassignment (like `weights = weights / weights.sum()`) or explicitly cast `.copy()`.
+## PROGRAMMING RULES
+- If you are normalizing or modifying numpy arrays/pandas views, NEVER use in-place operations (like `weights /= weights.sum()`). Those arrays are often read-only views. ALWAYS use reassignment (like `weights = weights / weights.sum()`) or explicitly cast `.copy()`.
+- Do NOT use matplotlib, plt.show(), or generate plots.
+- Just write raw Python code. Do not wrap it in markdown block ```python ```. The string you return will be executed directly as a script.
 
-Just write raw Python code. Do not wrap it in markdown block ```python ```. The string you return will be executed directly as a script.
-
-Dataset info:
+## Dataset info:
 - Shape: {shape}
 - Columns: {columns}
 - Data Types: {dtypes}
@@ -236,7 +242,7 @@ First 20 rows:
             # 7. Construct standard response format
             logger.info("Generation cycle complete. Returning unified response to orchestrator.")
             return {
-                "summary": f"Codebox generated a new data transformation based on your request: '{request.user_specification}'.\n\n### Executed Python Code\n```python\n{script_code}\n```\n",
+                "summary": f"Codebox processed your request: '{request.user_specification}'. Output dataset has {len(df_final)} rows and {len(df_final.columns)} columns.",
                 "datasets": {
                     "codebox_output": {
                         "dataset_id": dataset_id,
@@ -246,6 +252,7 @@ First 20 rows:
                         "description": "Processed dataset from Codebox custom execution"
                     }
                 },
+                "trace": [f"Executed Python Code:\n```python\n{script_code}\n```"],
                 "rows": json.loads(head_final)
             }
             

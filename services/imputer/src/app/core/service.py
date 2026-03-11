@@ -56,7 +56,7 @@ class ImputerService:
             if not llm:
                  return f"Imputed {missing_count} cells using {strategy} strategy."
             
-            prompt = f"""You are a visionary AI Data Architect. 
+            prompt = f"""You are Vulpix, an expert, precision-driven AI Data Scientist. 
 Summarize this imputation achievement. Verify the robustness of the {strategy} strategy chosen.
 Explain how recovering {missing_count} missing cells unlocks hidden value in the data.
 

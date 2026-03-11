@@ -56,7 +56,7 @@ class PrivacyEvaluatorService:
                 return f"Privacy Evaluation: {context}"
             
             trace_str = self._truncate_context(str(trace), 1000)
-            prompt = f"""You are a Privacy Security Auditor.
+            prompt = f"""You are Vulpix, an expert, precision-driven AI Data Scientist.
 Summarize this privacy evaluation.
 Assess the risk level ({context}) with authority.
 Explain how the synthetic data balances utility and privacy.
@@ -231,28 +231,44 @@ Output a single reassuring, professional sentence."""
     def _compute_nndr(self, real: pd.DataFrame, synthetic: pd.DataFrame) -> float:
         """
         Compute Nearest Neighbor Distance Ratio.
-        Higher score = synthetic records are too close to real records = higher risk.
+        Compares synthetic→real distances against a real→real baseline.
+        Higher score = synthetic is suspiciously close to real = higher risk.
+        Returns 0.0 (safe) to 1.0 (risky).
         """
         try:
             # Sample for performance
-            real_sample = real.dropna().sample(n=min(500, len(real)), random_state=42)
-            synthetic_sample = synthetic.dropna().sample(n=min(500, len(synthetic)), random_state=42)
+            n_sample = min(300, len(real), len(synthetic))
+            real_sample = real.dropna().sample(n=n_sample, random_state=42)
+            synthetic_sample = synthetic.dropna().sample(n=n_sample, random_state=42)
             
-            # Normalize
-            real_norm = (real_sample - real_sample.mean()) / (real_sample.std() + 1e-8)
-            synthetic_norm = (synthetic_sample - synthetic_sample.mean()) / (synthetic_sample.std() + 1e-8)
+            # Normalize using REAL stats (consistent baseline)
+            col_mean = real_sample.mean()
+            col_std = real_sample.std() + 1e-8
+            real_norm = (real_sample - col_mean) / col_std
+            synthetic_norm = (synthetic_sample - col_mean) / col_std
             
-            # Compute distances from synthetic to real
-            distances = cdist(synthetic_norm.values, real_norm.values, metric='euclidean')
+            # Compute distances: synthetic→real
+            dist_synth_to_real = cdist(synthetic_norm.values, real_norm.values, metric='euclidean')
+            min_dist_synth = np.sort(dist_synth_to_real, axis=1)[:, 0]  # nearest neighbor
             
-            # For each synthetic record, get distance to nearest real record
-            min_distances = distances.min(axis=1)
+            # Compute BASELINE: real→real (leave-one-out style)
+            dist_real_to_real = cdist(real_norm.values, real_norm.values, metric='euclidean')
+            np.fill_diagonal(dist_real_to_real, np.inf)  # exclude self-match
+            min_dist_real = dist_real_to_real.min(axis=1)
             
-            # NNDR: ratio of records that are "too close"
-            threshold = np.percentile(min_distances, 10)  # 10th percentile
-            close_ratio = (min_distances < threshold).mean()
+            # NNDR = median(synth→real) / median(real→real)
+            # If ratio < 1, synthetic is CLOSER to real than real is to itself → risky
+            median_synth = np.median(min_dist_synth)
+            median_real = np.median(min_dist_real)
             
-            return float(close_ratio)
+            if median_real < 1e-8:
+                return 0.5  # degenerate case
+            
+            ratio = median_synth / median_real
+            
+            # Map: ratio < 0.5 → high risk (1.0), ratio > 2.0 → low risk (0.0)
+            risk = float(np.clip(1.0 - (ratio - 0.5) / 1.5, 0.0, 1.0))
+            return risk
             
         except Exception as e:
             logger.warning(f"NNDR computation failed: {e}")
@@ -261,29 +277,39 @@ Output a single reassuring, professional sentence."""
     def _compute_membership_risk(self, real: pd.DataFrame, synthetic: pd.DataFrame) -> float:
         """
         Estimate membership inference attack vulnerability.
-        Higher = more vulnerable.
+        Uses a data-adaptive threshold based on real→real distances.
+        Higher = more vulnerable. Returns 0.0 (safe) to 1.0 (risky).
         """
         try:
-            real_sample = real.dropna().sample(n=min(200, len(real)), random_state=42)
-            synthetic_sample = synthetic.dropna().sample(n=min(200, len(synthetic)), random_state=42)
+            n_sample = min(200, len(real), len(synthetic))
+            real_sample = real.dropna().sample(n=n_sample, random_state=42)
+            synthetic_sample = synthetic.dropna().sample(n=n_sample, random_state=42)
             
-            # Normalize
+            # Normalize using real stats
             scaler_mean = real_sample.mean()
             scaler_std = real_sample.std() + 1e-8
-            
             real_norm = (real_sample - scaler_mean) / scaler_std
             synthetic_norm = (synthetic_sample - scaler_mean) / scaler_std
             
-            # Compute distances
-            distances = cdist(synthetic_norm.values, real_norm.values, metric='euclidean')
-            min_distances = distances.min(axis=1)
+            # Compute real→real baseline distances (for adaptive threshold)
+            dist_real_to_real = cdist(real_norm.values, real_norm.values, metric='euclidean')
+            np.fill_diagonal(dist_real_to_real, np.inf)
+            real_nn_dists = dist_real_to_real.min(axis=1)
             
-            # Records with very small distances are potential "copies"
-            # Risk = proportion of nearly identical records
-            copy_threshold = 0.1  # Very close in normalized space
-            copy_ratio = (min_distances < copy_threshold).mean()
+            # Adaptive threshold: 5th percentile of real→real NN distances
+            # If a synthetic record is closer than this, it's suspiciously close
+            copy_threshold = np.percentile(real_nn_dists, 5)
+            copy_threshold = max(copy_threshold, 0.01)  # floor to prevent near-zero
             
-            return float(min(1.0, copy_ratio * 5))  # Scale up for risk
+            # Compute synthetic→real distances
+            dist_synth_to_real = cdist(synthetic_norm.values, real_norm.values, metric='euclidean')
+            min_dist_synth = dist_synth_to_real.min(axis=1)
+            
+            # Risk = proportion of synthetic records closer than the adaptive threshold
+            copy_ratio = (min_dist_synth < copy_threshold).mean()
+            
+            # No artificial multiplier — the ratio itself is the risk
+            return float(np.clip(copy_ratio, 0.0, 1.0))
             
         except Exception as e:
             logger.warning(f"Membership risk failed: {e}")
@@ -292,21 +318,33 @@ Output a single reassuring, professional sentence."""
     def _compute_attribute_disclosure_risk(self, real: pd.DataFrame, synthetic: pd.DataFrame) -> float:
         """
         Measure attribute disclosure risk.
-        If knowing some attributes allows precise reconstruction of others.
+        Checks if synthetic data reveals exact real attribute values.
+        NOT penalizing preserved correlations (that's a sign of quality, not risk).
+        Returns 0.0 (safe) to 1.0 (risky).
         """
         try:
-            # Check correlation preservation (too perfect = leak risk)
-            real_corr = real.dropna().corr()
-            synthetic_corr = synthetic.dropna().corr()
+            real_clean = real.dropna()
+            synth_clean = synthetic.dropna()
             
-            # If correlations are too similar, synthetic might reveal structure
-            corr_diff = (real_corr - synthetic_corr).abs().mean().mean()
+            # Check per-column: what fraction of synthetic values are exact matches
+            # to values in the real dataset (for numeric columns, within a small tolerance)
+            exact_match_ratios = []
+            for col in real_clean.columns:
+                if col not in synth_clean.columns:
+                    continue
+                real_vals = set(real_clean[col].round(4).values)
+                synth_vals = synth_clean[col].round(4).values
+                match_ratio = sum(1 for v in synth_vals if v in real_vals) / len(synth_vals)
+                exact_match_ratios.append(match_ratio)
             
-            # Very low difference = synthetic preserves too much structure
-            # Map to risk: corr_diff < 0.1 = high risk, > 0.3 = low risk
-            risk = max(0, 1 - corr_diff * 3)
+            if not exact_match_ratios:
+                return 0.5
             
-            return float(risk)
+            avg_match = np.mean(exact_match_ratios)
+            
+            # Map: avg_match > 0.9 → high risk (exact copy), < 0.3 → low risk
+            risk = float(np.clip((avg_match - 0.3) / 0.6, 0.0, 1.0))
+            return risk
             
         except Exception as e:
             logger.warning(f"Attribute disclosure failed: {e}")
@@ -314,7 +352,11 @@ Output a single reassuring, professional sentence."""
 
     def _compute_distribution_overlap(self, real: pd.DataFrame, synthetic: pd.DataFrame) -> float:
         """
-        Compute distribution overlap using KS test.
+        Compute distribution similarity as a UTILITY metric (not privacy risk).
+        High overlap = good synthetic data quality (NOT a risk signal).
+        For privacy purposes, we invert: very high overlap (>0.95) is slightly suspicious,
+        but moderate overlap (0.5-0.9) is healthy and expected.
+        Returns 0.0 (safe/good divergence) to 1.0 (exact copy risk).
         """
         try:
             overlaps = []
@@ -324,26 +366,39 @@ Output a single reassuring, professional sentence."""
                     synth_vals = synthetic[col].dropna()
                     
                     if len(real_vals) > 10 and len(synth_vals) > 10:
-                        # KS statistic: 0 = identical, 1 = completely different
                         ks_stat, _ = stats.ks_2samp(real_vals, synth_vals)
-                        overlap = 1 - ks_stat  # Convert to overlap
+                        overlap = 1 - ks_stat  # 0=totally different, 1=identical
                         overlaps.append(overlap)
             
-            if overlaps:
-                return float(np.mean(overlaps))
-            return 0.5
+            if not overlaps:
+                return 0.5
+            
+            avg_overlap = float(np.mean(overlaps))
+            
+            # Only flag as risky if overlap is suspiciously high (>0.95 = near-copy)
+            # Healthy synthetic data typically has overlap 0.5-0.9
+            if avg_overlap > 0.95:
+                risk = float(np.clip((avg_overlap - 0.95) / 0.05, 0.0, 1.0))
+            else:
+                risk = 0.0  # Normal synthetic data — not a privacy concern
+            
+            return risk
             
         except Exception as e:
             logger.warning(f"Distribution overlap failed: {e}")
-            return 0.5
+            return 0.3
 
     def _compute_aggregate_score(self, metrics: Dict[str, float]) -> float:
-        """Aggregate metrics into single privacy score (0=safe, 1=risky)"""
+        """
+        Aggregate metrics into single privacy score (0=safe, 1=risky).
+        Weights emphasize record-level risks (NNDR, membership) over
+        statistical similarity (distribution overlap).
+        """
         weights = {
-            'nndr_score': 0.3,
-            'membership_inference_risk': 0.4,
-            'attribute_disclosure_risk': 0.2,
-            'distribution_overlap': 0.1
+            'nndr_score': 0.30,
+            'membership_inference_risk': 0.35,
+            'attribute_disclosure_risk': 0.25,
+            'distribution_overlap': 0.10
         }
         
         score = 0.0
@@ -351,7 +406,8 @@ Output a single reassuring, professional sentence."""
         
         for metric, weight in weights.items():
             if metric in metrics:
-                score += metrics[metric] * weight
+                val = float(np.clip(metrics[metric], 0.0, 1.0))
+                score += val * weight
                 total_weight += weight
         
         return score / total_weight if total_weight > 0 else 0.5

@@ -643,7 +643,7 @@ Output concise professional paragraph."""
             trace_str = self._truncate_context(str(trace), 1000)
             context_str = self._truncate_context(str(context), 200)
             
-            prompt = f"""You are a world-class Machine Learning Engineer presenting results.
+            prompt = f"""You are Vulpix, an expert, precision-driven AI Data Scientist.
 Summarize this modeling breakthrough.
 Highlight the chosen architecture and its performance.
 Explain why this result positions the user for success.

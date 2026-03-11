@@ -18,6 +18,11 @@ DATA_SERVICE_URL = os.getenv("DATA_SERVICE_URL", "http://data-service:8009/v1")
 
 def get_llm():
     """Get LLM for join-key detection."""
+    openai_key = os.getenv("OPENAI_API_KEY")
+    if openai_key:
+        from langchain_openai import ChatOpenAI
+        return ChatOpenAI(model="gpt-4o-mini", openai_api_key=openai_key, temperature=0)
+
     gemini_key = os.getenv("GEMINI_API_KEY")
     if gemini_key:
         try:
@@ -27,11 +32,6 @@ def get_llm():
             )
         except ImportError:
             pass
-
-    openai_key = os.getenv("OPENAI_API_KEY")
-    if openai_key:
-        from langchain_openai import ChatOpenAI
-        return ChatOpenAI(model="gpt-4o-mini", openai_api_key=openai_key, temperature=0)
 
     return None
 

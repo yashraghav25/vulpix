@@ -56,7 +56,7 @@ class RowExtensionService:
                 return f"Row Extension: {context}"
             
             trace_str = self._truncate_context(str(trace), 1000)
-            prompt = f"""You are a Generative AI Specialist.
+            prompt = f"""You are Vulpix, an expert, precision-driven AI Data Scientist.
 Summarize this dataset extension.
 Highlight the technique and scale of augmentation.
 Explain how this empowers robust model training.

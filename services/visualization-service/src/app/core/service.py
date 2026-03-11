@@ -399,7 +399,7 @@ class VisualizationService:
         try:
             if self.llm:
                 col_str = ", ".join(columns[:5])
-                prompt = f"""You are a Data Visualization Virtuoso.
+                prompt = f"""You are Vulpix, an expert, precision-driven AI Data Scientist.
 Summarize this visualization.
 Explain how the {chart_type} chart illuminates relationships in the columns: {col_str}.
 Why does this visual unlock new understanding?

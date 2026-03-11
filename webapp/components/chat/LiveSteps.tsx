@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { CheckCircle, Loader2, AlertCircle, Circle, ChevronRight, Clock } from 'lucide-react';
+import { CheckCircle, Loader2, AlertCircle, Circle, ChevronRight, Clock, Brain } from 'lucide-react';
 import { WorkflowStep } from '@/lib/types';
 
 interface Step {
@@ -52,6 +52,7 @@ export function LiveSteps({ isActive, requestPayload, abortSignal, onComplete, o
     const [traces, setTraces] = useState<string[]>([]);
     const [isConnected, setIsConnected] = useState(false);
     const [consultantAdvice, setConsultantAdvice] = useState<string>('');
+    const [isConsultantThinking, setIsConsultantThinking] = useState(false);
     const [elapsedTick, setElapsedTick] = useState(0);
 
     // Tick every second to update running timer display
@@ -69,6 +70,7 @@ export function LiveSteps({ isActive, requestPayload, abortSignal, onComplete, o
         setPlan([]);
         setTraces([]);
         setCurrentStep(-1);
+        setIsConsultantThinking(true);
 
         try {
             const response = await fetch('/api/chat/stream', {
@@ -131,6 +133,7 @@ export function LiveSteps({ isActive, requestPayload, abortSignal, onComplete, o
                                 break;
 
                             case 'plan':
+                                setIsConsultantThinking(false);
                                 localPlan = data.steps.map((s: any) => ({
                                     tool_name: s.tool_name,
                                     description: s.description,
@@ -182,6 +185,7 @@ export function LiveSteps({ isActive, requestPayload, abortSignal, onComplete, o
 
                             case 'consultant_advice':
                                 setConsultantAdvice(data.content || '');
+                                setIsConsultantThinking(false);
                                 setStatus('Data Consultant analysis complete');
                                 break;
 
@@ -294,6 +298,19 @@ export function LiveSteps({ isActive, requestPayload, abortSignal, onComplete, o
                         className="h-full bg-gradient-to-r from-violet-500 to-fuchsia-500 transition-all duration-500 ease-out"
                         style={{ width: `${progress}%` }}
                     />
+                </div>
+            )}
+
+            {/* Data Consultant Thinking Card */}
+            {isConsultantThinking && plan.length === 0 && (
+                <div className="flex items-center gap-3 mb-3 px-3 py-3 rounded-lg bg-amber-50 border border-amber-200 animate-pulse">
+                    <div className="w-8 h-8 rounded-full bg-amber-100 flex items-center justify-center shrink-0">
+                        <Brain className="w-4 h-4 text-amber-600" />
+                    </div>
+                    <div className="flex-1">
+                        <p className="text-sm font-semibold text-amber-900">Data Consultant is thinking...</p>
+                        <p className="text-[11px] text-amber-600/80">Analyzing your request and enriching it with expert context</p>
+                    </div>
                 </div>
             )}
 

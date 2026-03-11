@@ -84,7 +84,7 @@ class GeneratorToolAgent:
             numeric_cols = df.select_dtypes(include=['number']).columns.tolist()
             categorical_cols = [c for c in df.columns if c not in numeric_cols]
             
-            prompt = f"""You are a synthetic data generation expert. Decide optimal parameters.
+            prompt = f"""You are Vulpix, an expert synthetic data generation specialist. Decide optimal generation parameters.
 
 ## User Request
 "{user_specification}"
@@ -95,12 +95,24 @@ class GeneratorToolAgent:
 - Numeric columns: {len(numeric_cols)} ({numeric_cols[:5]}...)
 - Categorical columns: {len(categorical_cols)} ({categorical_cols[:5]}...)
 
-## Available Models
-- masked_predictor: ALWAYS USE THIS if the user DOES NOT explicitly specify a particular number of rows to generate.
-- copula: ALWAYS USE THIS PREFERABLY if the user DOES ask for a specific number of rows to generate (fast statistical approach).
-- ctgan: Good balance of quality and speed for mixed data.
-- tvae: Best for high dimensional data or when speed is needed. Variational autoencoder.
-- tabudiff: Best for complex distributions. Diffusion model, highest quality but slower.
+## Model Selection Decision Tree (FOLLOW THIS STRICTLY)
+
+**Step 1: Does the user specify a number of rows to generate?**
+- YES (e.g., "generate 500 rows", "create 2000 samples") → Go to Step 2a
+- NO (e.g., "generate synthetic data", "augment my data") → Use `masked_predictor`
+
+**Step 2a: Choose model based on dataset characteristics:**
+- Dataset < 500 rows → `copula` (fast, reliable with small data)
+- Dataset 500–5000 rows AND mostly numeric → `copula` (preserves correlations well)
+- Dataset 500–5000 rows AND mixed types → `ctgan` (handles mixed types best)
+- Dataset > 5000 rows → `copula` (fastest, scales well)
+
+**Step 2b: User overrides (HIGHEST PRIORITY — always obey these):**
+- User says "tvae" or "vae" → `tvae`
+- User says "ctgan" → `ctgan`
+- User says "tabudiff" or "diffusion" or "best quality" → `tabudiff`
+- User says "copula" or "fast" → `copula`
+- User says "masked" or "predict" → `masked_predictor`
 
 ## Hyperparameter Guidelines
 Epochs based on dataset size:
@@ -111,9 +123,11 @@ Epochs based on dataset size:
 
 Batch size: 100-500 (smaller for small datasets)
 
+num_rows: If user specified a number, use it. If not, default to the original dataset size ({n_rows}).
+
 ## Output
 Respond with ONLY a JSON object (no markdown):
-{{"model_type": "ctgan", "epochs": 100, "batch_size": 500, "num_rows": 1000}}
+{{"model_type": "copula", "epochs": 100, "batch_size": 500, "num_rows": 1000}}
 """
             
             response = self.llm.invoke(prompt)

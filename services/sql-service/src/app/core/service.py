@@ -21,6 +21,11 @@ DATA_SERVICE_URL = os.getenv("DATA_SERVICE_URL", "http://data-service:8009/v1")
 
 def get_llm():
     """Get LLM for NL-to-SQL translation."""
+    openai_key = os.getenv("OPENAI_API_KEY")
+    if openai_key:
+        from langchain_openai import ChatOpenAI
+        return ChatOpenAI(model="gpt-4o-mini", openai_api_key=openai_key, temperature=0)
+
     gemini_key = os.getenv("GEMINI_API_KEY")
     if gemini_key:
         try:
@@ -30,11 +35,6 @@ def get_llm():
             )
         except ImportError:
             pass
-
-    openai_key = os.getenv("OPENAI_API_KEY")
-    if openai_key:
-        from langchain_openai import ChatOpenAI
-        return ChatOpenAI(model="gpt-4o-mini", openai_api_key=openai_key, temperature=0)
 
     return None
 
@@ -58,7 +58,7 @@ def _download_dataset(dataset_url: str) -> pd.DataFrame:
 # QUERY VALIDATION & SAFEGUARDS
 # =============================================================================
 
-DANGEROUS_KEYWORDS = ["DROP", "DELETE", "UPDATE", "INSERT", "ALTER", "TRUNCATE", "CREATE"]
+DANGEROUS_KEYWORDS = ["DROP", "DELETE", "UPDATE", "INSERT", "ALTER", "TRUNCATE", "CREATE", "COPY", "IMPORT"]
 
 def _validate_and_wrap_query(query: str) -> tuple[str, list]:
     """Validate query for risky patterns and wrap with limits & safety checks."""
@@ -193,6 +193,8 @@ class SQLService:
         # 4. Execute with DuckDB & Hard Limits
         try:
             conn = duckdb.connect()
+            # Security limits
+            conn.execute("SET enable_external_access=false")
             # Enforce 1GB Memory Limit
             conn.execute("PRAGMA memory_limit='1GB'")
             # Limit Threads to prevent CPU starvation

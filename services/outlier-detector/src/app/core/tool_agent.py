@@ -82,7 +82,7 @@ class OutlierDetectorToolAgent:
             for col in numeric_cols[:10]:
                 stats_info.append(f"- {col}: min={df[col].min():.2f}, max={df[col].max():.2f}, mean={df[col].mean():.2f}, std={df[col].std():.2f}")
             
-            prompt = f"""Decide outlier detection parameters based on user request and data.
+            prompt = f"""You are Vulpix, an expert data quality specialist. Decide outlier detection parameters based on user request and data.
 
 ## User Request
 "{user_specification}"
@@ -94,22 +94,31 @@ class OutlierDetectorToolAgent:
 ## Column Statistics
 {chr(10).join(stats_info) if stats_info else "No numeric columns"}
 
-## Available Options
-Methods:
-- iqr: Interquartile Range - good for skewed data (threshold: 1.5 standard, 3.0 lenient)
-- zscore: Z-score - good for normal distributions (threshold: 3.0 standard, 2.0 strict)
-- isolation_forest: ML-based - good for complex patterns
+## Parameters to Decide
 
-Actions:
-- flag: Add _is_outlier column (default, non-destructive)
-- remove: Delete outlier rows
-- cap: Cap values at thresholds
+### method
+Decision Tree:
+1. User explicitly mentions "zscore" / "z-score" → `zscore`
+2. User explicitly mentions "isolation forest" / "forest" → `isolation_forest`
+3. User explicitly mentions "iqr" → `iqr`
+4. Data has high skewness (look at min/max spread vs mean) → `iqr` (robust to skew)
+5. Data looks roughly normal (mean ≈ median, symmetric spread) → `zscore`
+6. Many numeric columns (>5) with complex interactions → `isolation_forest`
+7. Default → `iqr`
 
-## Rules
-1. If user says "strict" or "aggressive" → lower threshold
-2. If user says "remove" or "delete" → action="remove"
-3. If user says "cap" or "clip" or "winsorize" → action="cap"
-4. Default: method="iqr", threshold=1.5, action="flag"
+### threshold
+- For IQR: 1.5 (standard), 1.0 (strict/aggressive), 2.5–3.0 (lenient/relaxed)
+- For Z-score: 3.0 (standard), 2.0 (strict), 4.0 (lenient)
+- For isolation_forest: ignored (uses contamination parameter internally)
+- If user says "strict" / "aggressive" → lower threshold
+- If user says "lenient" / "relaxed" → higher threshold
+
+### action
+Decision Tree:
+1. User says "remove" / "delete" / "drop" → `remove` (CAUTION: destructive)
+2. User says "cap" / "clip" / "winsorize" → `cap` (replaces extremes with boundary values)
+3. User says "flag" / "mark" / "identify" → `flag` (non-destructive, adds column)
+4. Default → `flag` (safest, non-destructive — always prefer this unless user explicitly asks otherwise)
 
 ## Output
 Respond with ONLY a JSON object (no markdown):

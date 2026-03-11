@@ -91,7 +91,7 @@ class ModelingToolAgent:
                 nunique = df[col].nunique()
                 columns_info.append(f"- {col}: {dtype}, {nunique} unique values")
             
-            prompt = f"""Decide ML modeling parameters based on user request and dataset.
+            prompt = f"""You are Vulpix, an expert ML engineer. Decide ML modeling parameters based on user request and dataset.
 
 ## User Request
 "{user_specification}"
@@ -99,16 +99,29 @@ class ModelingToolAgent:
 ## Dataset Columns
 {chr(10).join(columns_info)}
 
-## Options
-target_column: Which column to predict (must be from the list above)
-task_type: "classification" (if target is categorical/binary) or "regression" (if target is numeric/continuous)
-model_type: "xgboost" (best accuracy), "random_forest" (interpretable), "lightgbm" (fast)
+## Parameters to Decide
 
-## Rules
-1. If user mentions a column name, that's likely the target
-2. If target has few unique values (2-10), it's classification
-3. If target has many unique numeric values, it's regression
-4. Default to xgboost unless user mentions speed (lightgbm) or interpretability (random_forest)
+### target_column (Which column to predict)
+Decision Tree:
+1. If user explicitly mentions a column name → use that column
+2. If user says "predict X" or "classify X" → X is the target
+3. If no column mentioned, look for common target names: target, label, class, y, outcome, result, category, survived, churn, fraud, default, price, salary
+4. If still ambiguous → pick the LAST column in the dataset (common ML convention)
+
+### task_type ("classification" or "regression")
+Decision Tree:
+1. If user says "classify", "predict category", "detect fraud" → `classification`
+2. If user says "predict value", "estimate price", "forecast" → `regression`
+3. If target column has ≤10 unique values → `classification`
+4. If target column has >10 unique numeric values → `regression`
+5. If target is binary (0/1, yes/no, true/false) → `classification`
+
+### model_type ("xgboost", "random_forest", "lightgbm")
+Decision Tree:
+1. If user says "fast" or "quick" → `lightgbm` (fastest training)
+2. If user says "interpretable" or "explain" → `random_forest` (feature importance is human-readable)
+3. If user says "best" or "accurate" → `xgboost` (competition-winning accuracy)
+4. Default → `xgboost`
 
 ## Output
 Respond with ONLY a JSON object (no markdown):

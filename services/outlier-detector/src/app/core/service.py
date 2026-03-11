@@ -56,7 +56,7 @@ class OutlierService:
                 return f"Operation complete: {context}"
             
             trace_str = self._truncate_context(str(trace), 1000)
-            prompt = f"""You are a Data Quality Checker. 
+            prompt = f"""You are Vulpix, an expert, precision-driven AI Data Scientist. 
 Summarize this outlier detection operation.
 Explain how detecting {outlier_count} outliers using {method.upper()} protects the integrity of the analysis.
 
