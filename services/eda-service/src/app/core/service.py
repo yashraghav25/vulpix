@@ -341,8 +341,7 @@ ANALYSIS_DISPATCH = {
     "summary": _perform_summary,
     "correlation": _perform_correlation,
     "missingness": _perform_missingness,
-    "outliers": _perform_outliers,
-    "narrative": _generate_narrative_text
+    "outliers": _perform_outliers
 }
 
 

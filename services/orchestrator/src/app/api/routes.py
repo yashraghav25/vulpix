@@ -4,6 +4,7 @@ import uuid
 import json
 import logging
 import asyncio
+import requests
 from datetime import datetime
 from fastapi import APIRouter, HTTPException, Depends
 from fastapi.responses import StreamingResponse

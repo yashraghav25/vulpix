@@ -223,20 +223,51 @@ Output concise professional paragraph."""
             # --- TEMPORAL DATA DETECTION (Leakage Prevention) ---
             is_temporal = False
             time_cols = []
+            sort_col = None
             for col in df.columns:
                 if col == target_column: continue
-                if pd.api.types.is_datetime64_any_dtype(df[col]) or any(k in col.lower() for k in ['date', 'time', 'timestamp', 'year', 'month']):
-                     is_temporal = True
-                     time_cols.append(col)
-                     break
+                # Check native datetime type first
+                if pd.api.types.is_datetime64_any_dtype(df[col]):
+                    is_temporal = True
+                    time_cols.append(col)
+                    sort_col = col
+                    break
+                # Check name heuristics for string-encoded dates
+                if any(k in col.lower() for k in ['date', 'time', 'timestamp', 'year', 'month']):
+                    # Attempt to parse as datetime
+                    try:
+                        parsed = pd.to_datetime(df[col], errors='coerce', infer_datetime_format=True)
+                        if parsed.notna().sum() > len(df) * 0.5:
+                            df[col] = parsed
+                            is_temporal = True
+                            time_cols.append(col)
+                            sort_col = col
+                            trace.append(f"Parsed '{col}' from string to datetime for chronological splitting.")
+                            break
+                    except Exception:
+                        pass
 
             # 3. Split data (Chronological vs Random)
             test_size = config.get('test_size', 0.2)
-            if is_temporal:
-                 trace.append(f"DATA STRUCTURE DETECTED: Temporal/Time-Series variables found ({time_cols}). Enforcing chronological split to prevent target leakage. Random shuffling disabled.")
+            if is_temporal and sort_col:
+                 # Sort by the detected time column BEFORE splitting to guarantee chronological order
+                 df_sorted = df.sort_values(by=sort_col).reset_index(drop=True)
+                 # Re-derive X_encoded and y from sorted df
+                 X_sorted = df_sorted.drop(columns=[target_column])
+                 y_sorted = df_sorted[target_column]
+                 if label_encoder is not None:
+                     y_sorted = pd.Series(label_encoder.transform(y_sorted), index=y_sorted.index)
+                 # Re-preprocess sorted features
+                 proc_res_sorted = preprocessor.fit_transform(X_sorted)
+                 X_encoded_sorted = proc_res_sorted["preprocessed"]
+                 
+                 trace.append(f"DATA STRUCTURE DETECTED: Temporal variables found ({time_cols}). Sorted by '{sort_col}' and enforcing chronological split to prevent target leakage. Random shuffling disabled.")
                  X_train, X_test, y_train, y_test = train_test_split(
-                     X_encoded, y, test_size=test_size, shuffle=False
+                     X_encoded_sorted, y_sorted, test_size=test_size, shuffle=False
                  )
+                 # Update X_encoded and y references for CV later
+                 X_encoded = X_encoded_sorted
+                 y = y_sorted
             else:
                  X_train, X_test, y_train, y_test = train_test_split(
                      X_encoded, y, test_size=test_size, random_state=42

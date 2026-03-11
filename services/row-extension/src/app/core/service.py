@@ -56,9 +56,9 @@ class RowExtensionService:
                 return f"Row Extension: {context}"
             
             trace_str = self._truncate_context(str(trace), 1000)
-            prompt = f"""You are a Generative AI Specialist. 
+            prompt = f"""You are a Generative AI Specialist.
 Summarize this dataset extension.
-Highlight the advanced technique used ({method}) and the scale of augmentation ({rows_added} new rows).
+Highlight the technique and scale of augmentation.
 Explain how this empowers robust model training.
 
 Trace: {trace_str}

@@ -129,10 +129,15 @@ Respond with ONLY a JSON object (no markdown):
             result = json.loads(content)
             
             # Ensure defaults
-            result.setdefault("model_type", "ctgan")
             result.setdefault("epochs", 100)
             result.setdefault("batch_size", 500)
-            result.setdefault("num_rows", 1000)
+            
+            # The user requested copula if num_rows is specified, otherwise masked_predictor
+            if "num_rows" in result and result.get("num_rows"):
+                result.setdefault("model_type", "copula")
+            else:
+                result.setdefault("model_type", "masked_predictor")
+                result.setdefault("num_rows", 1000)
             
             logger.info(f"LLM decision: {result}")
             return result

@@ -326,7 +326,7 @@ class VisualizationService:
                     filename = f"fallback_{fallback_chart}.{output_format}"
                     result = self._upload_artifact(viz_data, user_id, filename, output_format, thread_id)
                     
-                    summary = self._generate_summary(trace, f"Fallback {fallback_chart.title()} Chart")
+                    summary = self._generate_summary(trace, f"Fallback {fallback_chart.title()} Chart", columns_used)
                     
                     return {
                         "artifact_id": result["artifact_id"],

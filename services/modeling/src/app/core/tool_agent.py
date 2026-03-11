@@ -67,7 +67,15 @@ class ModelingToolAgent:
             
         except Exception as e:
             logger.warning(f"Analysis failed ({e}), using defaults")
-            return {"target_column": None, "task_type": "classification", "model_type": "xgboost"}
+            # Still try to download and pick last column as target
+            try:
+                response = requests.get(dataset_url, timeout=60)
+                response.raise_for_status()
+                df = load_dataframe_from_content(response.content, dataset_url, nrows=100)
+                return self._heuristic_analyze(user_specification or "", df)
+            except Exception:
+                # Absolute last resort - return classification with unknown target
+                return {"target_column": None, "task_type": "classification", "model_type": "xgboost"}
 
     def _llm_analyze(
         self,
@@ -120,17 +128,27 @@ Respond with ONLY a JSON object (no markdown):
             
             # Validate target column exists
             if result.get("target_column") and result["target_column"] not in df.columns:
-                result["target_column"] = None
+                result["target_column"] = None  # Will be fixed by _validate_llm_target
             
             result.setdefault("task_type", "classification")
             result.setdefault("model_type", "xgboost")
             
             logger.info(f"LLM decision: {result}")
+            # Validate that LLM gave a real column; fall back to heuristics if not
+            result = self._validate_llm_target(result, df, user_specification)
             return result
             
         except Exception as e:
             logger.warning(f"LLM analysis failed: {e}")
             return None
+
+    def _validate_llm_target(self, result: dict, df: pd.DataFrame, user_specification: str) -> dict:
+        """If LLM returned bad target, fall back to heuristics"""
+        if not result.get("target_column") or result["target_column"] not in df.columns:
+            # LLM hallucinated column or returned None -> use heuristic
+            heuristic = self._heuristic_analyze(user_specification, df)
+            result["target_column"] = heuristic["target_column"]
+        return result
 
     def _heuristic_analyze(
         self,

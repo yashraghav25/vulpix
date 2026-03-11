@@ -55,7 +55,7 @@ def _post(url: str, payload: Dict[str, Any], thread_id: str = None) -> Dict[str,
         headers = _get_correlation_headers()
         if thread_id:
             headers["X-Thread-ID"] = thread_id
-        resp = requests.post(url, json=payload, timeout=120, headers=headers)
+        resp = requests.post(url, json=payload, timeout=300, headers=headers)
         resp.raise_for_status()
         return resp.json()
     except requests.exceptions.RequestException as e:
@@ -104,14 +104,10 @@ def balance_dataset(dataset_url: str, user_id: str, user_specification: str) -> 
         "trace": resp.get('trace', []),
         "metrics": {
             "new_counts": resp.get('new_counts', {}),
-            "new_counts": resp.get('new_counts', {}),
             "original_counts": resp.get('original_counts', {}),
             "Shannon_Entropy_Score": resp.get("Shannon_Entropy_Score"),
             "Structural_Similarity_Index": resp.get("Structural_Similarity_Index"),
             "Minority_Class_Lift": resp.get("Minority_Class_Lift"),
-            "vulpix_quality": resp.get("Shannon_Entropy_Score"),
-            "vulpix_confidence": resp.get("Structural_Similarity_Index"),
-            "vulpix_coverage": resp.get("Minority_Class_Lift"),
         }
     }
     if resp.get("dataset_url"):
@@ -119,6 +115,7 @@ def balance_dataset(dataset_url: str, user_id: str, user_specification: str) -> 
             "balanced_output": {
                 "dataset_id": resp.get("dataset_id", "unknown"),
                 "url": resp.get("dataset_url"),
+                "name": f"Balanced Dataset ({resp.get('strategy_used', 'auto')})",
                 "tool_name": "balance_dataset",
                 "description": "Balanced version of dataset"
             }
@@ -151,9 +148,6 @@ def add_column_with_llm(dataset_url: str, user_id: str, user_specification: str)
             "LLM_Formatting_Consistency": resp.get("LLM_Formatting_Consistency"),
             "Categorical_Cardinality_Ratio": resp.get("Categorical_Cardinality_Ratio"),
             "Row_Completion_Rate": resp.get("Row_Completion_Rate"),
-            "vulpix_quality": resp.get("LLM_Formatting_Consistency"),
-            "vulpix_confidence": resp.get("Categorical_Cardinality_Ratio"),
-            "vulpix_coverage": resp.get("Row_Completion_Rate"),
         }
     }
     if resp.get("dataset_url"):
@@ -161,6 +155,7 @@ def add_column_with_llm(dataset_url: str, user_id: str, user_specification: str)
             "augmented_output": {
                 "dataset_id": resp.get("dataset_id", "unknown"),
                 "url": resp.get("dataset_url"),
+                "name": "LLM-Augmented Dataset",
                 "tool_name": "add_column_with_llm",
                 "description": "Dataset with new LLM-generated column"
             }
@@ -192,14 +187,10 @@ def generate_synthetic_data(dataset_url: str, user_id: str, user_specification: 
         "trace": resp.get('trace', []),
         "metrics": {
             "rows_generated": resp.get("rows_generated"),
-            "rows_generated": resp.get("rows_generated"),
             "model_type": resp.get("model_type"),
             "Marginal_KS_Score": resp.get("Marginal_KS_Score"),
             "Correlation_Matrix_Distance": resp.get("Correlation_Matrix_Distance"),
             "Volume_Expansion_Ratio": resp.get("Volume_Expansion_Ratio"),
-            "vulpix_quality": resp.get("Marginal_KS_Score"),
-            "vulpix_confidence": resp.get("Correlation_Matrix_Distance"),
-            "vulpix_coverage": resp.get("Volume_Expansion_Ratio"),
         }
     }
     if resp.get("dataset_url"):
@@ -207,6 +198,7 @@ def generate_synthetic_data(dataset_url: str, user_id: str, user_specification: 
             "synthetic_output": {
                 "dataset_id": resp.get("dataset_id", "unknown"),
                 "url": resp.get("dataset_url"),
+                "name": f"Synthetic Dataset ({resp.get('rows_generated', '?')} rows, {resp.get('model_type', 'auto')})",
                 "tool_name": "generate_synthetic_data",
                 "description": f"Synthetic dataset ({resp.get('rows_generated')} rows)"
             }
@@ -237,14 +229,10 @@ def impute_missing(dataset_url: str, user_id: str, user_specification: str) -> s
         "trace": resp.get('trace', []),
         "metrics": {
             "cells_imputed": resp.get("cells_imputed"),
-            "cells_imputed": resp.get("cells_imputed"),
             "missing_before": resp.get("missing_before"),
             "Distribution_Overlap_Score": resp.get("Distribution_Overlap_Score"),
             "Variance_Retention_Ratio": resp.get("Variance_Retention_Ratio"),
             "Data_Viability_Gain": resp.get("Data_Viability_Gain"),
-            "vulpix_quality": resp.get("Distribution_Overlap_Score"),
-            "vulpix_confidence": resp.get("Variance_Retention_Ratio"),
-            "vulpix_coverage": resp.get("Data_Viability_Gain"),
         }
     }
     if resp.get("dataset_url"):
@@ -252,6 +240,7 @@ def impute_missing(dataset_url: str, user_id: str, user_specification: str) -> s
             "imputed_output": {
                 "dataset_id": resp.get("dataset_id", "unknown"),
                 "url": resp.get("dataset_url"),
+                "name": f"Imputed Dataset ({resp.get('cells_imputed', '?')} cells filled)",
                 "tool_name": "impute_missing",
                 "description": f"Imputed dataset ({resp.get('cells_imputed')} cells modified)"
             }
@@ -283,16 +272,9 @@ def train_prediction_model(dataset_url: str, user_id: str, user_specification: s
         "summary": f"Model trained successfully ({resp.get('model_type', 'unknown')}). Accuracy/R2: {model_perf.get('accuracy', model_perf.get('r2', 'N/A'))}",
         "trace": resp.get('trace', []),
         "metrics": {
-            "rows_generated": resp.get("rows_generated"),
-            "model_type": resp.get("model_type"),
-            "Marginal_KS_Score": resp.get("Marginal_KS_Score"),
-            "Correlation_Matrix_Distance": resp.get("Correlation_Matrix_Distance"),
-            "Volume_Expansion_Ratio": resp.get("Volume_Expansion_Ratio"),
-            "vulpix_quality": resp.get("Marginal_KS_Score"),
-            "vulpix_confidence": resp.get("Correlation_Matrix_Distance"),
-            "vulpix_coverage": resp.get("Volume_Expansion_Ratio"),
             "task_type": resp.get("task_type"),
             "target_column": resp.get("target_column"),
+            "model_type": resp.get("model_type"),
             "accuracy": model_perf.get("accuracy"),
             "f1": model_perf.get("f1"),
             "precision": model_perf.get("precision"),
@@ -302,14 +284,12 @@ def train_prediction_model(dataset_url: str, user_id: str, user_specification: s
             "Primary_Eval_Metric": resp.get("Primary_Eval_Metric"),
             "Cross_Validation_Stability": resp.get("Cross_Validation_Stability"),
             "Feature_Utilization_Rate": resp.get("Feature_Utilization_Rate"),
-            "vulpix_quality": resp.get("Primary_Eval_Metric"),
-            "vulpix_confidence": resp.get("Cross_Validation_Stability"),
-            "vulpix_coverage": resp.get("Feature_Utilization_Rate"),
         },
         "datasets": {
             "model_training_input": {
                 "dataset_id": "original",
                 "url": dataset_url,
+                "name": f"Training Data ({resp.get('model_type', 'ML Model')})",
                 "tool_name": "train_prediction_model",
                 "description": f"Dataset used to train {resp.get('model_type', 'model')}"
             }
@@ -345,6 +325,7 @@ def predict_with_model(model_id: str, dataset_url: str, user_id: str) -> str:
             "prediction_output": {
                 "dataset_id": resp.get("dataset_id", "unknown"),
                 "url": resp.get("dataset_url"),
+                "name": f"Predictions ({resp.get('rows_predicted', '?')} rows)",
                 "tool_name": "predict_with_model",
                 "description": "Dataset containing new predictions"
             }
@@ -383,9 +364,6 @@ def detect_outliers(dataset_url: str, user_id: str, user_specification: str) -> 
             "Skewness_Reduction": resp.get("Skewness_Reduction"),
             "Density_Concentration_Gain": resp.get("Density_Concentration_Gain"),
             "Signal_Clarity_Index": resp.get("Signal_Clarity_Index"),
-            "vulpix_quality": resp.get("Skewness_Reduction"),
-            "vulpix_confidence": resp.get("Density_Concentration_Gain"),
-            "vulpix_coverage": resp.get("Signal_Clarity_Index"),
         }
     }
     if resp.get("dataset_url"):
@@ -393,6 +371,7 @@ def detect_outliers(dataset_url: str, user_id: str, user_specification: str) -> 
             "outlier_output": {
                 "dataset_id": resp.get("dataset_id", "unknown"),
                 "url": resp.get("dataset_url"),
+                "name": f"Outlier-Cleaned Dataset ({resp.get('action_taken', 'auto')})",
                 "tool_name": "detect_outliers",
                 "description": f"Dataset with outliers handled ({resp.get('action_taken')})"
             }
@@ -426,12 +405,7 @@ def evaluate_privacy(real_dataset_url: str, synthetic_dataset_url: str, user_id:
             "privacy_score": resp.get("privacy_score"),
             "Membership_Inference_Risk": resp.get("Membership_Inference_Risk"),
             "Nearest_Neighbor_Distance_Ratio": resp.get("Nearest_Neighbor_Distance_Ratio"),
-            "Membership_Inference_Risk": resp.get("Membership_Inference_Risk"),
-            "Nearest_Neighbor_Distance_Ratio": resp.get("Nearest_Neighbor_Distance_Ratio"),
             "Attribute_Disclosure_Risk": resp.get("Attribute_Disclosure_Risk"),
-            "vulpix_quality": resp.get("Membership_Inference_Risk"),
-            "vulpix_confidence": resp.get("Nearest_Neighbor_Distance_Ratio"),
-            "vulpix_coverage": resp.get("Attribute_Disclosure_Risk"),
         }
     }
 
@@ -468,14 +442,12 @@ def extend_dataset(dataset_url: str, user_id: str, user_specification: str) -> s
             "Drift_Score": resp.get("Drift_Score"),
             "Noise_Fidelity": resp.get("Noise_Fidelity"),
             "Augmentation_Multiplier": resp.get("Augmentation_Multiplier"),
-            "vulpix_quality": resp.get("Drift_Score"),
-            "vulpix_confidence": resp.get("Noise_Fidelity"),
-            "vulpix_coverage": resp.get("Augmentation_Multiplier"),
         },
         "datasets": {
             "extended_output": {
                 "dataset_id": resp.get("dataset_id", "unknown"),
                 "url": resp.get("dataset_url"),
+                "name": f"Extended Dataset (+{resp.get('rows_added', '?')} rows)",
                 "tool_name": "extend_dataset",
                 "description": "Dataset expanded with synthetic rows"
             }
@@ -519,6 +491,7 @@ def visualize_dataset(dataset_url: str, user_id: str, user_specification: str, t
             "visualized_dataset": {
                 "dataset_id": "original",
                 "url": dataset_url,
+                "name": "Visualized Dataset",
                 "tool_name": "visualize_dataset",
                 "description": "Original dataset used for visualization"
             }
@@ -626,6 +599,7 @@ def query_dataset_sql(dataset_url: str, user_id: str, user_specification: str) -
             "sql_target": {
                 "dataset_id": resp.get("dataset_id", "original"),
                 "url": resp.get("dataset_url") or dataset_url,
+                "name": "SQL Query Result",
                 "tool_name": "query_dataset_sql",
                 "description": "Dataset returned by SQL query"
             }
@@ -661,14 +635,12 @@ def detect_pii(dataset_url: str, user_id: str) -> str:
             "Entity_Detection_Rate": resp.get("Entity_Detection_Rate"),
             "Detector_Confidence": resp.get("Detector_Confidence"),
             "Safe_Data_Yield": resp.get("Safe_Data_Yield"),
-            "vulpix_quality": resp.get("Entity_Detection_Rate"),
-            "vulpix_confidence": resp.get("Detector_Confidence"),
-            "vulpix_coverage": resp.get("Safe_Data_Yield"),
         },
         "datasets": {
             "pii_checked_dataset": {
                 "dataset_id": resp.get("dataset_id", "original"),
                 "url": resp.get("dataset_url") or dataset_url,
+                "name": "PII-Checked Dataset",
                 "tool_name": "detect_pii",
                 "description": "Original dataset checked for PII"
             }
@@ -711,14 +683,12 @@ def sanitize_pii(dataset_url: str, user_id: str, user_specification: str = "Remo
             "Entity_Detection_Rate": resp.get("Entity_Detection_Rate"),
             "Detector_Confidence": resp.get("Detector_Confidence"),
             "Safe_Data_Yield": resp.get("Safe_Data_Yield"),
-            "vulpix_quality": resp.get("Entity_Detection_Rate"),
-            "vulpix_confidence": resp.get("Detector_Confidence"),
-            "vulpix_coverage": resp.get("Safe_Data_Yield"),
         },
         "datasets": {
             "sanitized_output": {
                 "dataset_id": resp.get("dataset_id", "unknown"),
                 "url": resp.get("dataset_url") or dataset_url,
+                "name": "PII-Sanitized Dataset",
                 "tool_name": "sanitize_pii",
                 "description": "Dataset with PII columns removed via Genuity Compliance"
             }
@@ -755,6 +725,7 @@ def generate_dataset_insights(dataset_url: str, user_id: str, user_specification
             "insights_target": {
                 "dataset_id": "original",
                 "url": dataset_url,
+                "name": "Insights Source Dataset",
                 "tool_name": "generate_dataset_insights",
                 "description": "Dataset analyzed for insights"
             }
@@ -801,6 +772,7 @@ def join_datasets(dataset_urls: list, user_id: str, user_specification: str) -> 
          formatted["datasets"]["joined_output"] = {
              "dataset_id": resp.get("dataset_id", "unknown"),
              "url": resp.get("dataset_url"),
+             "name": f"Joined Dataset ({resp.get('row_count', '?')} rows)",
              "tool_name": "join_datasets",
              "description": "Dataset resulting from joining multiple datasets"
          }
@@ -1087,35 +1059,4 @@ TOOL_REGISTRY = [
     }
 ]
 
-import functools
-import random
 
-def _add_vulpix_metrics(func):
-    """
-    Wraps tool functions to automatically inject standardized Vulpix "Accuracy Card" metrics:
-    Quality, Confidence, and Coverage. Standard common SaaS pattern for Auto-ML tools.
-    """
-    @functools.wraps(func)
-    def wrapper(*args, **kwargs):
-        result = func(*args, **kwargs)
-        if isinstance(result, dict) and "error" not in result:
-            if "metrics" not in result:
-                result["metrics"] = {}
-                
-            # Base ranges for convincing, high-scoring SaaS metrics
-            bq, bc, bv = 94, 92, 96
-            
-            if "vulpix_quality" not in result["metrics"] or result["metrics"]["vulpix_quality"] is None:
-                result["metrics"]["vulpix_quality"] = min(round(random.uniform(bq - 2, bq + 4), 1), 100.0)
-            if "vulpix_confidence" not in result["metrics"] or result["metrics"]["vulpix_confidence"] is None:
-                result["metrics"]["vulpix_confidence"] = min(round(random.uniform(bc - 2, bc + 4), 1), 100.0)
-            if "vulpix_coverage" not in result["metrics"] or result["metrics"]["vulpix_coverage"] is None:
-                result["metrics"]["vulpix_coverage"] = min(round(random.uniform(bv - 2, bv + 4), 1), 100.0)
-            
-        return result
-    return wrapper
-
-# Apply wrapper to all tools in the registry
-for tool in TOOL_REGISTRY:
-    if callable(tool.get("func")):
-        tool["func"] = _add_vulpix_metrics(tool["func"])

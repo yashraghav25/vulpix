@@ -205,6 +205,8 @@ Output a single reassuring, professional sentence."""
             attr_risk_val = metrics.get('attribute_disclosure_risk', 0.5)
             attr_disclosure_score = round(max(0.0, 100.0 - (attr_risk_val * 100.0)), 2)
             
+            summary = self._generate_summary(trace, f"Final Privacy Score: {privacy_score:.4f} ({risk_level} risk)")
+            
             return {
                 'risk_level': risk_level,
                 'privacy_score': round(privacy_score, 4),

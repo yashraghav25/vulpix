@@ -241,6 +241,7 @@ First 20 rows:
                     "codebox_output": {
                         "dataset_id": dataset_id,
                         "url": new_dataset_url,
+                        "name": "Codebox Output Dataset",
                         "tool_name": "process_codebox",
                         "description": "Processed dataset from Codebox custom execution"
                     }

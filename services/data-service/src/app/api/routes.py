@@ -326,7 +326,12 @@ async def upload_dataset(
                 413
             )
         
-        # 3. Parse dataset to get metadata
+        # 3. Sanitize filename
+        safe_filename = sanitize_filename(filename) if filename else "data.csv"
+        if not safe_filename.endswith('.csv'):
+            safe_filename += '.csv'
+        
+        # 4. Parse dataset to get metadata
         try:
             content_bytes = data.encode('utf-8') if isinstance(data, str) else data
             df = load_dataframe_from_content(content_bytes, safe_filename)
@@ -337,13 +342,8 @@ async def upload_dataset(
             row_count = None
             column_count = None
         
-        # 4. Generate dataset_id
+        # 5. Generate dataset_id
         dataset_id = str(uuid.uuid4())
-        
-        # 5. Sanitize filename
-        safe_filename = sanitize_filename(filename) if filename else "data.csv"
-        if not safe_filename.endswith('.csv'):
-            safe_filename += '.csv'
         
         # 6. Upload to GCS (BUG FIX #6: with retry)
         blob_path = f"datasets/{user_id}/{dataset_id}/{safe_filename}"

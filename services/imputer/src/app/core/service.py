@@ -181,7 +181,11 @@ Output a single professional sentence."""
                     if imputed_df.empty:
                         # Fallback 2: Original Data
                         trace.append("Dropping resulted in empty df. Reverting to Original Data.")
-                        metrics = self._compute_metrics(df, imputed_df) if final_strategy != "original_data_fallback" else {}
+                        imputed_df = df.copy()
+                        final_strategy = "original_data_fallback"
+                        metrics = {}
+                    else:
+                        metrics = self._compute_metrics(df, imputed_df)
                         
                     return self._upload_and_return(
                         df=imputed_df,

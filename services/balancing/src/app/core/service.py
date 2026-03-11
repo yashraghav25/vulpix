@@ -209,6 +209,9 @@ class BalancingService:
             # 6.5 Compute rigorous metrics
             metrics = self._compute_metrics(df, final_df, target_column, original_counts, new_counts)
             
+            # 6.8 Generate summary
+            summary = self._generate_summary(trace, strategy_used, original_counts, new_counts)
+            
             # 7. Upload
             upload_result = self._upload_result(
                 final_df, user_id, strategy_used, target_column,
