@@ -8,6 +8,7 @@ import numpy as np
 from typing import Dict, Any
 from common.http_utils import request_with_retry
 from common.data_utils import load_dataframe_from_content
+from scipy import stats
 
 logger = logging.getLogger(__name__)
 
@@ -205,13 +206,13 @@ class BalancingService:
             new_counts = {str(k): int(v) for k, v in final_df[target_column].value_counts().to_dict().items()}
             trace.append(f"Final distribution: {new_counts}")
             
-            # 6. Generate LLM Summary
-            summary = self._generate_summary(trace, strategy_used, original_counts, new_counts)
+            # 6.5 Compute rigorous metrics
+            metrics = self._compute_metrics(df, final_df, target_column, original_counts, new_counts)
             
             # 7. Upload
             upload_result = self._upload_result(
                 final_df, user_id, strategy_used, target_column,
-                original_counts, new_counts, summary, trace
+                original_counts, new_counts, metrics, summary, trace
             )
             return upload_result
 
@@ -240,7 +241,7 @@ class BalancingService:
             # Upload original data
             upload_result = self._upload_result(
                 final_df, user_id, strategy_used, target_column,
-                original_counts, new_counts, summary, trace
+                original_counts, new_counts, {}, summary, trace
             )
             return upload_result
 
@@ -281,6 +282,7 @@ Output a concise, professional summary. Mention if fallback happened.
         target_column: str,
         original_counts: Dict,
         new_counts: Dict,
+        metrics: Dict[str, float],
         summary: str,
         trace: list[str]
     ) -> Dict[str, Any]:
@@ -304,6 +306,9 @@ Output a concise, professional summary. Mention if fallback happened.
                 "dataset_url": result["dataset_url"],
                 "original_counts": original_counts,
                 "new_counts": new_counts,
+                "Shannon_Entropy_Score": metrics.get("Shannon_Entropy_Score"),
+                "Minority_Class_Lift": metrics.get("Minority_Class_Lift"),
+                "Structural_Similarity_Index": metrics.get("Structural_Similarity_Index"),
                 "strategy_used": strategy,
                 "message": summary,
                 "summary": summary,
@@ -312,6 +317,60 @@ Output a concise, professional summary. Mention if fallback happened.
         except requests.exceptions.RequestException as e:
             logger.error(f"Failed to upload balanced dataset: {e}")
             raise ValueError(f"Failed to upload balanced dataset: {e}")
+
+    def _compute_metrics(self, orig_df: pd.DataFrame, new_df: pd.DataFrame, target: str, orig_counts: dict, new_counts: dict) -> Dict[str, float]:
+        """Compute rigorous statistical metrics evaluating the balancing operation."""
+        metrics = {}
+        try:
+            # 1. Shannon Entropy Score (Quality)
+            classes = list(new_counts.values())
+            if len(classes) > 1:
+                # Max entropy happens when all classes are equal
+                max_entropy = stats.entropy([1] * len(classes))
+                actual_entropy = stats.entropy(classes)
+                entropy_score = (actual_entropy / max_entropy) * 100 if max_entropy > 0 else 0
+                metrics["Shannon_Entropy_Score"] = round(float(entropy_score), 2)
+            else:
+                metrics["Shannon_Entropy_Score"] = 0.0
+                
+            # 2. Minority Class Lift (Business)
+            if orig_counts and new_counts:
+                # Find minority class in original
+                minority_class = min(orig_counts.keys(), key=lambda k: int(orig_counts[k]))
+                
+                orig_total = sum(int(v) for v in orig_counts.values())
+                new_total = sum(int(v) for v in new_counts.values())
+                
+                orig_pct = (int(orig_counts[minority_class]) / orig_total) * 100 if orig_total > 0 else 0
+                new_pct = (int(new_counts.get(minority_class, 0)) / new_total) * 100 if new_total > 0 else 0
+                
+                lift = max(0.0, new_pct - orig_pct)
+                metrics["Minority_Class_Lift"] = round(float(lift), 2)
+
+            # 3. Structural Similarity Index (Statistical Integrity)
+            # Evaluate using KS test on continuous features for the minority class
+            minority_class = min(orig_counts.keys(), key=lambda k: int(orig_counts[k]))
+            orig_minority_df = orig_df[orig_df[target].astype(str) == str(minority_class)]
+            new_minority_df = new_df[new_df[target].astype(str) == str(minority_class)]
+            
+            num_cols = [c for c in orig_df.columns if pd.api.types.is_numeric_dtype(orig_df[c]) and c != target]
+            overlaps = []
+            
+            for col in num_cols:
+                real_vals = orig_minority_df[col].dropna()
+                synth_vals = new_minority_df[col].dropna()
+                
+                if len(real_vals) > 5 and len(synth_vals) > 5:
+                    ks_stat, _ = stats.ks_2samp(real_vals, synth_vals)
+                    overlap = max(0.0, 1.0 - ks_stat)
+                    overlaps.append(overlap)
+            
+            metrics["Structural_Similarity_Index"] = round(float(np.mean(overlaps) * 100) if overlaps else 100.0, 2)
+            
+        except Exception as e:
+            logger.warning(f"Failed to compute robust balancing metrics: {e}")
+            
+        return metrics
 
     def _simple_oversample(self, df: pd.DataFrame, target: str, max_count: int) -> pd.DataFrame:
         """Simple random oversampling - duplicate minority class rows"""

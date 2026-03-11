@@ -24,6 +24,9 @@ class ExtendResponse(BaseModel):
     extended_size: int
     method_used: str
     generator_type: Optional[str] = None  # Which generator was used
+    Drift_Score: Optional[float] = None
+    Noise_Fidelity: Optional[float] = None
+    Augmentation_Multiplier: Optional[float] = None
     summary: Optional[str] = None  # LLM-generated summary (Gold Standard)
     message: str
     trace: Optional[list] = []  # Execution trace for debugging

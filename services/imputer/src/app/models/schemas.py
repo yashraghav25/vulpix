@@ -17,6 +17,9 @@ class ImputeResponse(BaseModel):
     dataset_url: str  # GCS signed URL for orchestrator to track
     cells_imputed: int  # Number of cells that were imputed
     missing_before: Dict[str, int]  # Missing counts per column before imputation
+    Distribution_Overlap_Score: Optional[float] = None
+    Data_Viability_Gain: Optional[float] = None
+    Variance_Retention_Ratio: Optional[float] = None
     message: str
     summary: str
     trace: Optional[list] = []

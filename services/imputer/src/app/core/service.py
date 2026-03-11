@@ -8,6 +8,8 @@ from typing import Dict, Any
 
 from common.data_utils import load_dataframe_from_content
 import genuity
+from scipy import stats
+import numpy as np
 
 logger = logging.getLogger(__name__)
 
@@ -123,6 +125,7 @@ Output a single professional sentence."""
                     user_id=user_id,
                     cells_imputed=0,
                     missing_before={},
+                    metrics={},
                     message=summary,
                     summary=summary,
                     trace=trace,
@@ -147,13 +150,16 @@ Output a single professional sentence."""
             # Generate Summary
             summary = self._generate_summary(trace, final_strategy, total_missing)
             
-            # 4. Upload to Data Service and return
-            # 4. Upload to Data Service and return
+            # 4. Compute the rigorous statistical metrics
+            metrics = self._compute_metrics(df, imputed_df)
+            
+            # 5. Upload to Data Service and return
             return self._upload_and_return(
                 df=imputed_df,
                 user_id=user_id,
                 cells_imputed=total_missing,
                 missing_before={k: int(v) for k, v in missing_before.items() if v > 0},
+                metrics=metrics,
                 message=f"Imputation complete using '{final_strategy}' strategy",
                 summary=summary,
                 trace=trace,
@@ -175,14 +181,14 @@ Output a single professional sentence."""
                     if imputed_df.empty:
                         # Fallback 2: Original Data
                         trace.append("Dropping resulted in empty df. Reverting to Original Data.")
-                        imputed_df = df
-                        final_strategy = "original_data_fallback"
+                        metrics = self._compute_metrics(df, imputed_df) if final_strategy != "original_data_fallback" else {}
                         
                     return self._upload_and_return(
                         df=imputed_df,
                         user_id=user_id,
                         cells_imputed=0,
                         missing_before=locals().get('missing_before', {}),
+                        metrics=locals().get('metrics', {}),
                         message=f"Imputation fallback: {final_strategy}",
                         summary=f"Imputation failed ({e}). Reverted to {final_strategy}.",
                         trace=trace,
@@ -237,12 +243,61 @@ Output a single professional sentence."""
                         
         return imputed
 
+    def _compute_metrics(self, df: pd.DataFrame, imputed_df: pd.DataFrame) -> Dict[str, float]:
+        """Compute rigorous statistical metrics evaluating the imputation."""
+        metrics = {}
+        try:
+            # 1. Distribution Overlap Score using KS test (Academic/Quality)
+            overlaps = []
+            variances_retention = []
+            
+            # Find columns that actually had missing values imputed
+            cols_with_missing = df.columns[df.isna().any()].tolist()
+            num_cols = [c for c in cols_with_missing if pd.api.types.is_numeric_dtype(df[c])]
+            
+            for col in num_cols:
+                real_vals = df[col].dropna()
+                synth_vals = imputed_df[col].dropna() # This has the imputed values now
+                
+                if len(real_vals) > 5 and len(synth_vals) > 5:
+                    ks_stat, _ = stats.ks_2samp(real_vals, synth_vals)
+                    overlap = max(0.0, 1.0 - ks_stat)
+                    overlaps.append(overlap)
+                    
+                    # Variance retention
+                    var_real = real_vals.var()
+                    var_synth = synth_vals.var()
+                    if var_real > 0:
+                        retention = min(1.0, float(var_synth / var_real))
+                        variances_retention.append(retention)
+            
+            # 2. Data Viability Gain (Business metric)
+            # What % of originally unusable rows are now fully usable?
+            initial_unusable_rows = df.isna().any(axis=1).sum()
+            final_unusable_rows = imputed_df.isna().any(axis=1).sum()
+            
+            if initial_unusable_rows > 0:
+                rows_recovered = initial_unusable_rows - final_unusable_rows
+                viability_gain = rows_recovered / initial_unusable_rows
+            else:
+                viability_gain = 1.0
+            
+            metrics["Distribution_Overlap_Score"] = round(float(np.mean(overlaps) * 100) if overlaps else 100.0, 2)
+            metrics["Variance_Retention_Ratio"] = round(float(np.mean(variances_retention) * 100) if variances_retention else 100.0, 2)
+            metrics["Data_Viability_Gain"] = round(float(viability_gain * 100), 2)
+            
+        except Exception as e:
+            logger.warning(f"Failed to compute statistical metrics: {e}")
+            
+        return metrics
+
     def _upload_and_return(
         self,
         df: pd.DataFrame,
         user_id: str,
         cells_imputed: int,
         missing_before: Dict[str, int],
+        metrics: Dict[str, float],
         message: str,
         summary: str,
         trace: list,
@@ -271,6 +326,9 @@ Output a single professional sentence."""
                 "dataset_url": result["dataset_url"],
                 "cells_imputed": cells_imputed,
                 "missing_before": missing_before,
+                "Distribution_Overlap_Score": metrics.get("Distribution_Overlap_Score"),
+                "Data_Viability_Gain": metrics.get("Data_Viability_Gain"),
+                "Variance_Retention_Ratio": metrics.get("Variance_Retention_Ratio"),
                 "message": message,
                 "summary": summary,
                 "trace": trace,

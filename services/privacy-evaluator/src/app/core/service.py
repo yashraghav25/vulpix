@@ -195,12 +195,22 @@ Output a single reassuring, professional sentence."""
             trace.append(f"Final Privacy Score: {privacy_score:.4f} ({risk_level} risk)")
             logger.info(f"Privacy evaluation: score={privacy_score:.3f}, risk={risk_level}")
             
-            # Generate summary
-            summary = self._generate_summary(trace, f"Privacy Score: {privacy_score:.4f} ({risk_level} risk)")
+            # Scale attributes to 0-100 where higher is typically better privacy
+            mem_risk_val = metrics.get('membership_inference_risk', 0.5)
+            mem_inference_score = round(max(0.0, 100.0 - (mem_risk_val * 100.0)), 2)
+            
+            nndr_val = metrics.get('nndr_score', 0.5)
+            nndr_score = round(max(0.0, nndr_val * 100.0), 2)  # Higher is safer usually
+            
+            attr_risk_val = metrics.get('attribute_disclosure_risk', 0.5)
+            attr_disclosure_score = round(max(0.0, 100.0 - (attr_risk_val * 100.0)), 2)
             
             return {
                 'risk_level': risk_level,
                 'privacy_score': round(privacy_score, 4),
+                'Membership_Inference_Risk': mem_inference_score,
+                'Nearest_Neighbor_Distance_Ratio': nndr_score,
+                'Attribute_Disclosure_Risk': attr_disclosure_score,
                 'recommendation': recommendation,
                 'metrics': metrics,
                 'message': f"Privacy score: {privacy_score:.4f} ({risk_level} risk)",
@@ -351,6 +361,9 @@ Output a single reassuring, professional sentence."""
         return {
             'risk_level': 'high',
             'privacy_score': 1.0, 
+            'Membership_Inference_Risk': 0.0,
+            'Nearest_Neighbor_Distance_Ratio': 0.0,
+            'Attribute_Disclosure_Risk': 0.0,
             'recommendation': f"Evaluation failed ({message}). TREAT AS HIGH RISK.",
             'metrics': {},
             'message': message,

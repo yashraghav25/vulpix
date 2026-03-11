@@ -6,6 +6,7 @@ import requests
 import pandas as pd
 import numpy as np
 from typing import Dict, Any, List, Optional
+from scipy import stats
 from sklearn.utils import resample
 from common.data_utils import load_dataframe_from_content
 
@@ -194,6 +195,9 @@ Output a single visionary sentence."""
             trace.append(f"Extended to {extended_size} rows (+{rows_added})")
             logger.info(f"Extended from {original_size} to {extended_size} rows using {method}")
             
+            # 4.5 Compute robust metrics
+            metrics = self._compute_metrics(df, extended_df)
+            
             # 5. Upload to Data Service
             result = self._upload_result(
                 df=extended_df,
@@ -201,7 +205,8 @@ Output a single visionary sentence."""
                 method=method,
                 original_size=original_size,
                 extended_size=extended_size,
-                rows_added=rows_added
+                rows_added=rows_added,
+                metrics=metrics
             )
             
             summary = self._generate_summary(trace, f"Extended {original_size} → {extended_size} rows using {method}")
@@ -435,7 +440,8 @@ Output a single visionary sentence."""
         method: str,
         original_size: int,
         extended_size: int,
-        rows_added: int
+        rows_added: int,
+        metrics: Dict[str, float] = None
     ) -> Dict[str, Any]:
         """Upload result to Data Service with retry"""
         csv_data = df.to_csv(index=False)
@@ -455,6 +461,9 @@ Output a single visionary sentence."""
             
             logger.info(f"Uploaded extended dataset: {result['dataset_id']}")
             
+            if metrics is None:
+                metrics = {}
+                
             return {
                 "dataset_id": result["dataset_id"],
                 "dataset_url": result["dataset_url"],
@@ -462,10 +471,61 @@ Output a single visionary sentence."""
                 "original_size": original_size,
                 "extended_size": extended_size,
                 "method_used": method,
+                "Drift_Score": metrics.get("Drift_Score"),
+                "Noise_Fidelity": metrics.get("Noise_Fidelity"),
+                "Augmentation_Multiplier": metrics.get("Augmentation_Multiplier"),
                 "message": f"Extended dataset from {original_size} to {extended_size} rows (+{rows_added}) using {method}"
             }
             
         except requests.exceptions.RequestException as e:
             logger.error(f"Failed to upload result: {e}")
             raise ValueError(f"Failed to upload result: {e}")
+
+    def _compute_metrics(self, orig_df: pd.DataFrame, extended_df: pd.DataFrame) -> Dict[str, float]:
+        """Compute rigorous statistical metrics reflecting data extension quality."""
+        metrics = {}
+        try:
+            # 1. Augmentation Multiplier
+            orig_len = len(orig_df)
+            ext_len = len(extended_df)
+            if orig_len > 0:
+                metrics["Augmentation_Multiplier"] = round(float(ext_len / orig_len), 2)
+            else:
+                metrics["Augmentation_Multiplier"] = 0.0
+                
+            # 2. Drift Score (Based on KS Test) & 3. Noise Fidelity (Correlation difference)
+            num_cols = [c for c in orig_df.columns if pd.api.types.is_numeric_dtype(orig_df[c])]
+            
+            ks_overlaps = []
+            if len(num_cols) > 0:
+                for col in num_cols:
+                    orig_vals = orig_df[col].dropna()
+                    ext_vals = extended_df[col].dropna()
+                    if len(orig_vals) > 5 and len(ext_vals) > 5:
+                        ks_stat, _ = stats.ks_2samp(orig_vals, ext_vals)
+                        ks_overlaps.append(1.0 - ks_stat)
+                
+                # High overlap = Low drift = High Drift Score (max 100)
+                mean_overlap = np.mean(ks_overlaps) if ks_overlaps else 1.0
+                metrics["Drift_Score"] = round(float(mean_overlap * 100), 2)
+            else:
+                metrics["Drift_Score"] = 100.0
+                
+            # 3. Noise Fidelity
+            if len(num_cols) > 1:
+                orig_corr = orig_df[num_cols].corr().fillna(0).values
+                ext_corr = extended_df[num_cols].corr().fillna(0).values
+                mad_corr = np.mean(np.abs(orig_corr - ext_corr))
+                
+                # Fidelity is higher if the structure is preserved smoothly.
+                # Transform MAD (max ~2) to a 0-100 score. Give it some tolerance for noise.
+                fidelity = max(0.0, 100.0 - (mad_corr * 100.0))
+                metrics["Noise_Fidelity"] = round(float(fidelity), 2)
+            else:
+                metrics["Noise_Fidelity"] = 100.0
+                
+        except Exception as e:
+            logger.warning(f"Failed to compute row extension metrics: {e}")
+            
+        return metrics
 

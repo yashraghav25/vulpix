@@ -17,6 +17,9 @@ class PIIDetectResponse(BaseModel):
     summary: str = ""
     dataset_url: str = ""
     dataset_id: str = ""
+    Entity_Detection_Rate: Optional[float] = None
+    Detector_Confidence: Optional[float] = None
+    Safe_Data_Yield: Optional[float] = None
 
 
 class PIISanitizeRequest(BaseModel):
@@ -36,3 +39,6 @@ class PIISanitizeResponse(BaseModel):
     dataset_id: str = ""
     summary: str = ""
     trace: List[str] = []
+    Entity_Detection_Rate: Optional[float] = None
+    Detector_Confidence: Optional[float] = None
+    Safe_Data_Yield: Optional[float] = None

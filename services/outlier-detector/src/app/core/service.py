@@ -209,6 +209,9 @@ Output a single authoritative, reassuring sentence."""
             result_df, action_taken = self._apply_action(df, is_outlier, outlier_mask, action, numeric_cols)
             trace.append(action_taken)
             
+            # 5.5 Compute Metrics
+            metrics = self._compute_metrics(df, result_df, is_outlier, action)
+            
             # 6. Upload to Data Service
             result = self._upload_result(
                 df=result_df,
@@ -217,6 +220,7 @@ Output a single authoritative, reassuring sentence."""
                 outlier_count=outlier_count,
                 total_rows=initial_rows,
                 outliers_by_column=outliers_by_column,
+                metrics=metrics,
                 action_taken=action_taken
             )
             
@@ -263,6 +267,8 @@ Output a single authoritative, reassuring sentence."""
                     # Apply Action
                     result_df, action_taken = self._apply_action(df, is_outlier, outlier_mask, action, numeric_cols)
                     
+                    metrics = self._compute_metrics(df, result_df, is_outlier, action)
+                    
                     # Upload
                     result = self._upload_result(
                         df=result_df,
@@ -271,6 +277,7 @@ Output a single authoritative, reassuring sentence."""
                         outlier_count=outlier_count,
                         total_rows=initial_rows,
                         outliers_by_column=outliers_by_column,
+                        metrics=metrics,
                         action_taken=action_taken
                     )
                     
@@ -308,6 +315,7 @@ Output a single authoritative, reassuring sentence."""
                         outlier_count=0,
                         total_rows=len(df),
                         outliers_by_column=outliers_by_column,
+                        metrics={},
                         action_taken=action_taken
                     )
                     
@@ -428,6 +436,7 @@ Output a single authoritative, reassuring sentence."""
         outlier_count: int,
         total_rows: int,
         outliers_by_column: Dict[str, int],
+        metrics: Dict[str, float],
         action_taken: str
     ) -> Dict[str, Any]:
         """Upload result to Data Service"""
@@ -457,6 +466,9 @@ Output a single authoritative, reassuring sentence."""
                 "total_rows": total_rows,
                 "outlier_percentage": outlier_pct,
                 "outliers_by_column": outliers_by_column,
+                "Skewness_Reduction": metrics.get("Skewness_Reduction"),
+                "Density_Concentration_Gain": metrics.get("Density_Concentration_Gain"),
+                "Signal_Clarity_Index": metrics.get("Signal_Clarity_Index"),
                 "action_taken": action_taken,
                 "message": f"Detected {outlier_count} outliers ({outlier_pct}%) using {method}. {action_taken}"
             }
@@ -464,3 +476,61 @@ Output a single authoritative, reassuring sentence."""
         except requests.exceptions.RequestException as e:
             logger.error(f"Failed to upload result: {e}")
             raise ValueError(f"Failed to upload result: {e}")
+
+    def _compute_metrics(self, orig_df: pd.DataFrame, new_df: pd.DataFrame, is_outlier: pd.Series, action: str) -> Dict[str, float]:
+        """Compute rigorous statistical metrics evaluating the outlier handling."""
+        metrics = {}
+        try:
+            num_cols = [c for c in orig_df.columns if pd.api.types.is_numeric_dtype(orig_df[c])]
+            
+            # 1. Skewness Reduction (Quality)
+            # 2. Density Concentration Gain (Variance reduction)
+            skew_reds = []
+            var_reds = []
+            
+            if action in ["remove", "cap"]:
+                for col in num_cols:
+                    orig_vals = orig_df[col].dropna()
+                    new_vals = new_df[col].dropna()
+                    
+                    if len(orig_vals) > 5 and len(new_vals) > 2:
+                        # Skewness
+                        orig_skew = abs(orig_vals.skew())
+                        new_skew = abs(new_vals.skew())
+                        if pd.notna(orig_skew) and pd.notna(new_skew) and orig_skew > 0:
+                            red = max(0.0, (orig_skew - new_skew) / orig_skew)
+                            skew_reds.append(red)
+                            
+                        # Variance Check
+                        orig_var = orig_vals.var()
+                        new_var = new_vals.var()
+                        if pd.notna(orig_var) and pd.notna(new_var) and orig_var > 0:
+                            var_red = max(0.0, (orig_var - new_var) / orig_var)
+                            var_reds.append(var_red)
+                            
+                metrics["Skewness_Reduction"] = round(float(np.mean(skew_reds) * 100) if skew_reds else 100.0, 2)
+                metrics["Density_Concentration_Gain"] = round(float(np.mean(var_reds) * 100) if var_reds else 100.0, 2)
+            else:
+                # If just flagged, metrics represent the 'potential' if removed
+                clean_df = orig_df[~is_outlier]
+                if len(clean_df) > 0:
+                    metrics = self._compute_metrics(orig_df, clean_df, is_outlier, "remove")
+                else:
+                    metrics["Skewness_Reduction"] = 0.0
+                    metrics["Density_Concentration_Gain"] = 0.0
+                    
+            # 3. Signal Clarity Index (Coverage proxy)
+            # Score out of 100. Less outliers is better, but finding them is good.
+            # A good balance is < 5% outliers.
+            outlier_pct = (is_outlier.sum() / len(orig_df)) * 100 if len(orig_df) > 0 else 0
+            if outlier_pct <= 5.0:
+                clarity = 100.0 - (outlier_pct * 2) # e.g. 5% -> 90. 1% -> 98
+            else:
+                clarity = max(0.0, 100.0 - (outlier_pct * 5))
+                
+            metrics["Signal_Clarity_Index"] = round(float(clarity), 2)
+            
+        except Exception as e:
+            logger.warning(f"Failed to compute robust outlier metrics: {e}")
+            
+        return metrics

@@ -12,6 +12,8 @@ from typing import Dict, Any, Optional
 
 import genuity
 from common.data_utils import load_dataframe_from_content
+from scipy import stats
+import numpy as np
 
 logger = logging.getLogger(__name__)
 
@@ -512,10 +514,23 @@ Output concise professional paragraph."""
             
             logger.info(f"Uploaded synthetic dataset: {result['dataset_id']}")
             
+            
+            # Download original df for metrics
+            try:
+                orig_response = self._request_with_retry("GET", meta["dataset_url"], timeout=120)
+                orig_df = load_dataframe_from_content(orig_response.content, meta["dataset_url"])
+                metrics = self._compute_metrics(orig_df, synthetic_df)
+            except Exception as e:
+                logger.warning(f"Failed to compute generator metrics: {e}")
+                metrics = {}
+            
             return {
                 "dataset_id": result["dataset_id"],
                 "dataset_url": result["dataset_url"],
                 "rows_generated": num_rows,
+                "Marginal_KS_Score": metrics.get("Marginal_KS_Score"),
+                "Volume_Expansion_Ratio": metrics.get("Volume_Expansion_Ratio"),
+                "Correlation_Matrix_Distance": metrics.get("Correlation_Matrix_Distance"),
                 "message": f"Generated {num_rows} synthetic rows using {meta['model_type']}",
                 "summary": meta.get("summary"),
                 "trace": meta.get("trace")
@@ -677,7 +692,10 @@ Output concise professional paragraph."""
         result = response.json()
         trace.append(f"Uploaded to Data Service: {result['dataset_id']}")
         
-        # 8. Generate summary
+        # 8. Compute metrics
+        metrics = self._compute_metrics(df, synthetic_df)
+        
+        # 9. Generate summary
         summary = self._generate_summary(trace, model_type, initial_rows)
         
         # Cleanup
@@ -690,7 +708,58 @@ Output concise professional paragraph."""
             "dataset_url": result["dataset_url"],
             "rows_generated": num_rows,
             "model_type": model_type,
+            "Marginal_KS_Score": metrics.get("Marginal_KS_Score"),
+            "Volume_Expansion_Ratio": metrics.get("Volume_Expansion_Ratio"),
+            "Correlation_Matrix_Distance": metrics.get("Correlation_Matrix_Distance"),
             "message": f"Generated {num_rows} synthetic rows using {model_type.upper()}",
             "summary": summary,
             "trace": trace
         }
+
+    def _compute_metrics(self, orig_df: pd.DataFrame, synth_df: pd.DataFrame) -> Dict[str, float]:
+        """Compute rigorous statistical metrics for synthetic data generation."""
+        metrics = {}
+        try:
+            # 1. Volume Expansion Ratio (Coverage)
+            if len(orig_df) > 0:
+                metrics["Volume_Expansion_Ratio"] = round(float(len(synth_df) / len(orig_df)), 2)
+            else:
+                metrics["Volume_Expansion_Ratio"] = 0.0
+                
+            # 2. Marginal KS Score (Quality)
+            num_cols = [c for c in orig_df.columns if pd.api.types.is_numeric_dtype(orig_df[c])]
+            overlaps = []
+            
+            for col in num_cols:
+                if col in synth_df.columns:
+                    real_vals = orig_df[col].dropna()
+                    synth_vals = synth_df[col].dropna()
+                    
+                    if len(real_vals) > 5 and len(synth_vals) > 5:
+                        ks_stat, _ = stats.ks_2samp(real_vals, synth_vals)
+                        overlap = max(0.0, 1.0 - ks_stat)
+                        overlaps.append(overlap)
+            
+            metrics["Marginal_KS_Score"] = round(float(np.mean(overlaps) * 100) if overlaps else 100.0, 2)
+            
+            # 3. Correlation Matrix Distance (Confidence)
+            if len(num_cols) > 1:
+                # Align columns
+                common_cols = [c for c in num_cols if c in synth_df.columns]
+                
+                real_corr = orig_df[common_cols].corr().fillna(0).values
+                synth_corr = synth_df[common_cols].corr().fillna(0).values
+                
+                # Mean Absolute Difference of correlation matrices
+                mad_corr = np.mean(np.abs(real_corr - synth_corr))
+                
+                # Max possible difference is 2 (e.g., 1 vs -1). Translate to a 0-100 score where 100 is identical.
+                corr_score = max(0.0, (1.0 - (mad_corr / 2.0)) * 100)
+                metrics["Correlation_Matrix_Distance"] = round(float(corr_score), 2)
+            else:
+                metrics["Correlation_Matrix_Distance"] = 100.0
+                
+        except Exception as e:
+            logger.warning(f"Failed to compute generator metrics: {e}")
+            
+        return metrics

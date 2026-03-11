@@ -283,7 +283,38 @@ Output concise professional paragraph."""
             
             # Cross-validation
             cv_scores = cross_val_score(model, X_encoded, y, cv=min(5, len(df)))
-            metrics['cv_mean'] = float(cv_scores.mean())
+            cv_mean = float(cv_scores.mean())
+            cv_std = float(cv_scores.std())
+            metrics['cv_mean'] = cv_mean
+            metrics['cv_std'] = cv_std
+            
+            # Additional rigorous metrics
+            primary_metric = metrics.get('accuracy') if task_type == 'classification' else metrics.get('r2')
+            if primary_metric is not None:
+                metrics['Primary_Eval_Metric'] = round(float(primary_metric * 100), 2)
+            
+            # Stability: if std is 0, score is 100. If std is high (e.g. 0.2), score goes down.
+            # Using 1 - (std / max possible variance) proxy.
+            stability = max(0.0, 100.0 - (cv_std * 100.0))
+            metrics['Cross_Validation_Stability'] = round(stability, 2)
+            
+            # Feature Utilization (Non-zero coefficients / importances)
+            try:
+                if hasattr(model, 'feature_importances_'):
+                    importances = model.feature_importances_
+                    non_zero = np.sum(np.abs(importances) > 1e-5)
+                    utilization = (non_zero / len(importances)) * 100
+                    metrics['Feature_Utilization_Rate'] = round(float(utilization), 2)
+                elif hasattr(model, 'coef_'):
+                    coefs = model.coef_
+                    non_zero = np.sum(np.abs(coefs) > 1e-5)
+                    total_coefs = coefs.size
+                    utilization = (non_zero / total_coefs) * 100 if total_coefs > 0 else 0
+                    metrics['Feature_Utilization_Rate'] = round(float(utilization), 2)
+                else:
+                    metrics['Feature_Utilization_Rate'] = 100.0
+            except:
+                metrics['Feature_Utilization_Rate'] = 100.0
             
             logger.info(f"Model metrics: {metrics}")
             trace.append(f"Training complete. Metrics: {metrics}")
@@ -316,9 +347,12 @@ Output concise professional paragraph."""
                 "task_type": task_type,
                 "model_type": model_type,
                 "target_column": target_column,
-                "message": f"Trained {model_type} for {task_type}. Accuracy/R2: {metrics.get('accuracy', metrics.get('r2', 'N/A')):.4f}",
+                "Primary_Eval_Metric": metrics.get("Primary_Eval_Metric"),
+                "Cross_Validation_Stability": metrics.get("Cross_Validation_Stability"),
+                "Feature_Utilization_Rate": metrics.get("Feature_Utilization_Rate"),
+                "message": f"Trained {model_type} for {task_type}. Accuracy/R2: {main_metric:.4f}",
                 "model_architecture": model_type,
-                "performance_metric": metrics.get('accuracy', metrics.get('r2', 'N/A')),
+                "performance_metric": main_metric,
                 "revolutionary_context": f"Deployed state-of-the-art {model_type} to extract predictive signals.",
                 "summary": summary,
                 "trace": trace
@@ -395,6 +429,9 @@ Output concise professional paragraph."""
                         "task_type": task_type,
                         "model_type": fb_model,
                         "target_column": target_column,
+                        "Primary_Eval_Metric": None,
+                        "Cross_Validation_Stability": None,
+                        "Feature_Utilization_Rate": None,
                         "message": f"Primary failed. Successfully trained fallback {fb_model}. (Auto-Recovered)",
                         "model_architecture": fb_model,
                         "performance_metric": metrics.get('accuracy', metrics.get('r2', 'N/A')),
@@ -460,6 +497,9 @@ Output concise professional paragraph."""
                         "task_type": task_type,
                         "model_type": f"dummy_{task_type}",
                         "target_column": target_column,
+                        "Primary_Eval_Metric": 0.0,
+                        "Cross_Validation_Stability": 0.0,
+                        "Feature_Utilization_Rate": 0.0,
                         "message": f"Training failed ({e}). Fallback to Dummy Model.",
                         "model_architecture": "dummy_fallback",
                         "performance_metric": 0.0,
