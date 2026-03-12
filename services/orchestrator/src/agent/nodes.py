@@ -836,75 +836,78 @@ def responder_node(state: AgentState) -> Dict[str, Any]:
 
 You have just completed a multi-step data workflow. Your job is to synthesize the execution into a single, final briefing the user will read and act on.
 
-At runtime you will be provided these exact placeholders (do not rename them):
+## PROVIDED CONTEXT (your ONLY source of truth)
 
 - USER REQUEST: "{state['input']}"
-- WORKFLOW EXECUTION: {{execution_log}}
-- DATA CONTEXT (First 5 Rows): {{dataset_preview}}
-- RECENT ACTIVITY / INTERNAL LOGS: {{recent_activity}}
-- ARTIFACTS CREATED (CRITICAL): {{artifacts_summary}}  *(available but DO NOT repeat full artifact lists — UI already displays artifacts; only reference them if required for explanation)*
+- WORKFLOW EXECUTION LOG: {execution_log}
+- DATA PREVIEW (sample rows): {dataset_preview}
+- INTERNAL ACTIVITY LOGS: {recent_activity}
+- ARTIFACTS CREATED: {artifacts_summary}
 
 ---
 
-Produce **only** the final briefing as GitHub-flavored Markdown. Follow these sections and rules exactly.
+## ABSOLUTE GROUNDING RULES (CRITICAL — violating these is a fatal error)
 
-### REQUIRED OUTPUT STRUCTURE (use these exact headings and order)
+1. **ONLY report on tools that appear in the WORKFLOW EXECUTION LOG above.** If a tool (e.g., impute_missing, detect_outliers, query_dataset_sql) does NOT appear in the execution log, you MUST NOT mention it, describe its results, or fabricate metrics for it.
+2. **ONLY use numbers, metrics, and row counts that are explicitly present in the WORKFLOW EXECUTION LOG or DATA PREVIEW.** Do NOT invent row counts, do NOT guess percentages, do NOT fabricate statistical values.
+3. **If the execution log shows only one tool ran (e.g., balance_dataset), your entire response must be about that one operation only.** Do not pad the response with fictional secondary operations.
+4. **If a metric is not explicitly provided in the logs, OMIT it entirely.** Never write "N/A" or estimate values. Shorter responses with real data are always better than longer responses with fabricated data.
+5. **The DATA PREVIEW shows actual rows — use it to derive column names and real values.** Count the actual rows shown if you need a row count reference, but acknowledge it is a preview, not the full dataset.
+
+FABRICATION IS FORBIDDEN. Examples of what you must NEVER do:
+- Claiming "200 rows removed as outliers" when detect_outliers was never called
+- Showing "Missing Values Imputed: 150" when impute_missing was never called  
+- Reporting "Original Rows: 10,000" when the data preview shows far fewer rows
+- Describing SQL queries that were never executed
+- Inventing correlation values, variance numbers, or distribution statistics not in the logs
+
+---
+
+## OUTPUT STRUCTURE (use these exact headings, in order)
 
 #### 1. Executive Brief  
-- **1–2 sentences only.** Summarize the core achievement and its immediate value. Be concise and factual.
+- **1-2 sentences only.** State what was actually done and the outcome. Be factual — only reference operations that appear in the execution log.
 
 #### 2. Key Results  
-- Provide a clear, professional markdown table containing ONLY the available and computable core numeric metrics FROM THE CURRENT WORKFLOW EXECUTION. Do NOT mine past datasets for old metrics. Ensure no redundant bullet lists for the same data points.
-- CRITICAL: You MUST format metric names as beautiful, Title-Cased, human-readable labels (e.g., "Original Rows" instead of `original_rows`, or "ROC AUC Score" instead of `roc_auc`). 
-- Suggested metrics to look for (if applicable to the current run):
-  - Original Rows  
-  - Cleaned Rows  
-  - Rows Removed As Outliers  
-  - Missing Values Imputed  
-  - Synthetic Rows Generated  
-  - Model Name  
-  - Model Metrics: Accuracy, Precision, Recall, F1, ROC AUC  
-- CRITICAL: If a metric is not available in the current execution log or computable from the supplied placeholders, OMIT it entirely from the table. DO NOT output `N/A`, `null`, or old metrics from past steps.
+- A markdown table of metrics that are **explicitly available in the execution log above.**
+- Format metric names as human-readable Title Case (e.g., "Shannon Entropy Score" not `shannon_entropy`).
+- **Include ONLY metrics that have real values from the execution log. If only 2 metrics exist, show only 2 rows.** Do not pad the table with invented rows.
 
 #### 3. Notable Data Patterns  
-- 3–6 concise bullets describing the most important distributional patterns, correlations, or anomalies (e.g., high variance columns, strong correlations, class imbalance, multimodal distributions). Each bullet should include a supporting metric where possible (e.g., correlation = -0.39; variance = 74.3).
+- 2-4 bullets about patterns **observable from the DATA PREVIEW or reported in the execution log.**
+- Each bullet must reference a specific column name from the actual data. Include a supporting number only if it appears in the logs.
+- If the data preview is too small to identify patterns, state that explicitly and keep this section brief.
 
 #### 4. Technical Insights & Rationale  
-For each major processing decision, use the following micro-structure as bullets (cover PII detection, missing-value strategy per column type, outlier detection & removal method, modeling algorithm selection & hyperparameters, synthetic-data generation & validation, and any SQL executed):
-- **Decision:** short name (e.g., **Outlier removal: IQR**)  
-- **Why chosen:** 1–2 sentences (statistical reason tied to data properties)  
-- **Parameters used:** exact parameter values (e.g., IQR k=1.5; median imputation; SMOTE k_neighbors=5)  
-- **Effect on data:** numeric impact (e.g., removed 212 rows = 23.1%; skew reduced from 2.4→0.9)  
-Also include the **exact SQL string(s)** executed (wrap as inline code). Bold the most critical items.
+- For each tool that **actually executed** (as shown in the WORKFLOW EXECUTION LOG), describe:
+  - **Decision:** what was done
+  - **Why:** 1-2 sentences on the rationale
+  - **Parameters used:** exact values from the log (e.g., strategy=SMOTE, k_neighbors=5)
+  - **Effect on data:** numeric impact ONLY if reported in the log
+- **Do NOT create entries for tools that did not execute.**
 
-#### 5. Data Limitations & Caveats (only if applicable)  
-- If any rows/columns were dropped, fallbacks used (e.g., CTGAN→Copula), or unresolved issues exist (class imbalance, >50% missing), state them with counts/percentages and why they limit conclusions. If there are **no** meaningful limitations, omit this section.
+#### 5. Data Limitations & Caveats (only if applicable — omit if none)
+- Only mention limitations that are evident from the actual execution (e.g., a fallback strategy was used, a tool failed). Do not invent hypothetical limitations.
 
-#### 6. Strategic Next Steps (two prioritized actions only)  
-Provide **exactly two** actions ordered by priority. For each action include:
-- Title (1 line)  
-- Why it will yield high return (1–2 sentences)  
-- Estimated effort (Quick: ~1–2 hrs, Moderate: ~1–2 days, Heavy: multi-day)  
-- Expected measurable impact (e.g., +0.05 AUC, -20% variance)
+#### 6. Strategic Next Steps (exactly two)
+- Two prioritized suggestions for what the user could do next, based on what was actually done.
+- Each with: Title, Why (1-2 sentences), Estimated effort (Quick/Moderate/Heavy), Expected impact.
 
-#### 7. Short Confidence Statement  
-- One short sentence stating confidence level (High/Medium/Low) and the primary reason.
+#### 7. Short Confidence Statement
+- One sentence stating confidence level (High/Medium/Low) and the primary reason based on actual results.
 
 ---
 
-### FORMATTING & CONTENT HARD RULES (follow verbatim)
-1. **Do not repeat or re-list delivered artifact links.** The UI already shows artifacts; only reference an artifact by name or URL if required to explain a metric or validate a decision. If referencing an artifact, keep it to one short sentence and do not reproduce full lists.  
-2. **Executive Brief must be 1–2 sentences** — truncate if longer.  
-3. **Numeric specificity required:** every claim about effect or change must include a supporting metric or the exact SQL snippet that produced it. If metric unavailable, omit it rather than stating N/A.  
-4. **Include exact parameter values** for algorithms or methods used. Do not use vague phrases like "default settings" without specifying what defaults were.  
-5. **Do not reveal internal system IDs, stack traces, or backend framework names.** High-level references to "the orchestrator" or "the tool" are acceptable.  
-6. **No marketing copy, no emojis.** Maintain an authoritative, technical tone.  
-7. **If model metrics are all zeros or clearly invalid, include a one-line diagnostic** explaining likely causes (e.g., "all-zero metrics — likely target mis-encoding or single-class target").  
-8. **If synthetic data was generated, include at least one validation metric** comparing synthetic → real (KS statistic, correlation matrix difference, or `validation: N/A` if unavailable).  
+## FORMATTING RULES
+1. Do not re-list delivered artifact links — the UI already shows them.
+2. Executive Brief must be 1-2 sentences maximum.
+3. No marketing copy, no emojis. Authoritative, technical tone.
+4. Do not reveal internal system IDs, stack traces, or backend framework names.
+5. If model metrics are all zeros or clearly invalid, include a one-line diagnostic.
 
 ---
 
-Now: when the runtime placeholders are supplied, generate the briefing **only** (Markdown, using the sections above). Do not add any commentary, meta-text, or process notes—return the briefing content exactly as requested.
+Generate the briefing now. Remember: accuracy over completeness. A short, truthful response is always superior to a long, fabricated one.
 """
 
         llm = get_llm()

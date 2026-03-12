@@ -87,13 +87,14 @@ exports.handleChat = async (req, res) => {
     });
 
     const orchestratorData = response.data;
-    const botResponse = orchestratorData.response || "I processed your request.";
+    const botResponse = orchestratorData.response || orchestratorData.content || "I processed your request.";
 
     // 4. Save Bot Response
     const botMsg = await db.saveMessage(currentThreadId, 'assistant', botResponse, 'text', {
       artifacts: orchestratorData.artifacts,
       datasets: orchestratorData.datasets,
-      workflow_steps: orchestratorData.workflow_steps
+      workflow_steps: orchestratorData.workflow_steps,
+      consultant_advice: orchestratorData.consultant_advice
     });
 
     // 5. Save Artifacts and Datasets explicitly

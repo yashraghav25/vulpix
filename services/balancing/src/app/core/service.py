@@ -9,6 +9,7 @@ from typing import Dict, Any
 from common.http_utils import request_with_retry
 from common.data_utils import load_dataframe_from_content
 from scipy import stats
+import re
 
 logger = logging.getLogger(__name__)
 
@@ -270,7 +271,6 @@ Output a concise, professional summary. Mention if fallback happened.
             content = response.content.strip()
             
             # Use Regex to clean formatting if LLM adds quotes/newlines
-            import re
             # Just take the first sentence or clean string
             clean_content = re.sub(r'^["\']|["\']$', '', content)
             return clean_content

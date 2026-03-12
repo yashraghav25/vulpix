@@ -211,7 +211,7 @@ export function ChatInput({
               Attach files
             </button>
             <span className="ml-3 text-xs text-neutral-500">
-              Supported formats: .csv, .xlsx, .parquet (Max 20MB)
+              Supported formats: .csv, .xlsx (experimental), .parquet (experimental) (Max 20MB)
             </span>
           </div>
 

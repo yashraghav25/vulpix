@@ -3,6 +3,7 @@ import os
 import logging
 import requests
 import pandas as pd
+import re
 from typing import Dict, Any, List, Optional
 from common.data_utils import load_dataframe_from_content
 
@@ -272,7 +273,6 @@ Respond with ONLY a JSON object (no markdown):
             
             # Parse JSON response with robust regex
             import json
-            import re
             
             # Extract JSON object using regex (searches for longest { ... } block)
             match = re.search(r'\{.*\}', content, re.DOTALL)

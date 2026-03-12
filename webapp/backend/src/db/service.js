@@ -3,14 +3,14 @@ const { v4: uuidv4 } = require('uuid');
 
 const db = {
   // --- Chat Operations ---
-  createChat: async (userId, title = 'New Chat') => {
-    const id = uuidv4();
+  createChat: async (userId, title = 'New Chat', id = null) => {
+    const chatId = id || uuidv4();
     await knex('chats').insert({
-      id,
+      id: chatId,
       user_id: userId,
       title
     });
-    return { id, user_id: userId, title };
+    return { id: chatId, user_id: userId, title };
   },
 
   getChats: async (userId) => {

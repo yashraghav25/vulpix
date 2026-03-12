@@ -17,12 +17,12 @@ const categories: PromptCategory[] = [
     label: 'Data Integrity',
     icon: <Cog size={16} />,
     prompts: [
-      "Fill in the missing values in my dataset using the smartest method possible",
-      "Find weird anomalous values in the 'Income' column and remove the outliers",
-      "Balance my imbalanced 'Target' column to prepare for training",
-      "Impute missing patient lab results and detects potential data quality issues",
-      "Clean my messy sales dataset and prepare it for premium modeling",
-      "Scan my CSV and automatically handle outliers, missing values, and skewed distributions"
+      "Impute all missing values in my dataset, then detect and remove statistical outliers from the numeric columns",
+      "Scan my healthcare CSV for PII columns like patient names and SSNs, then sanitize them before any further processing",
+      "Filter rows where 'Status' equals 'Cancelled' using SQL, then impute the remaining missing values for modeling",
+      "Detect outliers in the 'Transaction_Amount' column using Isolation Forest and flag them without deleting",
+      "Balance the 'Diagnosis' column using SMOTE to fix the 95/5 class imbalance before I train a classifier",
+      "First impute missing values in my sales data, then detect outliers in 'Revenue', and finally visualize the cleaned distributions"
     ]
   },
   {
@@ -30,12 +30,12 @@ const categories: PromptCategory[] = [
     label: 'Synthetic Generation',
     icon: <Sparkles size={16} />,
     prompts: [
-      "Generate a completely new dataset of 5000 fake bank customers with age and balance",
-      "Create 2500 more synthetic rows that preserve the statistical distribution of my current data",
-      "Assess privacy risks and re-identification vulnerabilities on my synthetic dataset",
-      "Produce privacy-safe synthetic samples that maintain all feature correlations",
-      "Extend my e-commerce dataset with 1000 synthetic orders for testing",
-      "Evaluate the statistical quality of my synthetic data against the original ground truth"
+      "Generate 5000 synthetic patient records that preserve the statistical distribution of my clinical trial data",
+      "Sanitize all PII from my financial dataset, then generate 10000 privacy-safe synthetic rows for downstream testing",
+      "Extend my current e-commerce dataset with 2000 additional synthetic orders that maintain feature correlations",
+      "Generate synthetic data from my HR attrition records, then run a privacy evaluation to measure re-identification risk",
+      "Create a synthetic version of my customer churn dataset, then evaluate its statistical quality against the original",
+      "Produce 3000 synthetic insurance claims preserving the age, region, and claim_amount distributions exactly"
     ]
   },
   {
@@ -43,12 +43,12 @@ const categories: PromptCategory[] = [
     label: 'Insights & Viz',
     icon: <BarChart3 size={16} />,
     prompts: [
-      "Run full Exploratory Data Analysis including correlation matrices and histograms",
-      "Give me clear business insights and key takeaways in markdown from my Q4 sales",
-      "Visualize top 5 product categories by revenue with high-fidelity charts",
-      "Show me the relationship between customer age and total spend with plots",
-      "Analyze my university student grades and identify significant statistical patterns",
-      "Generate a narrative report of my data's demographics and performance trends"
+      "Run a complete EDA on my dataset with correlation matrices, distribution plots, and statistical hypothesis tests",
+      "Visualize the top 10 products by revenue as a bar chart and show monthly sales trends as a line chart",
+      "Profile my dataset to get column statistics and missing-value ratios, then generate executive-level business insights",
+      "Query all transactions above 50000 using SQL, then visualize their distribution by region with charts",
+      "Analyze my student performance data, run statistical pattern detection, and generate a markdown narrative report",
+      "Show the relationship between 'Customer_Age' and 'Lifetime_Value' with scatter plots and correlation analysis"
     ]
   },
   {
@@ -56,12 +56,12 @@ const categories: PromptCategory[] = [
     label: 'Intelligence',
     icon: <Database size={16} />,
     prompts: [
-      "Train a high-performance model to predict customer churn based on history",
-      "Calculate 'Net Profit' by subtracting expenses from revenue then train a model",
-      "Build a classification pipeline: query 'Active' users -> balance -> train classifier",
-      "Sanitize PII names and emails then train a fraud detection XGBoost model",
-      "Train a regression model to forecast stock prices after removing price outliers",
-      "Build a complete ML pipeline to predict 'Risk Category' from transaction text"
+      "Impute missing values, balance the 'Churn' column, then train an XGBoost classifier to predict customer churn",
+      "Calculate 'Profit_Margin' as (Revenue - Cost) / Revenue using Codebox, then train a regression model to forecast it",
+      "Sanitize PII columns like 'Name' and 'Email', then train a fraud detection model on the 'Is_Fraud' target",
+      "Add a 'Sentiment' column using an LLM to classify customer review text, then train a model to predict 'Rating'",
+      "Filter 'Premium' tier customers using SQL, balance the 'Renewed' column, then train a renewal prediction model",
+      "Detect and remove outliers from 'Salary', impute missing 'Department' values, then train a model to predict 'Attrition'"
     ]
   }
 ];
