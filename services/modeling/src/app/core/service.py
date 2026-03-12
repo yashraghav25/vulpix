@@ -13,6 +13,7 @@ from sklearn.metrics import (
     accuracy_score, precision_score, recall_score, f1_score, roc_auc_score,
     mean_squared_error, mean_absolute_error, r2_score
 )
+from common.data_utils import load_dataframe_from_content
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
 from sklearn.linear_model import LogisticRegression, LinearRegression
 import xgboost as xgb
@@ -126,7 +127,7 @@ Output concise professional paragraph."""
         try:
             logger.info("Downloading dataset from GCS URL")
             response = self._request_with_retry("GET", dataset_url, timeout=120)
-            return pd.read_csv(io.BytesIO(response.content))
+            return load_dataframe_from_content(response.content, dataset_url)
         except Exception as e:
             raise ValueError(f"Failed to download dataset: {e}")
 
@@ -222,20 +223,51 @@ Output concise professional paragraph."""
             # --- TEMPORAL DATA DETECTION (Leakage Prevention) ---
             is_temporal = False
             time_cols = []
+            sort_col = None
             for col in df.columns:
                 if col == target_column: continue
-                if pd.api.types.is_datetime64_any_dtype(df[col]) or any(k in col.lower() for k in ['date', 'time', 'timestamp', 'year', 'month']):
-                     is_temporal = True
-                     time_cols.append(col)
-                     break
+                # Check native datetime type first
+                if pd.api.types.is_datetime64_any_dtype(df[col]):
+                    is_temporal = True
+                    time_cols.append(col)
+                    sort_col = col
+                    break
+                # Check name heuristics for string-encoded dates
+                if any(k in col.lower() for k in ['date', 'time', 'timestamp', 'year', 'month']):
+                    # Attempt to parse as datetime
+                    try:
+                        parsed = pd.to_datetime(df[col], errors='coerce', infer_datetime_format=True)
+                        if parsed.notna().sum() > len(df) * 0.5:
+                            df[col] = parsed
+                            is_temporal = True
+                            time_cols.append(col)
+                            sort_col = col
+                            trace.append(f"Parsed '{col}' from string to datetime for chronological splitting.")
+                            break
+                    except Exception:
+                        pass
 
             # 3. Split data (Chronological vs Random)
             test_size = config.get('test_size', 0.2)
-            if is_temporal:
-                 trace.append(f"DATA STRUCTURE DETECTED: Temporal/Time-Series variables found ({time_cols}). Enforcing chronological split to prevent target leakage. Random shuffling disabled.")
+            if is_temporal and sort_col:
+                 # Sort by the detected time column BEFORE splitting to guarantee chronological order
+                 df_sorted = df.sort_values(by=sort_col).reset_index(drop=True)
+                 # Re-derive X_encoded and y from sorted df
+                 X_sorted = df_sorted.drop(columns=[target_column])
+                 y_sorted = df_sorted[target_column]
+                 if label_encoder is not None:
+                     y_sorted = pd.Series(label_encoder.transform(y_sorted), index=y_sorted.index)
+                 # Re-preprocess sorted features
+                 proc_res_sorted = preprocessor.fit_transform(X_sorted)
+                 X_encoded_sorted = proc_res_sorted["preprocessed"]
+                 
+                 trace.append(f"DATA STRUCTURE DETECTED: Temporal variables found ({time_cols}). Sorted by '{sort_col}' and enforcing chronological split to prevent target leakage. Random shuffling disabled.")
                  X_train, X_test, y_train, y_test = train_test_split(
-                     X_encoded, y, test_size=test_size, shuffle=False
+                     X_encoded_sorted, y_sorted, test_size=test_size, shuffle=False
                  )
+                 # Update X_encoded and y references for CV later
+                 X_encoded = X_encoded_sorted
+                 y = y_sorted
             else:
                  X_train, X_test, y_train, y_test = train_test_split(
                      X_encoded, y, test_size=test_size, random_state=42
@@ -282,7 +314,38 @@ Output concise professional paragraph."""
             
             # Cross-validation
             cv_scores = cross_val_score(model, X_encoded, y, cv=min(5, len(df)))
-            metrics['cv_mean'] = float(cv_scores.mean())
+            cv_mean = float(cv_scores.mean())
+            cv_std = float(cv_scores.std())
+            metrics['cv_mean'] = cv_mean
+            metrics['cv_std'] = cv_std
+            
+            # Additional rigorous metrics
+            primary_metric = metrics.get('accuracy') if task_type == 'classification' else metrics.get('r2')
+            if primary_metric is not None:
+                metrics['Primary_Eval_Metric'] = round(float(primary_metric * 100), 2)
+            
+            # Stability: if std is 0, score is 100. If std is high (e.g. 0.2), score goes down.
+            # Using 1 - (std / max possible variance) proxy.
+            stability = max(0.0, 100.0 - (cv_std * 100.0))
+            metrics['Cross_Validation_Stability'] = round(stability, 2)
+            
+            # Feature Utilization (Non-zero coefficients / importances)
+            try:
+                if hasattr(model, 'feature_importances_'):
+                    importances = model.feature_importances_
+                    non_zero = np.sum(np.abs(importances) > 1e-5)
+                    utilization = (non_zero / len(importances)) * 100
+                    metrics['Feature_Utilization_Rate'] = round(float(utilization), 2)
+                elif hasattr(model, 'coef_'):
+                    coefs = model.coef_
+                    non_zero = np.sum(np.abs(coefs) > 1e-5)
+                    total_coefs = coefs.size
+                    utilization = (non_zero / total_coefs) * 100 if total_coefs > 0 else 0
+                    metrics['Feature_Utilization_Rate'] = round(float(utilization), 2)
+                else:
+                    metrics['Feature_Utilization_Rate'] = 100.0
+            except:
+                metrics['Feature_Utilization_Rate'] = 100.0
             
             logger.info(f"Model metrics: {metrics}")
             trace.append(f"Training complete. Metrics: {metrics}")
@@ -315,9 +378,12 @@ Output concise professional paragraph."""
                 "task_type": task_type,
                 "model_type": model_type,
                 "target_column": target_column,
-                "message": f"Trained {model_type} for {task_type}. Accuracy/R2: {metrics.get('accuracy', metrics.get('r2', 'N/A')):.4f}",
+                "Primary_Eval_Metric": metrics.get("Primary_Eval_Metric"),
+                "Cross_Validation_Stability": metrics.get("Cross_Validation_Stability"),
+                "Feature_Utilization_Rate": metrics.get("Feature_Utilization_Rate"),
+                "message": f"Trained {model_type} for {task_type}. Accuracy/R2: {main_metric:.4f}",
                 "model_architecture": model_type,
-                "performance_metric": metrics.get('accuracy', metrics.get('r2', 'N/A')),
+                "performance_metric": main_metric,
                 "revolutionary_context": f"Deployed state-of-the-art {model_type} to extract predictive signals.",
                 "summary": summary,
                 "trace": trace
@@ -394,6 +460,9 @@ Output concise professional paragraph."""
                         "task_type": task_type,
                         "model_type": fb_model,
                         "target_column": target_column,
+                        "Primary_Eval_Metric": None,
+                        "Cross_Validation_Stability": None,
+                        "Feature_Utilization_Rate": None,
                         "message": f"Primary failed. Successfully trained fallback {fb_model}. (Auto-Recovered)",
                         "model_architecture": fb_model,
                         "performance_metric": metrics.get('accuracy', metrics.get('r2', 'N/A')),
@@ -459,6 +528,9 @@ Output concise professional paragraph."""
                         "task_type": task_type,
                         "model_type": f"dummy_{task_type}",
                         "target_column": target_column,
+                        "Primary_Eval_Metric": 0.0,
+                        "Cross_Validation_Stability": 0.0,
+                        "Feature_Utilization_Rate": 0.0,
                         "message": f"Training failed ({e}). Fallback to Dummy Model.",
                         "model_architecture": "dummy_fallback",
                         "performance_metric": 0.0,
@@ -571,7 +643,7 @@ Output concise professional paragraph."""
             trace_str = self._truncate_context(str(trace), 1000)
             context_str = self._truncate_context(str(context), 200)
             
-            prompt = f"""You are a world-class Machine Learning Engineer presenting results.
+            prompt = f"""You are Vulpix, an expert, precision-driven AI Data Scientist.
 Summarize this modeling breakthrough.
 Highlight the chosen architecture and its performance.
 Explain why this result positions the user for success.

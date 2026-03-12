@@ -27,6 +27,9 @@ class TrainResponse(BaseModel):
     task_type: str
     model_type: str
     target_column: str
+    Primary_Eval_Metric: Optional[float] = None
+    Cross_Validation_Stability: Optional[float] = None
+    Feature_Utilization_Rate: Optional[float] = None
     message: str
     summary: Optional[str] = None
     trace: Optional[List[str]] = []

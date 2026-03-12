@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useAuth } from '@/auth/useAuth';
-import { MarkdownModal } from '@/components/ui/MarkdownModal';
+import { VulpixGuideModal } from '@/components/ui/VulpixGuideModal';
 
 interface HeaderProps {
   title: string;
@@ -39,16 +39,14 @@ export function Header({ title }: HeaderProps) {
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-violet-400 opacity-75"></span>
               <span className="relative inline-flex rounded-full h-2 w-2 bg-violet-500"></span>
             </span>
-            How to use Vulpix
+            Platform Guide
           </button>
         </div>
       </header>
 
-      <MarkdownModal
+      <VulpixGuideModal
         isOpen={showDocs}
         onClose={() => setShowDocs(false)}
-        title="Quick Start & Best Practices"
-        fileName="HOW_TO_USE.md"
       />
     </>
   );

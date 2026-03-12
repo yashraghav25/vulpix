@@ -1,9 +1,11 @@
 """Tool Agent for Balancing Service - LLM-enhanced with heuristic fallback"""
 import os
 import logging
+import requests
 import pandas as pd
 import re
-from typing import Dict, Any, Optional
+from typing import Dict, Any, List, Optional
+from common.data_utils import load_dataframe_from_content
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +52,9 @@ class BalancingToolAgent:
         user_specification = user_specification or ""
         try:
             # Download sample for analysis
-            df = pd.read_csv(dataset_url, nrows=1000)
+            response = requests.get(dataset_url, timeout=60)
+            response.raise_for_status()
+            df = load_dataframe_from_content(response.content, dataset_url, nrows=1000)
             
             # 1. Infer target column using LLM (primary) or heuristics (fallback)
             target_column = self._llm_infer_target_column(user_specification, df)
@@ -269,7 +273,6 @@ Respond with ONLY a JSON object (no markdown):
             
             # Parse JSON response with robust regex
             import json
-            import re
             
             # Extract JSON object using regex (searches for longest { ... } block)
             match = re.search(r'\{.*\}', content, re.DOTALL)

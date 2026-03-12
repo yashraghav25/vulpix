@@ -45,6 +45,8 @@ export default function ChatPage() {
     datasetUrl?: string;
   } | null>(null);
   const [abortController, setAbortController] = useState<AbortController | null>(null);
+  const [inputMessage, setInputMessage] = useState('');
+  const [stagedDataset, setStagedDataset] = useState<Dataset | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -79,6 +81,7 @@ export default function ChatPage() {
 
             const artifacts = meta.artifacts ? (Array.isArray(meta.artifacts) ? meta.artifacts : Object.values(meta.artifacts)) : undefined;
             const workflowSteps = meta.workflow_steps || meta.workflowSteps || undefined;
+            const consultantAdvice = meta.consultant_advice || meta.consultantAdvice || undefined;
 
             return {
               id: m.id,
@@ -88,6 +91,7 @@ export default function ChatPage() {
               datasets: datasets,
               artifacts: artifacts,
               workflowSteps: workflowSteps,
+              consultantAdvice: consultantAdvice,
             };
           });
 
@@ -199,6 +203,9 @@ export default function ChatPage() {
   }, [conversationId, searchParams, auth.currentUser, currentConversation]);
 
   const handleSendMessage = async (content: string, file?: File, datasetUrlOverride?: string) => {
+    // If a dataset was staged, use its URL as the override
+    const effectiveDatasetUrl = datasetUrlOverride || stagedDataset?.url;
+    
     if (!currentConversation || !conversationId) return;
     const user = auth.currentUser;
     if (!user) return;
@@ -206,8 +213,7 @@ export default function ChatPage() {
     // 1. Create Optimistic Message
     const tempMessageId = Date.now().toString();
     const optimisticDatasetId = 'optimistic-' + tempMessageId;
-
-    let datasetUrl = datasetUrlOverride;
+    let datasetUrl = effectiveDatasetUrl;
 
     // Determine dataset display state
     let datasetsDisplay: Dataset[] | undefined = undefined;
@@ -221,11 +227,11 @@ export default function ChatPage() {
         status: 'uploading'
       }];
     } else if (datasetUrl) {
-      // If we have a URL but no file (e.g. from Home Page redirect)
+      // If we have a URL but no file (e.g. from Home Page redirect or Staged Dataset)
       // We consider it "uploaded" already (or at least valid)
       datasetsDisplay = [{
         id: optimisticDatasetId,
-        name: 'Uploaded Dataset',
+        name: stagedDataset ? stagedDataset.name : 'Uploaded Dataset',
         url: datasetUrl,
         description: 'Uploaded dataset',
         status: 'completed'
@@ -279,20 +285,14 @@ export default function ChatPage() {
             })
           };
         });
-
-
-
-        // ... inside component ...
-
       } catch (error: any) {
         console.error('File upload failed:', error);
 
-        // Error handling for Upload (doesn't trigger chat limit but good to toast)
+        // Error handling for Upload
         toast.error("File upload failed", { description: error.message });
 
         // Update message with error status
         setCurrentConversation(prev => {
-          // ... (keep existing cleanup logic)
           if (!prev) return null;
           return {
             ...prev,
@@ -327,6 +327,9 @@ export default function ChatPage() {
       datasetUrl: datasetUrl,
     });
 
+    // Clear staged dataset after sending
+    setStagedDataset(null);
+
     // Note: Streaming errors are handled in handleStreamError via component.
     // However, if we move the POST request logic here from LiveSteps or catch it early...
     // Currently LiveSteps handles the streaming POST. We need it to handle 429 on init.
@@ -346,6 +349,7 @@ export default function ChatPage() {
     datasets?: Record<string, any>;
     artifacts?: Record<string, any>;
     workflowSteps?: WorkflowStep[];
+    consultantAdvice?: string;
   }) => {
     setIsStreaming(false);
     setStreamingRequest(null);
@@ -369,6 +373,7 @@ export default function ChatPage() {
       datasets: responseDatasets.length > 0 ? responseDatasets : undefined,
       artifacts: responseArtifacts.length > 0 ? responseArtifacts : undefined,
       workflowSteps: response.workflowSteps,
+      consultantAdvice: response.consultantAdvice,
       animate: true,
     };
 
@@ -457,7 +462,27 @@ export default function ChatPage() {
         messages: [...prev.messages, errorMessage],
       };
     });
+  }, [getRemainingTime]);
+
+  const handleDatasetSelect = useCallback((datasetName: string) => {
+    handleSendMessage(`Use ${datasetName}`);
+  }, [handleSendMessage]);
+
+  const handleInjectInput = useCallback((textToInjectOrDataset: string | Dataset) => {
+    if (typeof textToInjectOrDataset === 'string') {
+      setInputMessage(prev => {
+        const trimmed = prev.trim();
+        return trimmed ? `${trimmed} ${textToInjectOrDataset} ` : `${textToInjectOrDataset} `;
+      });
+    } else {
+      setStagedDataset(textToInjectOrDataset);
+    }
   }, []);
+
+  const handleEditPrompt = useCallback((content: string) => {
+    setInputMessage(content);
+  }, []);
+
   const handleSelectConversation = (id: string) => {
     router.push(`/chat?id=${id}`);
   };
@@ -484,7 +509,13 @@ export default function ChatPage() {
         <main className="flex-1 overflow-y-auto px-8 py-6 bg-white">
           <div className="max-w-4xl mx-auto">
             {currentConversation?.messages.map((message: Message) => (
-              <MessageBubble key={message.id} message={message} />
+              <MessageBubble
+                key={message.id}
+                message={message}
+                onDatasetSelect={handleDatasetSelect}
+                onInjectInput={handleInjectInput}
+                onEditPrompt={handleEditPrompt}
+              />
             ))}
 
             {/* Live Streaming Progress (replaces static loading) */}
@@ -515,12 +546,15 @@ export default function ChatPage() {
           </div>
         </main>
 
-        {/* Chat Input */}
         <ChatInput
           onSend={handleSendMessage}
           onStop={handleStopMessage}
           placeholder="Ask Vulpix..."
-          disabled={isLoading}
+          disabled={isLoading || isStreaming}
+          message={inputMessage}
+          onMessageChange={setInputMessage}
+          stagedDataset={stagedDataset}
+          onRemoveStagedDataset={() => setStagedDataset(null)}
         />
       </div>
     </div>

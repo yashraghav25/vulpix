@@ -165,9 +165,82 @@ Your goal is to plan an Exploratory Data Analysis (EDA) report based on the user
             if col.lower() in spec:
                 focus_columns.append(col)
 
-        return {
-            "analyses": list(set(analyses)),
-            "plots": list(set(plots)),
-            "focus_columns": focus_columns,
-            "reason": "Heuristic fallback"
-        }
+    def generate_insights(self, spec: str, analyses_results: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Generate deep, actionable insights from the raw statistical results using an LLM.
+        Falls back to a heuristic summary if the LLM is unavailable or fails.
+        """
+        if self.llm:
+            try:
+                # Prepare context
+                stats_summary = {}
+                if "missingness" in analyses_results:
+                    stats_summary["High Missing Columns"] = analyses_results["missingness"].get("high_missing_columns", [])
+                if "correlation" in analyses_results:
+                    stats_summary["Strong Correlations"] = analyses_results["correlation"].get("strong_correlations", [])
+                if "outliers" in analyses_results:
+                    o = analyses_results["outliers"].get("outliers", {})
+                    stats_summary["Outlier Counts (>5%)"] = {col: data for col, data in o.items() if data.get("percent", 0) > 5}
+
+                prompt = f"""You are a Senior Data Scientist analyzing a newly uploaded dataset.
+Your goal is to provide high-value, actionable business insights and notable data patterns based on statistical findings.
+
+## User Objective
+"{spec}"
+
+## Statistical Findings
+{json.dumps(stats_summary, indent=2)}
+
+## Task
+Based heavily on the Statistical Findings provided, write 3 to 5 bullet points of insightful narrative.
+Do not just state the numbers (e.g. avoid "X and Y have a 0.8 correlation"). Instead, explain *what that means* for the analysis or business.
+If there are data warnings (like high missingness or bizarre outliers), highlight them as "Data Integrity Warnings".
+
+Output valid JSON ONLY in this exact structure:
+{{
+  "insights": [
+    "Insight 1...",
+    "Insight 2...",
+    "Insight 3..."
+  ]
+}}
+"""
+                response = self.llm.invoke(prompt)
+                content = response.content.strip()
+                
+                # Robust JSON extraction
+                match = re.search(r'\{.*\}', content, re.DOTALL)
+                if match:
+                    json_str = match.group(0)
+                    decision = json.loads(json_str)
+                    if "insights" in decision and isinstance(decision["insights"], list):
+                        return {"insights": decision["insights"]}
+            except Exception as e:
+                logger.warning(f"LLM insight generation failed: {e}")
+
+        # Fallback Heuristic
+        return self._heuristic_insights(analyses_results)
+
+    def _heuristic_insights(self, analyses_results: Dict[str, Any]) -> Dict[str, Any]:
+        """Fallback logic for insights generation"""
+        insights = []
+        if "missingness" in analyses_results:
+             high = analyses_results["missingness"].get("high_missing_columns", [])
+             if high: insights.append(f"Data quality warning: High missingness detected in {', '.join(high)}.")
+        
+        if "correlation" in analyses_results:
+            strong = analyses_results["correlation"].get("strong_correlations", [])
+            if strong:
+                top = strong[0]
+                insights.append(f"Key statistical relationship found: {top['col1']} demonstrates a strong correlation ({top['correlation']}) with {top['col2']}.")
+                
+        if "outliers" in analyses_results:
+            o = analyses_results["outliers"].get("outliers", {})
+            high_outliers = [col for col, data in o.items() if data.get("percent", 0) > 10]
+            if high_outliers:
+                 insights.append(f"Notable variance: {', '.join(high_outliers)} contain over 10% outlier values, which may skew standard models.")
+
+        if not insights:
+            insights.append("Baseline statistical analysis completed successfully without raising any major structural flags.")
+
+        return {"insights": insights}

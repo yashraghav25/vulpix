@@ -2,9 +2,10 @@
 import os
 import io
 import logging
-import pandas as pd
 import requests
-from typing import Dict, Any, Optional
+import pandas as pd
+from typing import Dict, Any, List, Optional
+from common.data_utils import load_dataframe_from_content
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +53,7 @@ class ImputerToolAgent:
             # Download sample for analysis
             response = requests.get(dataset_url, timeout=60)
             response.raise_for_status()
-            df = pd.read_csv(io.BytesIO(response.content), nrows=1000)
+            df = load_dataframe_from_content(response.content, dataset_url, nrows=1000)
             
             # Try LLM-based decision first
             if self.llm and user_specification:
@@ -86,7 +87,7 @@ class ImputerToolAgent:
             if not missing_info:
                 return {"strategy": "auto"}
             
-            prompt = f"""You are a data imputation expert. Decide the best imputation strategy.
+            prompt = f"""You are Vulpix, an expert data imputation specialist. Decide the best imputation strategy.
 
 ## User Request
 "{user_specification}"
@@ -99,18 +100,30 @@ class ImputerToolAgent:
 {chr(10).join(missing_info) if missing_info else "No missing values found"}
 
 ## Available Strategies
-- mean: Replace missing numeric values with column mean. Fast, simple.
-- median: Replace missing numeric with column median. Better for skewed data.
-- mode: Replace missing with most frequent value. Best for categorical.
-- ml: Use machine learning (iterative imputation). Higher quality, slower.
-- auto: Let system decide per-column based on data type.
+- mean: Replace missing numeric values with column mean. Fast, simple. Risk: sensitive to outliers.
+- median: Replace missing numeric with column median. Better for skewed data and datasets with outliers.
+- mode: Replace missing with most frequent value. Best for categorical columns.
+- ml: Use machine learning (iterative imputation with predictive models). Highest quality — preserves inter-column relationships. Slower.
+- auto: Let system decide per-column based on data type (numeric→median, categorical→mode).
 
-## Rules
-1. If user mentions "best", "accurate", or "quality" → use "ml"
-2. If user mentions "fast" or "quick" → use "mean" or "mode"
-3. If mostly categorical columns missing → use "mode"
-4. If mostly numeric columns missing → use "median"
-5. If mixed or unsure → use "auto"
+## Decision Tree (FOLLOW THIS STRICTLY)
+
+**Step 1: Does the user explicitly name a strategy?**
+- YES → Use that exact strategy. Done.
+- NO → Go to Step 2.
+
+**Step 2: What does the user emphasize?**
+- "best", "accurate", "quality", "precise" → `ml`
+- "fast", "quick", "simple" → `mean` (if numeric-heavy) or `mode` (if categorical-heavy)
+- Nothing specific → Go to Step 3.
+
+**Step 3: Analyze the missing data profile:**
+- If >70% of missing columns are categorical → `mode`
+- If >70% of missing columns are numeric AND data is skewed (large std) → `median`
+- If >70% of missing columns are numeric AND data is roughly normal → `mean`
+- If mixed types with complex inter-column dependencies → `auto`
+- If dataset has <500 rows AND many missing cells → `ml` (small enough to be fast, quality matters)
+- Default fallback → `auto`
 
 ## Output
 Respond with ONLY a JSON object (no markdown):

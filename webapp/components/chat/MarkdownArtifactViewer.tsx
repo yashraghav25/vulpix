@@ -26,25 +26,39 @@ export function MarkdownArtifactViewer({ artifacts }: MarkdownArtifactViewerProp
 
     const activeArtifact = markdownArtifacts[activeIndex];
 
-    // Initialize cache with any pre-existing content sent by backend
+    // Sync content from artifacts into cache
     useEffect(() => {
-        const initialCache: Record<string, string> = {};
+        const updates: Record<string, string> = {};
         markdownArtifacts.forEach(a => {
-            if ((a as any).content) {
-                initialCache[a.id] = (a as any).content;
+            const content = (a as any).content;
+            if (content && !contentCache[a.id]) {
+                updates[a.id] = content;
             }
         });
-        setContentCache(prev => ({ ...initialCache, ...prev }));
-    }, [markdownArtifacts]);
+
+        if (Object.keys(updates).length > 0) {
+            setContentCache(prev => ({ ...prev, ...updates }));
+        }
+    }, [markdownArtifacts, contentCache]);
 
     useEffect(() => {
         if (!activeArtifact) return;
 
-        // If we already have the content in cache, skip fetching
-        if (contentCache[activeArtifact.id]) return;
+        // Skip fetching if already in cache or property exists
+        if ((activeArtifact as any).content || contentCache[activeArtifact.id]) {
+            return;
+        }
+
+        // If no URL, provide fallback
+        if (!activeArtifact.url) {
+            setContentCache(prev => ({
+                ...prev,
+                [activeArtifact.id]: '*No markdown content available*'
+            }));
+            return;
+        }
 
         let isMounted = true;
-
         const fetchContent = async () => {
             setLoading(true);
             try {
@@ -55,9 +69,12 @@ export function MarkdownArtifactViewer({ artifacts }: MarkdownArtifactViewerProp
                     setContentCache(prev => ({ ...prev, [activeArtifact.id]: text }));
                 }
             } catch (err) {
-                console.error(err);
+                console.error('Markdown fetch failed:', err);
                 if (isMounted) {
-                    setContentCache(prev => ({ ...prev, [activeArtifact.id]: '*Failed to load content*' }));
+                    setContentCache(prev => ({
+                        ...prev,
+                        [activeArtifact.id]: '*Failed to load content*'
+                    }));
                 }
             } finally {
                 if (isMounted) setLoading(false);
@@ -65,10 +82,7 @@ export function MarkdownArtifactViewer({ artifacts }: MarkdownArtifactViewerProp
         };
 
         fetchContent();
-
-        return () => {
-            isMounted = false;
-        };
+        return () => { isMounted = false; };
     }, [activeArtifact, contentCache]);
 
     if (!activeArtifact) return null;
@@ -121,7 +135,7 @@ export function MarkdownArtifactViewer({ artifacts }: MarkdownArtifactViewerProp
                                 }
                             }}
                         >
-                            {contentCache[activeArtifact.id] || ''}
+                            {(activeArtifact as any).content || contentCache[activeArtifact.id] || ''}
                         </ReactMarkdown>
                     </div>
                 )}

@@ -2,9 +2,10 @@
 import os
 import io
 import logging
-import pandas as pd
 import requests
-from typing import Dict, Any, Optional
+import pandas as pd
+from typing import Dict, Any, List, Optional
+from common.data_utils import load_dataframe_from_content
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +53,7 @@ class RowExtensionToolAgent:
             # Download sample for analysis
             response = requests.get(dataset_url, timeout=60)
             response.raise_for_status()
-            df = pd.read_csv(io.BytesIO(response.content), nrows=500)
+            df = load_dataframe_from_content(response.content, dataset_url, nrows=500)
             
             current_size = len(df)
             
@@ -80,7 +81,7 @@ class RowExtensionToolAgent:
             numeric_cols = len(df.select_dtypes(include=['number']).columns)
             cat_cols = len(df.select_dtypes(include=['object', 'category']).columns)
             
-            prompt = f"""Decide how to extend this dataset based on user request.
+            prompt = f"""You are Vulpix, an expert dataset augmentation specialist. Decide how to extend this dataset.
 
 ## User Request
 "{user_specification}"
@@ -90,26 +91,39 @@ class RowExtensionToolAgent:
 - Numeric columns: {numeric_cols}
 - Categorical columns: {cat_cols}
 
-## Options
-target_size: Total rows desired (integer). If user says "double" → {current_size * 2}. If "add 1000" → {current_size + 1000}
+## Parameters to Decide
 
-method (IN ORDER OF PREFERENCE):
-- generator: **ALWAYS PREFERRED** - Uses Genuity AI generators for highest quality synthetic data
-- hybrid: Bootstrap + noise (fallback if generator explicitly unwanted)
-- noise: Add Gaussian noise (fast, for numeric-only data)
-- bootstrap: Simple resampling (fastest, lowest quality)
+### target_size (Total rows desired)
+- User says "double" → {current_size * 2}
+- User says "triple" → {current_size * 3}
+- User says "add N" or "N more rows" → {current_size} + N
+- User says "extend to N" → N
+- If unclear → double the current size ({current_size * 2})
 
-IMPORTANT: Default to "generator" unless user explicitly requests simpler methods.
+### method
+Decision Tree:
+1. User explicitly says "bootstrap" / "resample" → `bootstrap`
+2. User explicitly says "noise" / "gaussian" → `noise`
+3. User explicitly says "hybrid" / "mix" → `hybrid`
+4. Otherwise → `generator` (ALWAYS PREFERRED — highest quality synthetic data)
 
-generator_type (ONLY if method=generator, let LLM analyze dataset characteristics):
-- tvae: Best for small datasets (<1000 rows), mixed types, accepts raw DataFrame directly
-- ctgan: Best for small-medium datasets, highest quality, handles complex distributions
-- tabudiff: Best for medium datasets, diffusion models, very high fidelity
-- copula: Best for large datasets (5000+), fastest, good correlation preservation
+### generator_type (ONLY when method=generator)
+Decision Tree based on dataset size:
+- Dataset < 500 rows → `tvae` (works well on very small datasets, accepts raw DataFrame)
+- Dataset 500–2000 rows → `ctgan` (highest quality for small-medium datasets)
+- Dataset 2000–5000 rows → `ctgan` or `tabudiff` (if user wants "best quality")
+- Dataset > 5000 rows → `copula` (fastest, preserves correlations, scales well)
 
-Choose generator_type based on: dataset size, numeric vs categorical ratio, complexity needs.
+User overrides (HIGHEST PRIORITY):
+- User says "tvae" / "vae" → `tvae`
+- User says "ctgan" → `ctgan`
+- User says "tabudiff" / "diffusion" / "best" → `tabudiff`
+- User says "copula" / "fast" → `copula`
 
-noise_level: 0.05-0.2 (only used for noise/hybrid)
+### noise_level (ONLY for noise/hybrid methods)
+- Default: 0.1
+- User says "subtle" / "light" → 0.05
+- User says "heavy" / "strong" → 0.2
 
 ## Output
 Respond with ONLY a JSON object (no markdown):

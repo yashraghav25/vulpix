@@ -22,3 +22,6 @@ class AddColumnResponse(BaseModel):
     message: str
     summary: str
     trace: Optional[list] = []
+    LLM_Formatting_Consistency: Optional[float] = None
+    Categorical_Cardinality_Ratio: Optional[float] = None
+    Row_Completion_Rate: Optional[float] = None

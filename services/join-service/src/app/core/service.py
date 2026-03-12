@@ -5,6 +5,7 @@ import logging
 import requests
 import pandas as pd
 from typing import Dict, Any, List
+from common.data_utils import load_dataframe_from_content
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +18,11 @@ DATA_SERVICE_URL = os.getenv("DATA_SERVICE_URL", "http://data-service:8009/v1")
 
 def get_llm():
     """Get LLM for join-key detection."""
+    openai_key = os.getenv("OPENAI_API_KEY")
+    if openai_key:
+        from langchain_openai import ChatOpenAI
+        return ChatOpenAI(model="gpt-4o-mini", openai_api_key=openai_key, temperature=0)
+
     gemini_key = os.getenv("GEMINI_API_KEY")
     if gemini_key:
         try:
@@ -26,11 +32,6 @@ def get_llm():
             )
         except ImportError:
             pass
-
-    openai_key = os.getenv("OPENAI_API_KEY")
-    if openai_key:
-        from langchain_openai import ChatOpenAI
-        return ChatOpenAI(model="gpt-4o-mini", openai_api_key=openai_key, temperature=0)
 
     return None
 
@@ -44,7 +45,7 @@ def _download_dataset(dataset_url: str) -> pd.DataFrame:
     try:
         resp = requests.get(dataset_url, timeout=120)
         resp.raise_for_status()
-        return pd.read_csv(io.StringIO(resp.text))
+        return load_dataframe_from_content(resp.content, dataset_url)
     except Exception as e:
         raise ValueError(f"Failed to download dataset: {e}")
 

@@ -20,6 +20,10 @@ class GenerateResponse(BaseModel):
     dataset_url: str  # GCS signed URL for orchestrator to track
     rows_generated: int  # Number of synthetic rows created
     model_type: str  # Which model was used (may differ from request due to auto-downgrade)
+    Dataset_Augmentation_Multiplier: Optional[float] = None
     message: str  # Human-readable message
     summary: Optional[str] = None  # LLM-generated summary
     trace: Optional[list] = None  # Execution trace for debugging
+    Marginal_KS_Score: Optional[float] = None
+    Volume_Expansion_Ratio: Optional[float] = None
+    Correlation_Matrix_Distance: Optional[float] = None

@@ -55,7 +55,7 @@ def _post(url: str, payload: Dict[str, Any], thread_id: str = None) -> Dict[str,
         headers = _get_correlation_headers()
         if thread_id:
             headers["X-Thread-ID"] = thread_id
-        resp = requests.post(url, json=payload, timeout=120, headers=headers)
+        resp = requests.post(url, json=payload, timeout=300, headers=headers)
         resp.raise_for_status()
         return resp.json()
     except requests.exceptions.RequestException as e:
@@ -102,13 +102,20 @@ def balance_dataset(dataset_url: str, user_id: str, user_specification: str) -> 
     formatted = {
         "summary": f"Dataset balanced. {resp.get('summary', '')}".strip(),
         "trace": resp.get('trace', []),
-        "metrics": {"new_counts": resp.get('new_counts', {})}
+        "metrics": {
+            "new_counts": resp.get('new_counts', {}),
+            "original_counts": resp.get('original_counts', {}),
+            "Shannon_Entropy_Score": resp.get("Shannon_Entropy_Score"),
+            "Structural_Similarity_Index": resp.get("Structural_Similarity_Index"),
+            "Minority_Class_Lift": resp.get("Minority_Class_Lift"),
+        }
     }
     if resp.get("dataset_url"):
         formatted["datasets"] = {
             "balanced_output": {
                 "dataset_id": resp.get("dataset_id", "unknown"),
                 "url": resp.get("dataset_url"),
+                "name": f"Balanced Dataset ({resp.get('strategy_used', 'auto')})",
                 "tool_name": "balance_dataset",
                 "description": "Balanced version of dataset"
             }
@@ -136,13 +143,19 @@ def add_column_with_llm(dataset_url: str, user_id: str, user_specification: str)
         
     formatted = {
         "summary": f"Column added. {resp.get('summary', '')}".strip(),
-        "trace": resp.get('trace', [])
+        "trace": resp.get('trace', []),
+        "metrics": {
+            "LLM_Formatting_Consistency": resp.get("LLM_Formatting_Consistency"),
+            "Categorical_Cardinality_Ratio": resp.get("Categorical_Cardinality_Ratio"),
+            "Row_Completion_Rate": resp.get("Row_Completion_Rate"),
+        }
     }
     if resp.get("dataset_url"):
         formatted["datasets"] = {
             "augmented_output": {
                 "dataset_id": resp.get("dataset_id", "unknown"),
                 "url": resp.get("dataset_url"),
+                "name": "LLM-Augmented Dataset",
                 "tool_name": "add_column_with_llm",
                 "description": "Dataset with new LLM-generated column"
             }
@@ -171,13 +184,21 @@ def generate_synthetic_data(dataset_url: str, user_id: str, user_specification: 
         
     formatted = {
         "summary": f"Synthetic data generated ({resp.get('rows_generated')} rows using {resp.get('model_type')}). {resp.get('summary', '')}".strip(),
-        "trace": resp.get('trace', [])
+        "trace": resp.get('trace', []),
+        "metrics": {
+            "rows_generated": resp.get("rows_generated"),
+            "model_type": resp.get("model_type"),
+            "Marginal_KS_Score": resp.get("Marginal_KS_Score"),
+            "Correlation_Matrix_Distance": resp.get("Correlation_Matrix_Distance"),
+            "Volume_Expansion_Ratio": resp.get("Volume_Expansion_Ratio"),
+        }
     }
     if resp.get("dataset_url"):
         formatted["datasets"] = {
             "synthetic_output": {
                 "dataset_id": resp.get("dataset_id", "unknown"),
                 "url": resp.get("dataset_url"),
+                "name": f"Synthetic Dataset ({resp.get('rows_generated', '?')} rows, {resp.get('model_type', 'auto')})",
                 "tool_name": "generate_synthetic_data",
                 "description": f"Synthetic dataset ({resp.get('rows_generated')} rows)"
             }
@@ -204,14 +225,22 @@ def impute_missing(dataset_url: str, user_id: str, user_specification: str) -> s
         return {"error": resp["error"]}
         
     formatted = {
-        "summary": f"Imputation complete ({resp.get('cells_imputed')} cells using {resp.get('strategy_used')}). {resp.get('summary', '')}".strip(),
-        "trace": resp.get('trace', [])
+        "summary": f"Imputation complete ({resp.get('cells_imputed')} cells imputed). {resp.get('summary', '')}".strip(),
+        "trace": resp.get('trace', []),
+        "metrics": {
+            "cells_imputed": resp.get("cells_imputed"),
+            "missing_before": resp.get("missing_before"),
+            "Distribution_Overlap_Score": resp.get("Distribution_Overlap_Score"),
+            "Variance_Retention_Ratio": resp.get("Variance_Retention_Ratio"),
+            "Data_Viability_Gain": resp.get("Data_Viability_Gain"),
+        }
     }
     if resp.get("dataset_url"):
         formatted["datasets"] = {
             "imputed_output": {
                 "dataset_id": resp.get("dataset_id", "unknown"),
                 "url": resp.get("dataset_url"),
+                "name": f"Imputed Dataset ({resp.get('cells_imputed', '?')} cells filled)",
                 "tool_name": "impute_missing",
                 "description": f"Imputed dataset ({resp.get('cells_imputed')} cells modified)"
             }
@@ -237,13 +266,30 @@ def train_prediction_model(dataset_url: str, user_id: str, user_specification: s
     if resp.get("error"):
         return {"error": resp["error"]}
         
+    # Model metrics are nested inside resp["metrics"] dict
+    model_perf = resp.get("metrics", {})
     formatted = {
-        "summary": f"Model trained successfully ({resp.get('model_architecture', 'unknown')}). Accuracy/R2: {resp.get('performance_metric', 'N/A')}",
+        "summary": f"Model trained successfully ({resp.get('model_type', 'unknown')}). Accuracy/R2: {model_perf.get('accuracy', model_perf.get('r2', 'N/A'))}",
         "trace": resp.get('trace', []),
+        "metrics": {
+            "task_type": resp.get("task_type"),
+            "target_column": resp.get("target_column"),
+            "model_type": resp.get("model_type"),
+            "accuracy": model_perf.get("accuracy"),
+            "f1": model_perf.get("f1"),
+            "precision": model_perf.get("precision"),
+            "recall": model_perf.get("recall"),
+            "r2": model_perf.get("r2"),
+            "rmse": model_perf.get("rmse"),
+            "Primary_Eval_Metric": resp.get("Primary_Eval_Metric"),
+            "Cross_Validation_Stability": resp.get("Cross_Validation_Stability"),
+            "Feature_Utilization_Rate": resp.get("Feature_Utilization_Rate"),
+        },
         "datasets": {
             "model_training_input": {
                 "dataset_id": "original",
                 "url": dataset_url,
+                "name": f"Training Data ({resp.get('model_type', 'ML Model')})",
                 "tool_name": "train_prediction_model",
                 "description": f"Dataset used to train {resp.get('model_type', 'model')}"
             }
@@ -279,6 +325,7 @@ def predict_with_model(model_id: str, dataset_url: str, user_id: str) -> str:
             "prediction_output": {
                 "dataset_id": resp.get("dataset_id", "unknown"),
                 "url": resp.get("dataset_url"),
+                "name": f"Predictions ({resp.get('rows_predicted', '?')} rows)",
                 "tool_name": "predict_with_model",
                 "description": "Dataset containing new predictions"
             }
@@ -307,13 +354,24 @@ def detect_outliers(dataset_url: str, user_id: str, user_specification: str) -> 
         
     formatted = {
         "summary": f"Outlier detection complete ({resp.get('outlier_count')} outliers detected). Action taken: {resp.get('action_taken')}. {resp.get('summary', '')}".strip(),
-        "trace": resp.get('trace', [])
+        "trace": resp.get('trace', []),
+        "metrics": {
+            "outlier_count": resp.get("outlier_count"),
+            "total_rows": resp.get("total_rows"),
+            "outlier_percentage": resp.get("outlier_percentage"),
+            "outliers_by_column": resp.get("outliers_by_column"),
+            "action_taken": resp.get("action_taken"),
+            "Skewness_Reduction": resp.get("Skewness_Reduction"),
+            "Density_Concentration_Gain": resp.get("Density_Concentration_Gain"),
+            "Signal_Clarity_Index": resp.get("Signal_Clarity_Index"),
+        }
     }
     if resp.get("dataset_url"):
         formatted["datasets"] = {
             "outlier_output": {
                 "dataset_id": resp.get("dataset_id", "unknown"),
                 "url": resp.get("dataset_url"),
+                "name": f"Outlier-Cleaned Dataset ({resp.get('action_taken', 'auto')})",
                 "tool_name": "detect_outliers",
                 "description": f"Dataset with outliers handled ({resp.get('action_taken')})"
             }
@@ -338,9 +396,17 @@ def evaluate_privacy(real_dataset_url: str, synthetic_dataset_url: str, user_id:
     resp = _post(f"{PRIVACY_EVAL_URL}/evaluate", payload)
     if resp.get("error"):
         return {"error": resp["error"]}
+    priv_metrics = resp.get("metrics", {})
     return {
-        "summary": f"Privacy evaluation complete. Risk level: {resp.get('risk_level')}. Score: {resp.get('privacy_score')}. Details: {resp.get('metrics')}",
-        "trace": resp.get('trace', [])
+        "summary": f"Privacy evaluation complete. Risk level: {resp.get('risk_level', 'unknown')}. Score: {resp.get('privacy_score', 'N/A')}. {resp.get('summary', '')}".strip(),
+        "trace": resp.get('trace', []),
+        "metrics": {
+            "risk_level": resp.get("risk_level"),
+            "privacy_score": resp.get("privacy_score"),
+            "Membership_Inference_Risk": resp.get("Membership_Inference_Risk"),
+            "Nearest_Neighbor_Distance_Ratio": resp.get("Nearest_Neighbor_Distance_Ratio"),
+            "Attribute_Disclosure_Risk": resp.get("Attribute_Disclosure_Risk"),
+        }
     }
 
 
@@ -368,10 +434,20 @@ def extend_dataset(dataset_url: str, user_id: str, user_specification: str) -> s
     formatted = {
         "summary": f"Dataset extended. Summary: {resp.get('summary', 'No summary')}. Rows added: {resp.get('rows_added')}.",
         "trace": resp.get('trace', []),
+        "metrics": {
+            "rows_added": resp.get("rows_added"),
+            "original_size": resp.get("original_size"),
+            "extended_size": resp.get("extended_size"),
+            "method_used": resp.get("method_used"),
+            "Drift_Score": resp.get("Drift_Score"),
+            "Noise_Fidelity": resp.get("Noise_Fidelity"),
+            "Augmentation_Multiplier": resp.get("Augmentation_Multiplier"),
+        },
         "datasets": {
             "extended_output": {
                 "dataset_id": resp.get("dataset_id", "unknown"),
                 "url": resp.get("dataset_url"),
+                "name": f"Extended Dataset (+{resp.get('rows_added', '?')} rows)",
                 "tool_name": "extend_dataset",
                 "description": "Dataset expanded with synthetic rows"
             }
@@ -398,15 +474,31 @@ def visualize_dataset(dataset_url: str, user_id: str, user_specification: str, t
     if resp.get("error"):
         return {"error": resp["error"]}
 
-    resp["datasets"] = {
-        "visualized_dataset": {
-            "dataset_id": "original",
-            "url": dataset_url,
-            "tool_name": "visualize_dataset",
-            "description": "Original dataset used for visualization"
-        }
+    # Build chart URLs from artifacts
+    chart_artifacts = {k: v for k, v in resp.get("artifacts", {}).items()}
+    chart_urls = [v.get("url") for v in chart_artifacts.values() if v.get("url")]
+
+    formatted = {
+        "summary": resp.get("summary") or resp.get("message") or "Visualization complete.",
+        "trace": resp.get("trace", []),
+        "metrics": {
+            "chart_type": resp.get("chart_type"),
+            "columns_used": resp.get("columns_used"),
+            "chart_count": len(chart_artifacts),
+            "chart_urls": chart_urls[:6],
+        },
+        "datasets": {
+            "visualized_dataset": {
+                "dataset_id": "original",
+                "url": dataset_url,
+                "name": "Visualized Dataset",
+                "tool_name": "visualize_dataset",
+                "description": "Original dataset used for visualization"
+            }
+        },
+        "artifacts": chart_artifacts
     }
-    return resp
+    return formatted
 
 
 # ==============================================================================
@@ -428,19 +520,44 @@ def analyze_dataset_eda(dataset_url: str, user_id: str, user_specification: str)
     if resp.get("error"):
         return {"error": resp["error"]}
     
-    # Return full valid response for tool_executor_node to parse artifacts
-    # Explicitly inject the input dataset so the orchestrator retains it
-    if "datasets" not in resp:
-        resp["datasets"] = {}
-        
-    resp["datasets"]["eda_input"] = {
-        "dataset_id": resp.get("dataset_id", "unknown"),
-        "url": dataset_url,
-        "tool_name": "analyze_dataset_eda",
-        "description": "Original dataset analyzed by EDA"
+    # Build chart URLs from artifacts (only images!)
+    eda_artifacts = {k: v for k, v in resp.get("artifacts", {}).items()}
+    chart_urls = [v.get("url") for v in eda_artifacts.values() if v.get("url") and v.get("type") == "image"]
+
+    formatted_artifacts = {
+        "eda_report": {
+            "id": "eda_report",
+            "name": "Exploratory Data Analysis Report",
+            "type": "html",
+            "filename": "eda_report.html",
+            "url": next((a.get('url') for a in eda_artifacts.values() if a.get('type') in ['markdown', 'html', 'report']), ""),
+            "content": next((a.get('content') for a in eda_artifacts.values() if a.get('type') in ['markdown', 'html', 'report']), "No EDA report generated.")
+        }
     }
     
-    return resp
+    # Add all image artifacts back into the returned artifacts payload
+    for k, v in eda_artifacts.items():
+        if v.get('type') == 'image':
+            formatted_artifacts[k] = v
+
+    formatted = {
+        "summary": resp.get("summary") or "EDA analysis complete.",
+        "trace": resp.get("trace", []),
+        "metrics": {
+            "analyses_run": len(eda_artifacts),
+            "chart_urls": chart_urls[:6],
+        },
+        "datasets": {
+            "eda_input": {
+                "dataset_id": resp.get("dataset_id", "unknown"),
+                "url": dataset_url,
+                "tool_name": "analyze_dataset_eda",
+                "description": "Original dataset analyzed by EDA"
+            }
+        },
+        "artifacts": formatted_artifacts
+    }
+    return formatted
 
 
 # ==============================================================================
@@ -458,18 +575,31 @@ def query_dataset_sql(dataset_url: str, user_id: str, user_specification: str) -
         "user_id": user_id,
         "user_specification": user_specification
     }
+    # Enforce SQL result limiting to prevent context overflow
+    if "limit" not in user_specification.lower():
+        payload["user_specification"] = user_specification + " (LIMIT results to 50 rows max)"
+
     resp = _post(f"{SQL_URL}/query", payload)
     if resp.get("error"):
         return {"error": resp["error"]}
         
-    rows_text = str(resp.get('rows', []))[:3000]
+    rows = resp.get('rows', [])
+    rows_capped = rows[:50] if isinstance(rows, list) else rows
+    rows_text = str(rows_capped)[:3000]
     formatted = {
-        "summary": f"SQL executed: {resp.get('query_executed')}\nColumns: {resp.get('columns')}\nRows (showing max 3000 chars): {rows_text}",
+        "summary": f"SQL query executed successfully. {resp.get('row_count', len(rows))} rows returned. {resp.get('summary', '')}".strip(),
         "trace": resp.get('trace', []),
+        "metrics": {
+            "rows_returned": len(rows) if isinstance(rows, list) else None,
+            "query_executed": resp.get("query_executed"),
+            "columns": resp.get("columns"),
+            "preview_rows": rows_capped[:8] if isinstance(rows_capped, list) else [],
+        },
         "datasets": {
             "sql_target": {
                 "dataset_id": resp.get("dataset_id", "original"),
                 "url": resp.get("dataset_url") or dataset_url,
+                "name": "SQL Query Result",
                 "tool_name": "query_dataset_sql",
                 "description": "Dataset returned by SQL query"
             }
@@ -494,13 +624,23 @@ def detect_pii(dataset_url: str, user_id: str) -> str:
     resp = _post(f"{PII_URL}/detect", payload)
     if resp.get("error"):
         return {"error": resp["error"]}
+    pii_cols = resp.get('pii_columns', [])
     return {
-        "summary": f"PII detection complete. PII detected: {resp.get('pii_detected')}. Columns: {resp.get('pii_columns')}. Reasons: {resp.get('reasons')}",
+        "summary": f"PII detection complete. {'⚠️ PII found in: ' + ', '.join(pii_cols) if pii_cols else '✅ No PII detected.'} {resp.get('summary', '')}".strip(),
         "trace": resp.get('trace', []),
+        "metrics": {
+            "pii_detected": resp.get("pii_detected"),
+            "pii_columns": resp.get("pii_columns"),
+            "reasons": resp.get("reasons"),
+            "Entity_Detection_Rate": resp.get("Entity_Detection_Rate"),
+            "Detector_Confidence": resp.get("Detector_Confidence"),
+            "Safe_Data_Yield": resp.get("Safe_Data_Yield"),
+        },
         "datasets": {
             "pii_checked_dataset": {
                 "dataset_id": resp.get("dataset_id", "original"),
                 "url": resp.get("dataset_url") or dataset_url,
+                "name": "PII-Checked Dataset",
                 "tool_name": "detect_pii",
                 "description": "Original dataset checked for PII"
             }
@@ -531,13 +671,24 @@ def sanitize_pii(dataset_url: str, user_id: str, user_specification: str = "Remo
     if resp.get("error"):
         return {"error": resp["error"]}
         
+    removed = resp.get('columns_removed', [])
     formatted = {
-        "summary": f"PII sanitization complete. Summary: {resp.get('summary')}. Removed: {resp.get('columns_removed')}.",
+        "summary": f"PII sanitization complete. {len(removed)} column(s) removed: {', '.join(removed) if removed else 'none'}. {resp.get('summary', '')}".strip(),
         "trace": resp.get('trace', []),
+        "metrics": {
+            "pii_detected": resp.get("pii_detected"),
+            "pii_columns": resp.get("pii_columns"),
+            "columns_removed": removed,
+            "reasons": resp.get("reasons"),
+            "Entity_Detection_Rate": resp.get("Entity_Detection_Rate"),
+            "Detector_Confidence": resp.get("Detector_Confidence"),
+            "Safe_Data_Yield": resp.get("Safe_Data_Yield"),
+        },
         "datasets": {
             "sanitized_output": {
                 "dataset_id": resp.get("dataset_id", "unknown"),
                 "url": resp.get("dataset_url") or dataset_url,
+                "name": "PII-Sanitized Dataset",
                 "tool_name": "sanitize_pii",
                 "description": "Dataset with PII columns removed via Genuity Compliance"
             }
@@ -565,12 +716,16 @@ def generate_dataset_insights(dataset_url: str, user_id: str, user_specification
         return {"error": resp["error"]}
         
     formatted = {
-        "summary": f"Insights generated for {resp.get('focus', 'dataset')}. See the attached Business Narrative Report artifact for the full markdown breakdown.",
+        "summary": f"Insights generated for {resp.get('focus', 'dataset')}. {resp.get('summary', 'See the attached Business Narrative Report.')}".strip(),
         "trace": resp.get('trace', []),
+        "metrics": {
+            "focus": resp.get("focus"),
+        },
         "datasets": {
             "insights_target": {
                 "dataset_id": "original",
                 "url": dataset_url,
+                "name": "Insights Source Dataset",
                 "tool_name": "generate_dataset_insights",
                 "description": "Dataset analyzed for insights"
             }
@@ -579,8 +734,9 @@ def generate_dataset_insights(dataset_url: str, user_id: str, user_specification
             "insights_report": {
                 "id": "insights",
                 "name": "Business Narrative Report",
-                "type": "markdown",
-                "filename": "insights_report.md",
+                "type": "html",
+                "filename": "insights_report.html",
+                "url": resp.get('url', ''),
                 "content": resp.get('insights', 'No insights found.')
             }
         }
@@ -616,6 +772,7 @@ def join_datasets(dataset_urls: list, user_id: str, user_specification: str) -> 
          formatted["datasets"]["joined_output"] = {
              "dataset_id": resp.get("dataset_id", "unknown"),
              "url": resp.get("dataset_url"),
+             "name": f"Joined Dataset ({resp.get('row_count', '?')} rows)",
              "tool_name": "join_datasets",
              "description": "Dataset resulting from joining multiple datasets"
          }
@@ -641,6 +798,12 @@ def process_codebox(dataset_url: str, user_id: str, user_specification: str) -> 
     resp = _post(f"{CODEBOX_URL}/process", payload)
     if resp.get("error"):
         return {"error": resp["error"]}
+    
+    # Ensure trace and metrics exist for consistency
+    if "trace" not in resp:
+        resp["trace"] = []
+    if "metrics" not in resp:
+        resp["metrics"] = {}
         
     return resp
 
@@ -756,9 +919,11 @@ TOOL_REGISTRY = [
     {
         "name": "evaluate_privacy",
         "description": (
-            "Assess privacy risks of synthetic data compared to real data. "
-            "Checks for: membership inference risk, attribute inference risk, re-identification risk. "
-            "Returns risk scores and recommendations. "
+            "Evaluate the privacy of a synthetically generated dataset. "
+            "STRICT REQUIREMENT: 1) The real_dataset_url MUST be the original real dataset uploaded by the user. "
+            "2) The synthetic_dataset_url MUST be the resulting synthetic dataset previously generated by a generator tool. "
+            "You MUST explicitly provide BOTH these distinct URLs. Do not pass the same URL twice. "
+            "Returns risk scores and recommendations based on similarity to real data. "
             "Args: real_dataset_url, synthetic_dataset_url, user_id."
         ),
         "func": evaluate_privacy
@@ -893,4 +1058,5 @@ TOOL_REGISTRY = [
         "func": process_codebox
     }
 ]
+
 

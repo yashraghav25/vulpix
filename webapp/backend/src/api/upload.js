@@ -15,10 +15,10 @@ const bucket = storage.bucket(bucketName);
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { 
-    fileSize: 100 * 1024 * 1024 // 100MB limit
+    fileSize: 20 * 1024 * 1024 // 20MB limit
   },
   fileFilter: (req, file, cb) => {
-    const allowedExtensions = ['.csv', '.parquet', '.xlsx', '.xls'];
+    const allowedExtensions = ['.csv', '.xlsx', '.parquet'];
     const ext = path.extname(file.originalname).toLowerCase();
     
     if (allowedExtensions.includes(ext)) {

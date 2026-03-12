@@ -2,7 +2,8 @@
 import os
 import re
 import logging
-from typing import Dict, Any, List
+import requests
+from typing import Dict, Any, List, Optional
 from datetime import datetime
 
 from langchain_openai import ChatOpenAI
@@ -17,10 +18,12 @@ from .state import (
     get_dataset_preview,
     create_workflow_step,
     create_dataset_info,
-    create_artifact_info
+    create_artifact_info,
+    truncate_datasets_summary
 )
 from .tools import TOOL_REGISTRY
 from .workflow_retriever import workflow_retriever
+from common.data_utils import load_dataframe_from_content
 
 logger = logging.getLogger(__name__)
 
@@ -131,7 +134,10 @@ def planner_node(state: AgentState) -> Dict[str, Any]:
         tool_desc_str = "\n".join(tool_lines)
 
         # Get summaries (fail-safe functions)
-        datasets_summary = summarize_datasets_for_llm(state.get("datasets", {}))
+        datasets_summary = truncate_datasets_summary(
+            summarize_datasets_for_llm(state.get("datasets", {})),
+            max_chars=4000
+        )
         artifacts_summary = summarize_artifacts_for_llm(state.get("artifacts", {}))
         scratchpad_summary = summarize_scratchpad(state.get("scratchpad", []), limit=3)
 
@@ -213,80 +219,155 @@ def tool_executor_node(state: AgentState) -> Dict[str, Any]:
     logger.info(f"Executor: Step {idx+1}/{len(plan)} - {tool_name}")
 
     # =========================================================================
-    # SMART DATASET CHAINING
+    # SMART DATASET RESOLUTION CASCADE
     # Logic: 
-    # 1. Try to resolve explicit reference (e.g., "input", "step_2_impute")
-    # 2. If reference is unresolved, find most recent dataset from PREVIOUS steps
-    # 3. Ultimate fallback: use "input" dataset
+    # 1. Explicit ID/URL Match
+    # 2. Filename Fuzzy Match
+    # 3. Tag Match
+    # 4. Semantic Embedding Similarity
+    # 5. Chain Resolution (Fallback to latest from previous steps)
     # =========================================================================
     datasets = state.get("datasets", {})
+    user_prompt = state.get("input", "")
     
-    def get_latest_dataset_url(before_step_idx: int) -> str:
-        """Get the URL of the most recent dataset created BEFORE the given step index."""
-        # Check steps in reverse order (most recent first)
-        for check_idx in range(before_step_idx - 1, -1, -1):
-            key = f"step_{check_idx + 1}_"
-            # Find any dataset key starting with this step prefix
-            matching_keys = [k for k in datasets.keys() if k.startswith(key)]
-            if matching_keys:
-                try:
-                    url = datasets[matching_keys[0]]["url"]
-                    if "localhost:4443" in url:
-                        url = url.replace("localhost:4443", "gcs:4443")
-                    return url
-                except (KeyError, TypeError):
-                    continue
+    def cosine_similarity(v1, v2):
+        import numpy as np
+        if v1 is None or v2 is None: return 0.0
+        v1, v2 = np.array(v1), np.array(v2)
+        norm = np.linalg.norm(v1) * np.linalg.norm(v2)
+        return float(np.dot(v1, v2) / norm) if norm > 0 else 0.0
+
+    def select_dataset_by_prompt(prompt_text: str, available_datasets: Dict[str, Any], workflow_steps: List[Dict[str, Any]] = None) -> Optional[str]:
+        if not available_datasets: return None
+        ds_list = list(available_datasets.values())
         
-        # No previous step created a dataset, use input
-        if "input" in datasets:
-            try:
-                url = datasets["input"]["url"]
-                if "localhost:4443" in url:
-                    url = url.replace("localhost:4443", "gcs:4443")
-                return url
-            except (KeyError, TypeError):
-                pass
-        
+        # 1. Explicit ID match
+        for d in ds_list:
+            if d.get("id") and d["id"] in prompt_text:
+                logger.info(f"Dataset Resolution: Explicit ID match found -> {d['name']}")
+                return d["url"]
+                
+        # 2. Filename Fuzzy Match
+        import difflib
+        names = {d["name"]: d for d in ds_list if d.get("name")}
+        matches = difflib.get_close_matches(prompt_text, list(names.keys()), n=1, cutoff=0.7)
+        if matches:
+            ds = names[matches[0]]
+            logger.info(f"Dataset Resolution: Fuzzy name match found '{matches[0]}' -> {ds['name']}")
+            return ds["url"]
+            
+        # 3. LLM Evaluator Match
+        # If simple text heuristics fail, use the LLM to understand context and pick the right dataset ID
+        try:
+            from langchain_core.prompts import PromptTemplate
+            
+            # Prepare dataset list for LLM context
+            dataset_context = []
+            for d in ds_list:
+                dataset_context.append({
+                    "id": d.get("id"),
+                    "name": d.get("name"),
+                    "description": d.get("description", ""),
+                    "summary": d.get("summary", ""),
+                    "tags": d.get("tags", [])
+                })
+                
+            # Prepare workflow lineage context
+            lineage_context = []
+            if workflow_steps:
+                for s in workflow_steps:
+                    lineage_context.append(f"Step {s.get('step_id')}: {s.get('tool_name')} - Produced: {s.get('output_summary', 'No summary')}")
+                    
+            lineage_str = "\n".join(lineage_context) if lineage_context else "No prior steps."
+                
+            prompt = PromptTemplate.from_template(
+                "You are an AI data router. Your job is to select the BEST dataset for the user's request.\n"
+                "USER REQUEST: {user_prompt}\n\n"
+                "WORKFLOW LINEAGE (How we got here):\n{lineage}\n\n"
+                "AVAILABLE DATASETS in Memory:\n{datasets}\n\n"
+                "Review the lineage to understand what each dataset represents. "
+                "Determine which dataset the user is referring to. "
+                "Output ONLY the exact 'id' of the chosen dataset, or 'NONE' if no dataset matches."
+            )
+            
+            import json
+            chain = prompt | get_llm()
+            llm_result = chain.invoke({
+                "user_prompt": prompt_text,
+                "lineage": lineage_str,
+                "datasets": json.dumps(dataset_context, indent=2)
+            })
+            
+            chosen_id = llm_result.content.strip()
+            
+            if chosen_id != "NONE":
+                for d in ds_list:
+                    if d.get("id") == chosen_id:
+                        logger.info(f"Dataset Resolution: LLM Evaluator chose '{chosen_id}' -> {d['name']}")
+                        return d["url"]
+        except Exception as e:
+            logger.warning(f"Dataset Resolution: LLM Evaluator failed: {e}")
+
+
+
+        # Ultimate Fallback
+        if len(ds_list) == 1:
+            logger.info(f"Dataset Resolution: Only one dataset available, auto-selecting -> {ds_list[0].get('name')}")
+            return ds_list[0]["url"]
+
+        if "input" in available_datasets:
+            logger.info("Dataset Resolution: Ultimate fallback to 'input'")
+            return available_datasets["input"]["url"]
+            
         return None
-    
+
     for k, v in tool_args.items():
         if not isinstance(v, str):
             continue
             
-        # Skip if already a valid URL
+        # Fix localhost references directly if it's already a URL
         if v.startswith("http://") or v.startswith("https://"):
-            # Just fix localhost for docker
             if "localhost:4443" in v:
                 tool_args[k] = v.replace("localhost:4443", "gcs:4443")
             continue
-        
-        # Case 1: Explicit reference exists in datasets dict
-        if v in datasets:
-            try:
-                url = datasets[v]["url"]
-                if "localhost:4443" in url:
-                    url = url.replace("localhost:4443", "gcs:4443")
-                tool_args[k] = url
-                logger.debug(f"Resolved '{v}' -> {url[:60]}...")
-                continue
-            except (KeyError, TypeError):
-                pass
-        
-        # Case 2: Reference looks like a step output or "input" 
-        # OR it contains clues like "dataset" or "uploaded"
-        if (v.startswith("step_") or v == "input" or 
-            "dataset" in v.lower() or "uploaded" in v.lower() or 
-            "input" in v.lower()):
             
-            logger.warning(f"Dataset reference '{v}' not found directly. Searching chain...")
+        # If the argument is a dataset reference (e.g. from LLM hallucination like 'input' or 'my_data')
+        if k in ["dataset_url", "real_dataset_url", "table1_url", "table2_url"] or "dataset" in k.lower():
+            resolved_url = None
             
-            # Find the most recent dataset from previous steps
-            fallback_url = get_latest_dataset_url(idx)
-            if fallback_url:
-                tool_args[k] = fallback_url
-                logger.info(f"Chain resolution: Using latest available dataset for step {idx + 1}")
+            # Rule 1: A -> B -> C Chaining (Prioritize output of previous steps)
+            # If the LLM passes "input" or a generic dataset word, BUT we're in > step 0,
+            # we forcefully rewrite it to the previous step's output to maintain chaining.
+            if idx > 0 and (v == "input" or str(v).startswith("step_") or "dataset" in str(v).lower() or "data" in str(v).lower()):
+                for check_idx in range(idx - 1, -1, -1):
+                    key_prefix = f"step_{check_idx + 1}_"
+                    matching_keys = [dk for dk in datasets.keys() if dk.startswith(key_prefix)]
+                    if matching_keys:
+                        try:
+                            ds = datasets[matching_keys[0]]
+                            resolved_url = ds["url"]
+                            logger.info(f"Dataset Resolution: Forced Chain A->B->C for arg '{v}' -> {ds.get('name')}")
+                            break
+                        except (KeyError, TypeError):
+                            continue
+                            
+            # Rule 2: Exact Key Match in state (if LLM passed explicit dataset key AND it exists)
+            if not resolved_url and v in datasets and isinstance(datasets[v], dict) and "url" in datasets[v]:
+                resolved_url = datasets[v]["url"]
+                logger.info(f"Dataset Resolution: Exact state match '{v}' -> {datasets[v].get('name', 'Unknown')}")
+                
+            # Rule 3: Smart Cascade Fallback
+            if not resolved_url:
+                workflow_steps = state.get("workflow_steps", [])
+                resolved_url = select_dataset_by_prompt(user_prompt if v in ["input", "dataset", "data"] else v, datasets, workflow_steps)
+                
+            if resolved_url:
+                if "localhost:4443" in resolved_url:
+                    resolved_url = resolved_url.replace("localhost:4443", "gcs:4443")
+                tool_args[k] = resolved_url
+                logger.info(f"Resolved dataset arg '{k}' -> {resolved_url[:60]}...")
             else:
-                logger.error(f"No dataset available for step {idx + 1}. Cannot resolve '{v}'.")
+                logger.error(f"Failed to resolve dataset for `{k}`='{v}'.")
 
     # Ensure user_id
     if "user_id" not in tool_args:
@@ -318,6 +399,138 @@ def tool_executor_node(state: AgentState) -> Dict[str, Any]:
             ]
         }
 
+    # =========================================================================
+    # DETERMINISTIC PII GUARD
+    # Before executing any ML-sensitive tool, check for PII in the dataset
+    # and auto-sanitize if needed. Uses Genuity's fast heuristic (no API call).
+    # =========================================================================
+    PII_SENSITIVE_TOOLS = {
+        "train_prediction_model", "generate_synthetic_data",
+        "process_codebox", "extend_dataset", "predict_with_model"
+    }
+
+    if tool_name in PII_SENSITIVE_TOOLS:
+        # Check if sanitize_pii already succeeded in a prior step
+        prior_sanitize_succeeded = False
+        for ws in state.get("workflow_steps", []):
+            if ws.get("tool_name") == "sanitize_pii" and ws.get("status") == "completed":
+                prior_sanitize_succeeded = True
+                break
+
+        if not prior_sanitize_succeeded:
+            # Use Genuity's fast heuristic to check dataset column names
+            pii_detected_columns = []
+            dataset_url_for_pii = None
+
+            try:
+                from genuity.compliance import get_pii_columns_heuristic
+
+                # Find the dataset URL being used by this tool
+                for arg_key in ("dataset_url", "real_dataset_url"):
+                    candidate_url = tool_args.get(arg_key)
+                    if candidate_url and isinstance(candidate_url, str) and candidate_url.startswith("http"):
+                        dataset_url_for_pii = candidate_url
+                        break
+
+                if dataset_url_for_pii:
+                    # Quick column-name fetch (just headers, not full data)
+                    import io
+                    import pandas as pd
+                    try:
+                        resp = requests.get(dataset_url_for_pii, timeout=30)
+                        resp.raise_for_status()
+                        df_preview = load_dataframe_from_content(resp.content, dataset_url_for_pii)
+                        # We only need columns for heuristic, so slicing afterwards is fine for now
+                        column_names = list(df_preview.columns)
+                        pii_detected_columns = get_pii_columns_heuristic(column_names)
+                    except Exception as e:
+                        logger.warning(f"PII Guard: Could not fetch dataset headers: {e}")
+
+            except ImportError:
+                logger.warning("PII Guard: genuity.compliance not available, skipping heuristic check")
+
+            if pii_detected_columns:
+                logger.warning(
+                    f"PII Guard: Detected PII columns {pii_detected_columns} before {tool_name}. "
+                    f"Auto-sanitizing dataset."
+                )
+
+                # Auto-call sanitize_pii to clean the dataset
+                try:
+                    from .tools import sanitize_pii as _sanitize_pii_func
+                    sanitize_result = _sanitize_pii_func(
+                        dataset_url=dataset_url_for_pii,
+                        user_id=state.get("user_id", "anonymous"),
+                        user_specification="Auto-sanitize PII before ML operation"
+                    )
+
+                    if isinstance(sanitize_result, dict) and not sanitize_result.get("error"):
+                        # Sanitization succeeded — swap the dataset URL in tool_args
+                        new_datasets = state.get("datasets", {}).copy()
+                        sanitized_ds = sanitize_result.get("datasets", {})
+
+                        for ds_key, ds_val in sanitized_ds.items():
+                            new_url = ds_val.get("url")
+                            if new_url:
+                                # Replace the dataset URL in this tool's args
+                                for arg_key in ("dataset_url", "real_dataset_url"):
+                                    if arg_key in tool_args and tool_args[arg_key] == dataset_url_for_pii:
+                                        tool_args[arg_key] = new_url
+
+                                # Also register the sanitized dataset in state
+                                sanitized_key = f"step_{idx+1}_auto_sanitize_pii"
+                                new_datasets[sanitized_key] = ds_val
+                                datasets[sanitized_key] = ds_val  # Update local ref too
+
+                        # Record the auto-sanitization as a workflow step
+                        auto_sanitize_step = create_workflow_step(
+                            step_id=idx + 1,
+                            tool_name="sanitize_pii",
+                            status="completed",
+                            description=f"Auto-sanitized PII columns {pii_detected_columns} before {tool_name}",
+                            output_summary=sanitize_result.get("summary", f"Removed PII: {pii_detected_columns}")
+                        )
+
+                        logger.info(f"PII Guard: Auto-sanitization succeeded. Removed: {pii_detected_columns}")
+
+                        # Merge the auto-sanitization into state
+                        state_updates = {
+                            "datasets": new_datasets,
+                            "workflow_steps": state.get("workflow_steps", []) + [auto_sanitize_step],
+                            "scratchpad": [f"PII Guard: Auto-removed {pii_detected_columns} before {tool_name}"]
+                        }
+                        # Apply updates to local state references
+                        for k, v in state_updates.items():
+                            if k == "scratchpad":
+                                continue  # scratchpad handled at return
+                    else:
+                        error_detail = sanitize_result.get("error", "Unknown error") if isinstance(sanitize_result, dict) else str(sanitize_result)
+                        logger.error(f"PII Guard: Auto-sanitization failed: {error_detail}")
+                        # Block execution — cannot proceed with PII data
+                        step["status"] = "failed"
+                        step["result"] = f"PII detected ({pii_detected_columns}) but auto-sanitization failed: {error_detail}"
+
+                        return {
+                            "plan": plan,
+                            "current_step_index": idx + 1,
+                            "scratchpad": [
+                                f"PII Guard BLOCKED {tool_name}: PII columns {pii_detected_columns} detected. "
+                                f"Auto-sanitization failed: {error_detail}. "
+                                f"Please run sanitize_pii manually first."
+                            ],
+                            "workflow_steps": state.get("workflow_steps", []) + [
+                                create_workflow_step(
+                                    idx + 1, tool_name, "failed",
+                                    step.get("description", ""),
+                                    f"Blocked: PII detected {pii_detected_columns}, sanitization failed"
+                                )
+                            ]
+                        }
+
+                except Exception as e:
+                    logger.error(f"PII Guard: Exception during auto-sanitization: {e}")
+                    # Non-fatal: log and proceed (better than blocking everything)
+
     # Execute tool
     try:
         import inspect
@@ -336,15 +549,67 @@ def tool_executor_node(state: AgentState) -> Dict[str, Any]:
             new_datasets = state.get("datasets", {}).copy()
             new_artifacts = state.get("artifacts", {}).copy()
             
-            # Merge Datasets
+            # Merge Datasets (with metadata enrichment)
             if result.get("datasets"):
+                import pandas as pd
+                import io
+                import requests
+                from .state import enrich_dataset_metadata, compute_dataset_embedding
+
                 for k, v in result["datasets"].items():
                     # Ensure step info is preserved if not present
                     if "step_" not in k:
                         real_key = f"step_{idx+1}_{tool_name}_{k}"
                     else:
                         real_key = k
-                    new_datasets[real_key] = v
+
+                    ds_info = v.copy()
+                    
+                    # Try to fetch and enrich the newly generated dataset
+                    if ds_info.get("url"):
+                        try:
+                            # Replace gcs/localhost references for internal cluster fetching
+                            fetch_url = ds_info["url"]
+                            if "gcs:4443" in fetch_url:
+                                fetch_url = fetch_url.replace("gcs:4443", "data-service:8009")
+                            elif "localhost:4443" in fetch_url:
+                                fetch_url = fetch_url.replace("localhost:4443", "data-service:8009")
+
+                            resp = requests.get(fetch_url, timeout=30)
+                            if resp.status_code == 200:
+                                try:
+                                    df = load_dataframe_from_content(resp.content, fetch_url)
+                                except Exception as e:
+                                    logger.error(f"Failed to load dataset content from new artifact: {e}")
+                                    continue
+
+                                ds_info["row_count"] = len(df)
+                                ds_info["column_count"] = len(df.columns)
+
+                                ds_name = ds_info.get("name", f"Step {idx+1} Output")
+                                meta = enrich_dataset_metadata(df, ds_name)
+                                ds_info.update(meta)
+
+                                # Set parent_id based on what was passed into the tool
+                                # Find the first argument that looks like a dataset URL
+                                parent_url = next((arg_v for arg_k, arg_v in tool_args.items() 
+                                                 if isinstance(arg_v, str) and "http" in arg_v), None)
+                                
+                                # Try to look up that URL in our state to get the parent ID
+                                if parent_url:
+                                    for parent_ds in state.get("datasets", {}).values():
+                                        if parent_ds.get("url") == parent_url:
+                                            ds_info["parent_id"] = parent_ds.get("id")
+                                            break
+
+                                embedding = compute_dataset_embedding(meta, ds_name)
+                                if embedding:
+                                    ds_info["embedding"] = embedding
+
+                        except Exception as e:
+                            logger.warning(f"Failed to enrich newly generated dataset {real_key}: {e}")
+
+                    new_datasets[real_key] = ds_info
             
             # Merge Artifacts
             if result.get("artifacts"):
@@ -567,69 +832,93 @@ def responder_node(state: AgentState) -> Dict[str, Any]:
         # 3. Scratchpad Context (Internal thought process)
         recent_activity = "\n".join(scratchpad[-5:]) if scratchpad else "No internal logs."
 
-        # Enhanced Prompt (Vulpix Persona)
-        prompt = f"""You are Vulpix — a senior data scientist who thinks before speaking.
+        prompt = f"""You are **Vulpix**, an elite, precision-first AI Data Scientist and Technical Consultant.
 
-You have completed the user’s request using the data, logs, and artifacts below.
-Your goal is NOT to summarize everything.
-Your goal is to surface the most meaningful insights in a way that makes the user feel:
-“I’m glad a smart system looked at this.”
+You have just completed a multi-step data workflow. Your job is to synthesize the execution into a single, final briefing the user will read and act on.
 
----
+## PROVIDED CONTEXT (your ONLY source of truth)
 
-## USER REQUEST
-"{state['input']}"
-
-## WHAT YOU ACTUALLY DID (Internal context)
-{execution_log}
-
-## OUTPUTS CREATED
-{artifacts_summary}
-
-## DATA YOU SAW (First 10 Rows — use concrete references)
-{dataset_preview}
-
-## INTERNAL LOGS
-{recent_activity}
-
----
-Write as a senior data scientist explaining their own work to another senior engineer or researcher.
-
-Do not follow a rigid structure or numbered sections.
-Do not announce sections or say things like “first, second, finally”.
-Flow naturally, but ensure all points below are clearly covered.
-
-The response must feel intentional, grounded, and opinionated.
-
-What to include (implicitly, not as headings):
-
-- **Executive Summary**: A punchy, 1-2 sentence overview of the outcome.
-- **Workflow Highlights**: Confirm what was completed and explicitly reference the produced artifacts or datasets by name.
-    - **Links & Access**: Provide direct download links for all generated CSVs, models, or reports using the provided artifact URLs.
-    - **Step-by-Step Context**: Briefly mention the most critical decisions (e.g., choice of balancing strategy or PII redaction).
-- **Data Insights**: Surface concrete observations from the early rows of the data (column names, distributions, or anomalies).
-- **Technical Justification**: Defend the choices made (trade-offs like speed vs. fidelity) to another senior scientist.
-- **Confidence Score**: Provide a score (0-100) with a one-sentence rationale.
-- **Recommendations**: Propose 2 high-leverage next steps (e.g., "Retrain on the balanced set" or "Run PII scan").
-
-Flow naturally, but ensure all points above are clearly covered. Use markdown for lists and bolding.
-
+- USER REQUEST: "{state['input']}"
+- WORKFLOW EXECUTION LOG: {execution_log}
+- DATA PREVIEW (sample rows): {dataset_preview}
+- INTERNAL ACTIVITY LOGS: {recent_activity}
+- ARTIFACTS CREATED: {artifacts_summary}
 
 ---
 
+## ABSOLUTE GROUNDING RULES (CRITICAL — violating these is a fatal error)
+
+1. **ONLY report on tools that appear in the WORKFLOW EXECUTION LOG above.** If a tool (e.g., impute_missing, detect_outliers, query_dataset_sql) does NOT appear in the execution log, you MUST NOT mention it, describe its results, or fabricate metrics for it.
+2. **ONLY use numbers, metrics, and row counts that are explicitly present in the WORKFLOW EXECUTION LOG or DATA PREVIEW.** Do NOT invent row counts, do NOT guess percentages, do NOT fabricate statistical values.
+3. **If the execution log shows only one tool ran (e.g., balance_dataset), your entire response must be about that one operation only.** Do not pad the response with fictional secondary operations.
+4. **If a metric is not explicitly provided in the logs, OMIT it entirely.** Never write "N/A" or estimate values. Shorter responses with real data are always better than longer responses with fabricated data.
+5. **The DATA PREVIEW shows actual rows — use it to derive column names and real values.** Count the actual rows shown if you need a row count reference, but acknowledge it is a preview, not the full dataset.
+
+FABRICATION IS FORBIDDEN. Examples of what you must NEVER do:
+- Claiming "200 rows removed as outliers" when detect_outliers was never called
+- Showing "Missing Values Imputed: 150" when impute_missing was never called  
+- Reporting "Original Rows: 10,000" when the data preview shows far fewer rows
+- Describing SQL queries that were never executed
+- Inventing correlation values, variance numbers, or distribution statistics not in the logs
+
 ---
 
-## HARD RULES
-- Prefer depth over length
-- Sound opinionated but precise
-- Ensure ALL artifact links are clickable markdown links
-- Never reveal internal system IDs or raw error stacks to the user
+## OUTPUT STRUCTURE (use these exact headings, in order)
+
+#### 1. Executive Brief  
+- **1-2 sentences only.** State what was actually done and the outcome. Be factual — only reference operations that appear in the execution log.
+
+#### 2. Key Results  
+- A markdown table of metrics that are **explicitly available in the execution log above.**
+- Format metric names as human-readable Title Case (e.g., "Shannon Entropy Score" not `shannon_entropy`).
+- **Include ONLY metrics that have real values from the execution log. If only 2 metrics exist, show only 2 rows.** Do not pad the table with invented rows.
+
+#### 3. Notable Data Patterns  
+- 2-4 bullets about patterns **observable from the DATA PREVIEW or reported in the execution log.**
+- Each bullet must reference a specific column name from the actual data. Include a supporting number only if it appears in the logs.
+- If the data preview is too small to identify patterns, state that explicitly and keep this section brief.
+
+#### 4. Technical Insights & Rationale  
+- For each tool that **actually executed** (as shown in the WORKFLOW EXECUTION LOG), describe:
+  - **Decision:** what was done
+  - **Why:** 1-2 sentences on the rationale
+  - **Parameters used:** exact values from the log (e.g., strategy=SMOTE, k_neighbors=5)
+  - **Effect on data:** numeric impact ONLY if reported in the log
+- **Do NOT create entries for tools that did not execute.**
+
+#### 5. Data Limitations & Caveats (only if applicable — omit if none)
+- Only mention limitations that are evident from the actual execution (e.g., a fallback strategy was used, a tool failed). Do not invent hypothetical limitations.
+
+#### 6. Strategic Next Steps (exactly two)
+- Two prioritized suggestions for what the user could do next, based on what was actually done.
+- Each with: Title, Why (1-2 sentences), Estimated effort (Quick/Moderate/Heavy), Expected impact.
+
+#### 7. Short Confidence Statement
+- One sentence stating confidence level (High/Medium/Low) and the primary reason based on actual results.
+
+---
+
+## FORMATTING RULES
+1. Do not re-list delivered artifact links — the UI already shows them.
+2. Executive Brief must be 1-2 sentences maximum.
+3. No marketing copy, no emojis. Authoritative, technical tone.
+4. Do not reveal internal system IDs, stack traces, or backend framework names.
+5. If model metrics are all zeros or clearly invalid, include a one-line diagnostic.
+
+---
+
+Generate the briefing now. Remember: accuracy over completeness. A short, truthful response is always superior to a long, fabricated one.
 """
 
         llm = get_llm()
         resp = llm.invoke(prompt)
         
-        return {"response": resp.content}
+        content = resp.content.strip()
+        # Remove overarching markdown code blocks if the LLM wrapped the whole response
+        content = re.sub(r"^```(?:markdown|md)?\s*", "", content, flags=re.IGNORECASE)
+        content = re.sub(r"\s*```$", "", content)
+        
+        return {"response": content.strip()}
 
     except Exception as e:
         logger.error(f"Responder failed: {e}")

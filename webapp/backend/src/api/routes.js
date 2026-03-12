@@ -52,13 +52,38 @@ router.get('/artifacts/:userId', chatController.listArtifacts);
 // SSE Streaming route - proxies to orchestrator
 router.post('/chat/stream', async (req, res) => {
   try {
-    console.log('SSE Stream request received');
-    const { input, thread_id, user_id, dataset_url } = req.body;
+    console.log('SSE Stream request received, body:', JSON.stringify(req.body).substring(0, 200));
+    // Frontend sends CamelCase; Backend/Orchestrator uses SnakeCase
+    let { input, prompt, message, thread_id, threadId, user_id, userId, dataset_url, datasetUrl } = req.body;
+    
+    // Normalize variables
+    const finalInput = input || prompt || message;
+    let finalThreadId = thread_id || threadId;
+    const finalUserId = user_id || userId;
+    const finalDatasetUrl = dataset_url || datasetUrl;
 
-    // 1. Save User Message
-    if (thread_id && input) {
+    if (finalInput) {
+        // 0. Ensure Thread Exists
+        if (finalThreadId) {
+            try {
+                const existingChat = await chatController.db.getChat(finalThreadId);
+                if (!existingChat) {
+                    console.log(`Thread ${finalThreadId} not found, creating it...`);
+                    await chatController.db.createChat(finalUserId || 'anonymous', finalInput.substring(0, 50), finalThreadId);
+                }
+            } catch (err) {
+                console.error('Failed to check/create thread:', err);
+                // Fallback to creating a new one if it failed (e.g. invalid UUID format if we were following strictly)
+            }
+        } else {
+            const chat = await chatController.db.createChat(finalUserId || 'anonymous', finalInput.substring(0, 50));
+            finalThreadId = chat.id;
+        }
+
+        // 1. Save User Message
+        if (finalThreadId && finalInput) {
         // Enforce Daily Limit (Strict)
-        const { count, oldestInWindow } = await chatController.db.getDailyChatCount(user_id || 'anonymous');
+        const { count, oldestInWindow } = await chatController.db.getDailyChatCount(finalUserId || 'anonymous');
         if (count >= 10) {
             const resetTime = new Date(oldestInWindow.getTime() + 24 * 60 * 60 * 1000);
             return res.status(429).json({ 
@@ -69,12 +94,12 @@ router.post('/chat/stream', async (req, res) => {
         }
 
         try {
-            await chatController.db.saveMessage(thread_id, 'user', input, 'text', { datasetUrl: dataset_url });
+            await chatController.db.saveMessage(finalThreadId, 'user', finalInput, 'text', { datasetUrl: finalDatasetUrl });
             
             // 1.5 Save Uploaded Dataset as Artifact if present
-            if (dataset_url) {
+            if (finalDatasetUrl) {
                 const name = 'Uploaded Dataset'; 
-                await chatController.db.saveArtifact(thread_id, 'uploaded_dataset', name, dataset_url, { source: 'user_upload' });
+                await chatController.db.saveArtifact(finalThreadId, 'uploaded_dataset', name, finalDatasetUrl, { source: 'user_upload' });
             }
         } catch (dbError) {
             console.error('Failed to save user message during stream:', dbError);
@@ -91,7 +116,12 @@ router.post('/chat/stream', async (req, res) => {
     const response = await axios({
       method: 'post',
       url: `${ORCHESTRATOR_URL}/v1/chat/stream`,
-      data: req.body,
+      data: {
+        input: finalInput,
+        thread_id: finalThreadId,
+        user_id: finalUserId,
+        dataset_url: finalDatasetUrl
+      },
       responseType: 'stream',
       timeout: 300000, // 5 minutes
     });
@@ -99,50 +129,89 @@ router.post('/chat/stream', async (req, res) => {
     let assistantResponse = "";
     let aggregatedDatasets = {};
     let aggregatedArtifacts = {};
+    let aggregatedWorkflowSteps = [];
+    let aggregatedConsultantAdvice = "";
+    let sseBuffer = ""; // Buffer to accumulate partial SSE events across TCP chunks
 
     // Pipe the stream to client AND intercept for persistence
     response.data.on('data', (chunk) => {
       res.write(chunk);
       
-      // Attempt to parse chunk to capture final response
-      // Chunks are "data: {...}\n\n"
-      const lines = chunk.toString().split('\n\n');
-      for (const line of lines) {
-        if (line.startsWith('data: ')) {
-            try {
-                const data = JSON.parse(line.substring(6));
-                if (data.type === 'response') {
-                    assistantResponse = data.content;
-                    if (data.datasets) aggregatedDatasets = data.datasets;
-                    if (data.artifacts) aggregatedArtifacts = data.artifacts;
-                }
-            } catch (e) {
-                // partial chunk or parse error, ignore
+      // Accumulate chunks into a buffer for proper SSE parsing
+      sseBuffer += chunk.toString();
+      
+      // Split on double-newline (SSE event boundary)
+      const events = sseBuffer.split('\n\n');
+      // Keep the last segment (may be incomplete) in the buffer
+      sseBuffer = events.pop() || '';
+
+      for (const eventStr of events) {
+        const trimmed = eventStr.trim();
+        if (!trimmed.startsWith('data: ')) continue;
+
+        try {
+            const data = JSON.parse(trimmed.substring(6));
+            if (data.type === 'response') {
+                console.log('[SSE] Captured response event, content length:', (data.content || '').length);
+                assistantResponse = data.content;
+                if (data.datasets) aggregatedDatasets = data.datasets;
+                if (data.artifacts) aggregatedArtifacts = data.artifacts;
+                if (data.workflow_steps) aggregatedWorkflowSteps = data.workflow_steps;
+                if (data.consultant_advice) aggregatedConsultantAdvice = data.consultant_advice;
             }
+            if (data.type === 'plan' && data.steps) {
+                aggregatedWorkflowSteps = data.steps.map(s => ({
+                    tool_name: s.tool_name,
+                    description: s.description,
+                    status: 'pending',
+                }));
+            }
+            if (data.type === 'step') {
+                const idx = data.step_index;
+                if (aggregatedWorkflowSteps[idx]) {
+                    aggregatedWorkflowSteps[idx] = {
+                        ...aggregatedWorkflowSteps[idx],
+                        status: data.status || 'completed',
+                        output_summary: data.output_summary,
+                        elapsed_ms: data.elapsed_ms,
+                        metrics: data.metrics,
+                    };
+                }
+            }
+            if (data.type === 'consultant_advice') {
+                aggregatedConsultantAdvice = data.content || '';
+            }
+        } catch (e) {
+            // parse error on a complete event — log for debugging
+            console.warn('[SSE] Failed to parse complete SSE event:', trimmed.substring(0, 100));
         }
       }
     });
 
     response.data.on('end', async () => {
       // 2. Save Assistant Message on completion
-      if (thread_id && assistantResponse) {
+      console.log('[SSE] Stream ended. finalThreadId:', finalThreadId, 'assistantResponse length:', (assistantResponse || '').length);
+      if (finalThreadId && assistantResponse) {
+        console.log('[SSE] Saving assistant message to DB...');
         try {
-            await chatController.db.saveMessage(thread_id, 'assistant', assistantResponse, 'text', {
+            await chatController.db.saveMessage(finalThreadId, 'assistant', assistantResponse, 'text', {
                 datasets: aggregatedDatasets,
-                artifacts: aggregatedArtifacts
+                artifacts: aggregatedArtifacts,
+                workflow_steps: aggregatedWorkflowSteps.length > 0 ? aggregatedWorkflowSteps : undefined,
+                consultant_advice: aggregatedConsultantAdvice || undefined,
             });
             
              // Save Artifacts explicitly
             if (aggregatedArtifacts) {
                 for (const [key, art] of Object.entries(aggregatedArtifacts)) {
-                    await chatController.db.saveArtifact(thread_id, art.type || 'file', art.name, art.url, art);
+                    await chatController.db.saveArtifact(finalThreadId, art.type || 'file', art.name, art.url, art);
                 }
             }
             
             // Save Datasets explicitly
             if (aggregatedDatasets) {
                 for (const [key, ds] of Object.entries(aggregatedDatasets)) {
-                    await chatController.db.saveArtifact(thread_id, 'dataset', ds.name || key, ds.url, ds);
+                    await chatController.db.saveArtifact(finalThreadId, 'dataset', ds.name || key, ds.url, ds);
                 }
             }
 
@@ -163,6 +232,10 @@ router.post('/chat/stream', async (req, res) => {
     req.on('close', () => {
       response.data.destroy();
     });
+
+    } else {
+        return res.status(400).json({ error: 'Input is required' });
+    }
 
   } catch (error) {
     console.error('SSE Proxy Error:', error.message);

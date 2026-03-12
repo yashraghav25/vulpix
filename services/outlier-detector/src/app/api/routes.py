@@ -1,10 +1,12 @@
 """FastAPI routes for Outlier Detector - Synced with Orchestrator"""
+import logging
 from fastapi import APIRouter, HTTPException, Depends
 from ..models.schemas import OutlierRequest, OutlierResponse
 from ..core.service import OutlierService
 from ..core.tool_agent import OutlierDetectorToolAgent
 
 router = APIRouter(prefix="/v1", tags=["outlier"])
+logger = logging.getLogger(__name__)
 
 
 def get_service():

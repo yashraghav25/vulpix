@@ -11,6 +11,7 @@ import matplotlib.pyplot as plt
 import seaborn as sns
 from typing import Dict, Any, List, Optional, Tuple
 from scipy import stats
+from common.data_utils import load_dataframe_from_content
 
 from .tool_agent import EDAToolAgent
 
@@ -18,6 +19,10 @@ logger = logging.getLogger(__name__)
 
 # Service URLs
 DATA_SERVICE_URL = os.getenv("DATA_SERVICE_URL", "http://data-service:8009/v1")
+
+# Connection Pooling for Uploads
+_UPLOAD_SESSION = requests.Session()
+_UPLOAD_SESSION.mount("http://", requests.adapters.HTTPAdapter(pool_connections=20, pool_maxsize=20))
 
 # =============================================================================
 # DATASET DOWNLOAD — Vulpix pattern (BytesIO Fix)
@@ -29,8 +34,8 @@ def _download_dataset(dataset_url: str) -> pd.DataFrame:
         logger.info("Downloading dataset from GCS URL")
         resp = requests.get(dataset_url, timeout=120)
         resp.raise_for_status()
-        # Use BytesIO for robust encoding handling
-        return pd.read_csv(io.BytesIO(resp.content))
+        # Use load_dataframe_from_content for robust parsing of multiple formats
+        return load_dataframe_from_content(resp.content, dataset_url)
     except Exception as e:
         logger.error(f"Download failed: {e}")
         raise ValueError(f"Failed to download dataset: {e}")
@@ -48,21 +53,23 @@ def _generate_plots(df: pd.DataFrame, plot_types: List[str], focus_cols: List[st
     numeric_df = df.select_dtypes(include=["number"])
     categorical_df = df.select_dtypes(include=["object", "category"])
     
-    # Apply focus columns if specified
+    # Limit target columns for plotting to prevent performance degradation
     if focus_cols:
-        target_numeric = [c for c in focus_cols if c in numeric_df.columns]
-        target_categorical = [c for c in focus_cols if c in categorical_df.columns]
+        target_numeric = [c for c in focus_cols if c in numeric_df.columns][:8]
+        target_categorical = [c for c in focus_cols if c in categorical_df.columns][:5]
     else:
-        target_numeric = numeric_df.columns[:5] # Limit default to 5
+        target_numeric = numeric_df.columns[:8] 
         target_categorical = categorical_df.columns[:5]
 
     try:
         # 1. Correlation Heatmap
         if "heatmap" in plot_types and len(numeric_df.columns) > 1:
+            # Only plot top 15 columns in heatmap if dataset is wide
+            plot_corr_df = numeric_df[numeric_df.columns[:15]]
             plt.figure(figsize=(10, 8))
-            corr = numeric_df.corr()
+            corr = plot_corr_df.corr()
             sns.heatmap(corr, annot=True, cmap='coolwarm', fmt=".2f")
-            plt.title("Correlation Matrix")
+            plt.title("Correlation Matrix (Top Cols)")
             plt.tight_layout()
             
             buf = io.BytesIO()
@@ -117,14 +124,13 @@ def _generate_plots(df: pd.DataFrame, plot_types: List[str], focus_cols: List[st
                     "description": f"Boxplot for {col}"
                 })
 
-        # 3.5 Pairplots (Pairwise scatter plots)
+        # 3.5 Pairplots (Pairwise scatter plots) - STRICT LIMITS
         if "pairplot" in plot_types and len(target_numeric) > 1:
             try:
-                # Limit to first 5 numeric columns to prevent explosion
-                plot_cols = target_numeric[:5]
-                plt.figure(figsize=(10, 10))
+                # Limit to 3 columns for pairplot as it is O(N^2) plots
+                plot_cols = target_numeric[:3]
+                plt.figure(figsize=(8, 8))
                 g = sns.pairplot(df[plot_cols].dropna())
-                g.fig.suptitle("Pairwise Relationships", y=1.02)
                 
                 buf = io.BytesIO()
                 g.fig.savefig(buf, format='png', bbox_inches='tight')
@@ -135,18 +141,19 @@ def _generate_plots(df: pd.DataFrame, plot_types: List[str], focus_cols: List[st
                     "type": "image",
                     "filename": "pairplot_numeric.png",
                     "content": buf.getvalue(),
-                    "description": "Pairwise scatter plots for key numeric columns"
+                    "description": "Pairwise scatter plots"
                 })
             except Exception as pp_e:
                 logger.warning(f"Pairplot generation failed: {pp_e}")
 
         # 4. Barplots (Categorical Counts)
-        # Often implicit in "distribution" for categorical data
         if "histogram" in plot_types or "barplot" in plot_types:
             for col in target_categorical:
-                if df[col].nunique() > 20: continue # Skip high cardinality
+                if df[col].nunique() > 15: continue # Skip high cardinality
                 
                 plt.figure(figsize=(10, 6))
+                sns.countplot(data=df, x=col, order=df[col].value_counts().index[:10])
+                plt.xticks(rotation=45)
                 df[col].value_counts().head(20).plot(kind='bar')
                 plt.title(f"Counts of {col}")
                 plt.xticks(rotation=45)
@@ -170,85 +177,190 @@ def _generate_plots(df: pd.DataFrame, plot_types: List[str], focus_cols: List[st
     return artifacts
 
 
-def _generate_markdown_report(
+def _generate_html_report(
     df: pd.DataFrame, 
     analyses: Dict[str, Any], 
     decision: Dict[str, Any],
     dataset_url: str
 ) -> str:
-    """Generate a comprehensive Markdown report."""
+    """Generate a comprehensive professional HTML report using Tailwind CSS."""
     
-    report = []
-    report.append(f"# Exploratory Data Analysis Report")
-    report.append(f"**Date:** {pd.Timestamp.now().strftime('%Y-%m-%d %H:%M')}")
-    report.append(f"**Dataset:** {len(df)} rows, {len(df.columns)} columns")
-    report.append(f"**Focus:** {', '.join(decision.get('focus_columns', [])) or 'General Overview'}")
-    report.append("---\n")
-
-    # 1. Summary Stats
-    if "summary" in analyses:
-        s = analyses["summary"]
-        report.append("## 1. Summary Statistics")
-        desc = pd.DataFrame(s["stats"]).T
-        report.append(desc.to_markdown(tablefmt="github", floatfmt=".2f"))
-        report.append("\n")
-
-    # 2. Missingness
+    # 1. Metric Cards Prep
+    metrics_cards = []
+    
+    # Shape
+    metrics_cards.append({
+        "label": "Dataset Shape",
+        "value": f"{len(df)} x {len(df.columns)}",
+        "desc": "Total rows and columns processed"
+    })
+    
+    # Missingness
     if "missingness" in analyses:
         m = analyses["missingness"]
-        report.append("## 2. Missing Values")
-        high = m.get("high_missing_columns", [])
-        if high:
-            report.append(f"> [!WARNING]\n> High missingness detected in: {', '.join(high)}")
-        
-        miss_df = pd.DataFrame({
-            "Missing Count": m["missing_counts"],
-            "Percentage": m["missing_percent"]
+        total_missing = sum(m["missing_counts"].values())
+        metrics_cards.append({
+            "label": "Missing Values",
+            "value": str(total_missing),
+            "desc": f"{max(m['missing_percent'].values()):.1f}% max in single column"
         })
-        # Filter only columns with missing values
-        miss_df = miss_df[miss_df["Missing Count"] > 0]
-        if not miss_df.empty:
-            report.append(miss_df.to_markdown(tablefmt="github", floatfmt=".2f"))
-        else:
-            report.append("No missing values found.")
-        report.append("\n")
-
-    # 3. Correlation
+        
+    # Correlations
     if "correlation" in analyses:
         c = analyses["correlation"]
-        report.append("## 3. Correlation Analysis")
-        strong = c.get("strong_correlations", [])
-        if strong:
-            report.append("**Strong Correlations (|r| > 0.7):**")
-            for item in strong:
-                report.append(f"- **{item['col1']}** vs **{item['col2']}**: {item['correlation']}")
-        else:
-            report.append("No strong correlations found.")
-        report.append("\n")
-        
-    # 4. Outliers
+        strong_count = len(c.get("strong_correlations", []))
+        metrics_cards.append({
+            "label": "Strong Correlations",
+            "value": str(strong_count),
+            "desc": "Pairs with |r| > 0.70"
+        })
+
+    # Outliers
     if "outliers" in analyses:
         o = analyses["outliers"].get("outliers", {})
-        report.append("## 4. Outlier Detection (IQR Method)")
-        outlier_list = []
-        for col, data in o.items():
-            if data["count"] > 0:
-                outlier_list.append(f"- **{col}**: {data['count']} outliers ({data['percent']}%)")
-        
-        if outlier_list:
-            report.append("\n".join(outlier_list))
-        else:
-            report.append("No significant outliers detected.")
-        report.append("\n")
+        total_outliers = sum(d["count"] for d in o.values())
+        metrics_cards.append({
+            "label": "Detected Outliers",
+            "value": str(total_outliers),
+            "desc": "Identified via IQR (k=1.5)"
+        })
 
-    # 5. Narrative / Insights
-    if "narrative" in analyses:
-        n = analyses["narrative"]
-        report.append("## 5. Automated Insights")
-        for insight in n.get("insights", []):
-            report.append(f"- {insight}")
+    metrics_html = ""
+    for card in metrics_cards:
+        metrics_html += f"""
+        <div class="bg-white p-5 rounded-xl border border-gray-100 shadow-sm transition-all hover:shadow-md">
+            <p class="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1">{card['label']}</p>
+            <p class="text-2xl font-bold text-neutral-800">{card['value']}</p>
+            <p class="text-[10px] text-gray-500 mt-1">{card['desc']}</p>
+        </div>
+        """
+
+    # 2. Detailed Analyses Sections
+    sections_html = ""
     
-    return "\n".join(report)
+    # Summary Stats Table
+    if "summary" in analyses:
+        s = analyses["summary"]
+        desc_df = pd.DataFrame(s["stats"]).T
+        table_html = desc_df.to_html(classes="min-w-full divide-y divide-gray-200 text-xs overflow-auto block", border=0)
+        # Post-process table for styling
+        table_html = table_html.replace('class="dataframe', 'class="min-w-full divide-y divide-gray-200 border border-gray-100 rounded-lg overflow-hidden"')
+        table_html = table_html.replace('<thead>', '<thead class="bg-gray-50 text-gray-500 font-bold uppercase tracking-wider">')
+        table_html = table_html.replace('<th>', '<th class="px-3 py-2 text-left">')
+        table_html = table_html.replace('<td>', '<td class="px-3 py-2 whitespace-nowrap text-gray-600 border-t border-gray-50">')
+
+        sections_html += f"""
+        <section class="mb-12">
+            <h2 class="text-xl font-bold text-neutral-800 mb-4 flex items-center gap-2">
+                <span class="w-1.5 h-6 bg-indigo-500 rounded-full"></span>
+                Summary Statistics
+            </h2>
+            <div class="overflow-x-auto rounded-xl border border-gray-100 bg-white shadow-sm">
+                {table_html}
+            </div>
+        </section>
+        """
+
+    # Insights List
+    insights_html = ""
+    if "narrative" in analyses:
+        for insight in analyses["narrative"].get("insights", []):
+            insights_html += f"""
+            <li class="flex items-start gap-3 text-sm text-gray-600 leading-relaxed mb-3">
+                <div class="h-1.5 w-1.5 rounded-full bg-indigo-400 mt-1.5 shrink-0"></div>
+                {insight}
+            </li>
+            """
+    
+    # Missingness Table
+    if "missingness" in analyses:
+        m = analyses["missingness"]
+        miss_df = pd.DataFrame({"Count": m["missing_counts"], "%": m["missing_percent"]})
+        miss_df = miss_df[miss_df["Count"] > 0].sort_values("Count", ascending=False).head(10)
+        
+        if not miss_df.empty:
+            m_table = miss_df.to_html(classes="min-w-full divide-y divide-gray-200 text-xs", border=0)
+            m_table = m_table.replace('<td>', '<td class="px-3 py-2 text-gray-600 border-t border-gray-50">')
+            sections_html += f"""
+            <section class="mb-12">
+                <h2 class="text-xl font-bold text-neutral-800 mb-4 flex items-center gap-2">
+                    <span class="w-1.5 h-6 bg-amber-500 rounded-full"></span>
+                    Data Integrity: Missing Values
+                </h2>
+                <div class="bg-white p-6 rounded-xl border border-gray-100 shadow-sm">
+                    {m_table}
+                </div>
+            </section>
+            """
+
+    # Final HTML Construction
+    html = f"""
+    <!DOCTYPE html>
+    <html lang="en">
+    <head>
+        <meta charset="UTF-8">
+        <script src="https://cdn.tailwindcss.com"></script>
+        <style>
+            @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+            body {{ font-family: 'Inter', sans-serif; }}
+        </style>
+    </head>
+    <body class="bg-slate-50 text-neutral-900 p-6 md:p-12">
+        <header class="mb-12 border-b border-gray-200 pb-8">
+            <div class="flex items-center justify-between mb-6">
+                <div class="flex items-center gap-2">
+                    <div class="w-8 h-8 bg-indigo-600 rounded flex items-center justify-center text-white font-bold tracking-tighter shadow-md">V</div>
+                    <span class="text-xs font-bold text-gray-400 uppercase tracking-widest">Enterprise EDA Service</span>
+                </div>
+                <div class="bg-indigo-50 text-indigo-700 px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider">
+                    Analysis: {decision.get('focus_columns', ['Full Dataset'])[0] if decision.get('focus_columns') else 'General Overview'}
+                </div>
+            </div>
+            <h1 class="text-4xl font-extrabold text-neutral-900 tracking-tight leading-none mb-4">
+                Exploratory Data Analysis Report
+            </h1>
+            <p class="text-gray-500 text-sm font-medium">
+                Statistical Fingerprint &bullet; Generated {pd.Timestamp.now().strftime('%Y-%m-%d %H:%M')}
+            </p>
+        </header>
+
+        <div class="grid grid-cols-1 md:grid-cols-4 gap-6 mb-16">
+            {metrics_html}
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-12">
+            <div class="lg:col-span-8">
+                {sections_html}
+            </div>
+            
+            <div class="lg:col-span-4">
+                <div class="sticky top-8">
+                    <div class="bg-white rounded-2xl border border-gray-100 p-6 shadow-sm mb-6">
+                        <h3 class="text-xs font-bold text-gray-400 uppercase tracking-[0.2em] mb-6">Automated Insights</h3>
+                        <ul class="space-y-1">
+                            {insights_html or '<li class="text-gray-400 text-xs text-center py-4 italic">No specific anomalies detected</li>'}
+                        </ul>
+                    </div>
+                    
+                    <div class="bg-neutral-900 rounded-2xl p-6 text-white shadow-xl">
+                        <h4 class="text-indigo-400 text-[10px] font-bold uppercase tracking-widest mb-2">Technical Summary</h4>
+                        <p class="text-[11px] text-gray-400 leading-relaxed">
+                            Full audit of distribution, correlation, and integrity metrics. 
+                            Charts generated in secondary artifacts provide visual confirmation of these statistical observations.
+                        </p>
+                    </div>
+                </div>
+            </div>
+        </div>
+        
+        <footer class="mt-20 pt-8 border-t border-gray-100 flex justify-between items-center text-[10px] font-bold text-gray-300 uppercase tracking-widest">
+            <span>Vulpix L4 Analytics</span>
+            <span>VXP-EDA-{pd.Timestamp.now().strftime('%Y%j%H%M')}</span>
+        </footer>
+    </body>
+    </html>
+    """
+    return html
 
 
 # =============================================================================
@@ -258,16 +370,15 @@ def _generate_markdown_report(
 def _upload_artifact(user_id: str, content: bytes, filename: str, art_type: str = "file") -> Optional[str]:
     """Upload artifact to Data Service and return URL."""
     try:
-        files = {
-            'file': (filename, content, 'application/octet-stream')
-        }
         data = {
             'user_id': user_id,
             'artifact_type': art_type
         }
-        
+        files = {
+            'file': (filename, content, 'application/octet-stream')
+        }
         logger.info(f"Uploading artifact {filename} to {DATA_SERVICE_URL}")
-        resp = requests.post(f"{DATA_SERVICE_URL}/upload-artifact", files=files, data=data, timeout=60)
+        resp = _UPLOAD_SESSION.post(f"{DATA_SERVICE_URL}/upload-artifact", files=files, data=data, timeout=30)
         resp.raise_for_status()
         
         result = resp.json()
@@ -289,11 +400,16 @@ def _perform_summary(df: pd.DataFrame) -> Dict[str, Any]:
 def _perform_correlation(df: pd.DataFrame) -> Dict[str, Any]:
     numeric_df = df.select_dtypes(include=["number"])
     if len(numeric_df.columns) < 2: return {}
-    corr_matrix = numeric_df.corr().to_dict()
+    
+    # Calculate matrix ONCE
+    corr_matrix_df = numeric_df.corr()
+    corr_matrix = corr_matrix_df.to_dict()
+    
     strong = []
-    for i, c1 in enumerate(numeric_df.columns):
-        for c2 in numeric_df.columns[i + 1:]:
-            val = numeric_df[[c1, c2]].corr().iloc[0, 1]
+    cols = numeric_df.columns
+    for i, c1 in enumerate(cols):
+        for c2 in cols[i + 1:]:
+            val = corr_matrix_df.loc[c1, c2] # O(1) lookup
             if abs(val) > 0.7:
                 strong.append({"col1": c1, "col2": c2, "correlation": round(float(val), 4)})
     return {"correlation_matrix": corr_matrix, "strong_correlations": strong}
@@ -318,27 +434,14 @@ def _perform_outliers(df: pd.DataFrame) -> Dict[str, Any]:
         }
     return {"outliers": outliers}
 
-def _generate_narrative_text(df: pd.DataFrame, analyses: Dict[str, Any]) -> Dict[str, Any]:
-    insights = []
-    if "missingness" in analyses:
-         high = analyses["missingness"].get("high_missing_columns", [])
-         if high: insights.append(f"Data quality warning: High missingness in {', '.join(high)}.")
-    
-    if "correlation" in analyses:
-        strong = analyses["correlation"].get("strong_correlations", [])
-        if strong:
-            top = strong[0]
-            insights.append(f"Key relationship: {top['col1']} is strongly correlated with {top['col2']}.")
-
-    return {"insights": insights}
+# Replaced by EDAToolAgent.generate_insights ()
 
 
 ANALYSIS_DISPATCH = {
     "summary": _perform_summary,
     "correlation": _perform_correlation,
     "missingness": _perform_missingness,
-    "outliers": _perform_outliers,
-    "narrative": _generate_narrative_text
+    "outliers": _perform_outliers
 }
 
 
@@ -373,26 +476,28 @@ class EDAService:
 
             # Add narrative logic (depends on other results)
             if "narrative" in decision["analyses"] or "summary" in decision["analyses"]:
-                results["narrative"] = _generate_narrative_text(df, results)
+                trace.append("Generating deep LLM business insights...")
+                results["narrative"] = self.agent.generate_insights(user_specification, results)
+                trace.append("Completed narrative insight generation")
 
             # 4. Generate Artifacts (Report + Plots)
             artifacts_metadata: Dict[str, Any] = {}
             
-            # A. Markdown Report
-            md_report = _generate_markdown_report(df, results, decision, dataset_url)
-            md_url = _upload_artifact(user_id, md_report.encode('utf-8'), "eda_report.md", "report")
-            if md_url:
+            # A. HTML Report
+            html_report = _generate_html_report(df, results, decision, dataset_url)
+            html_url = _upload_artifact(user_id, html_report.encode('utf-8'), "eda_report.html", "report")
+            if html_url:
                 import uuid
                 art_id = str(uuid.uuid4())
                 artifacts_metadata["report"] = {
                     "id": art_id,
                     "name": "EDA Report",
-                    "type": "markdown",
-                    "filename": "eda_report.md",
-                    "url": md_url,
-                    "content": md_report 
+                    "type": "html",
+                    "filename": "eda_report.html",
+                    "url": html_url,
+                    "content": html_report 
                 }
-                trace.append("Generated and uploaded Markdown Report")
+                trace.append("Generated and uploaded HTML Report")
 
             # B. Plots
             plots = _generate_plots(df, decision["plots"], decision["focus_columns"])

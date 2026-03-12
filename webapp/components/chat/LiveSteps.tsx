@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { CheckCircle, Loader2, AlertCircle, Circle, ChevronRight, Clock } from 'lucide-react';
+import { CheckCircle, Loader2, AlertCircle, Circle, ChevronRight, Clock, Brain } from 'lucide-react';
 import { WorkflowStep } from '@/lib/types';
 
 interface Step {
@@ -11,6 +11,8 @@ interface Step {
     output_summary?: string;
     elapsed_ms?: number;
     started_at?: number;
+    metrics?: Record<string, any>;
+    trace?: string[];
 }
 
 interface LiveStepsProps {
@@ -28,6 +30,8 @@ interface LiveStepsProps {
         datasets?: Record<string, any>;
         artifacts?: Record<string, any>;
         workflowSteps?: WorkflowStep[];
+        consultantAdvice?: string;
+        datasetCandidates?: any[]; // For dataset disambiguation
     }) => void;
     onError?: (error: string) => void;
 }
@@ -47,6 +51,8 @@ export function LiveSteps({ isActive, requestPayload, abortSignal, onComplete, o
     const [currentStep, setCurrentStep] = useState<number>(-1);
     const [traces, setTraces] = useState<string[]>([]);
     const [isConnected, setIsConnected] = useState(false);
+    const [consultantAdvice, setConsultantAdvice] = useState<string>('');
+    const [isConsultantThinking, setIsConsultantThinking] = useState(false);
     const [elapsedTick, setElapsedTick] = useState(0);
 
     // Tick every second to update running timer display
@@ -64,6 +70,7 @@ export function LiveSteps({ isActive, requestPayload, abortSignal, onComplete, o
         setPlan([]);
         setTraces([]);
         setCurrentStep(-1);
+        setIsConsultantThinking(true);
 
         try {
             const response = await fetch('/api/chat/stream', {
@@ -126,6 +133,7 @@ export function LiveSteps({ isActive, requestPayload, abortSignal, onComplete, o
                                 break;
 
                             case 'plan':
+                                setIsConsultantThinking(false);
                                 localPlan = data.steps.map((s: any) => ({
                                     tool_name: s.tool_name,
                                     description: s.description,
@@ -160,6 +168,8 @@ export function LiveSteps({ isActive, requestPayload, abortSignal, onComplete, o
                                             status: data.status || 'completed',
                                             output_summary: data.output_summary || localPlan[idx].output_summary,
                                             elapsed_ms: elapsed,
+                                            metrics: data.metrics || localPlan[idx].metrics,
+                                            trace: data.trace || localPlan[idx].trace,
                                         };
                                     }
                                 }
@@ -173,6 +183,21 @@ export function LiveSteps({ isActive, requestPayload, abortSignal, onComplete, o
                                 setTraces(prev => [...prev.slice(-4), data.message]);
                                 break;
 
+                            case 'consultant_advice':
+                                setConsultantAdvice(data.content || '');
+                                setIsConsultantThinking(false);
+                                setStatus('Data Consultant analysis complete');
+                                break;
+
+                            case 'dataset_suggestion':
+                                setIsConnected(false);
+                                onComplete({
+                                    content: data.message || "I found multiple datasets that might match your request. Please select which one you'd like to use.",
+                                    thread_id: requestPayload.threadId,
+                                    datasetCandidates: data.candidates // Pass candidates to parent
+                                });
+                                return;
+
                             case 'response': {
                                 const finalSteps: WorkflowStep[] = localPlan.map(s => ({
                                     tool_name: s.tool_name,
@@ -180,6 +205,8 @@ export function LiveSteps({ isActive, requestPayload, abortSignal, onComplete, o
                                     status: s.status === 'running' ? 'completed' : s.status,
                                     output_summary: s.output_summary,
                                     elapsed_ms: s.elapsed_ms,
+                                    metrics: s.metrics,
+                                    trace: s.trace,
                                 }));
 
                                 setIsConnected(false);
@@ -189,6 +216,7 @@ export function LiveSteps({ isActive, requestPayload, abortSignal, onComplete, o
                                     datasets: data.datasets,
                                     artifacts: data.artifacts,
                                     workflowSteps: finalSteps.length > 0 ? finalSteps : undefined,
+                                    consultantAdvice: data.consultant_advice || consultantAdvice || undefined,
                                 });
                                 return;
                             }
@@ -273,69 +301,103 @@ export function LiveSteps({ isActive, requestPayload, abortSignal, onComplete, o
                 </div>
             )}
 
+            {/* Data Consultant Thinking Card */}
+            {isConsultantThinking && plan.length === 0 && (
+                <div className="flex items-center gap-3 mb-3 px-3 py-3 rounded-lg bg-amber-50 border border-amber-200 animate-pulse">
+                    <div className="w-8 h-8 rounded-full bg-amber-100 flex items-center justify-center shrink-0">
+                        <Brain className="w-4 h-4 text-amber-600" />
+                    </div>
+                    <div className="flex-1">
+                        <p className="text-sm font-semibold text-amber-900">Data Consultant is thinking...</p>
+                        <p className="text-[11px] text-amber-600/80">Analyzing your request and enriching it with expert context</p>
+                    </div>
+                </div>
+            )}
+
             {/* Execution Plan */}
             {plan.length > 0 && (
                 <div className="space-y-1.5 mb-3">
                     {plan.map((step, idx) => (
-                        <div
-                            key={idx}
-                            className={`flex items-center gap-2.5 text-sm px-3 py-2 rounded-lg transition-all duration-200 ${step.status === 'running'
-                                ? 'bg-violet-100 border border-violet-300'
-                                : step.status === 'completed'
-                                    ? 'bg-green-50/80'
-                                    : step.status === 'failed'
-                                        ? 'bg-red-50/80'
-                                        : 'bg-white/50'
-                                }`}
-                        >
-                            {/* Status Icon */}
-                            {step.status === 'completed' && (
-                                <CheckCircle className="w-4 h-4 text-green-500 shrink-0" />
-                            )}
-                            {step.status === 'running' && (
-                                <Loader2 className="w-4 h-4 animate-spin text-violet-600 shrink-0" />
-                            )}
-                            {step.status === 'pending' && (
-                                <Circle className="w-4 h-4 text-neutral-300 shrink-0" />
-                            )}
-                            {step.status === 'failed' && (
-                                <AlertCircle className="w-4 h-4 text-red-500 shrink-0" />
-                            )}
-
-                            {/* Step Description */}
-                            <span
-                                className={`flex-1 ${step.status === 'running'
-                                    ? 'text-violet-800 font-medium'
+                        <div key={idx}>
+                            <div
+                                className={`flex items-center gap-2.5 text-sm px-3 py-2 rounded-lg transition-all duration-200 ${step.status === 'running'
+                                    ? 'bg-violet-100 border border-violet-300'
                                     : step.status === 'completed'
-                                        ? 'text-green-700'
+                                        ? 'bg-green-50/80'
                                         : step.status === 'failed'
-                                            ? 'text-red-700'
-                                            : 'text-neutral-500'
+                                            ? 'bg-red-50/80'
+                                            : 'bg-white/50'
                                     }`}
                             >
-                                {step.description || step.tool_name.replace(/_/g, ' ')}
-                            </span>
+                                {/* Status Icon */}
+                                {step.status === 'completed' && (
+                                    <CheckCircle className="w-4 h-4 text-green-500 shrink-0" />
+                                )}
+                                {step.status === 'running' && (
+                                    <Loader2 className="w-4 h-4 animate-spin text-violet-600 shrink-0" />
+                                )}
+                                {step.status === 'pending' && (
+                                    <Circle className="w-4 h-4 text-neutral-300 shrink-0" />
+                                )}
+                                {step.status === 'failed' && (
+                                    <AlertCircle className="w-4 h-4 text-red-500 shrink-0" />
+                                )}
 
-                            {/* Output Summary */}
-                            {step.output_summary && step.status === 'completed' && (
-                                <span className="text-xs text-neutral-400 truncate max-w-[150px]">
-                                    {step.output_summary}
+                                {/* Step Description */}
+                                <span
+                                    className={`flex-1 ${step.status === 'running'
+                                        ? 'text-violet-800 font-medium'
+                                        : step.status === 'completed'
+                                            ? 'text-green-700'
+                                            : step.status === 'failed'
+                                                ? 'text-red-700'
+                                                : 'text-neutral-500'
+                                        }`}
+                                >
+                                    {step.description || step.tool_name.replace(/_/g, ' ')}
                                 </span>
-                            )}
 
-                            {/* Elapsed Time */}
-                            {step.status === 'completed' && step.elapsed_ms && (
-                                <span className="text-xs text-green-600 shrink-0 flex items-center gap-0.5">
-                                    <Clock className="w-3 h-3" />
-                                    {formatElapsed(step.elapsed_ms)}
-                                </span>
-                            )}
-                            {step.status === 'running' && runningElapsed > 0 && (
-                                <span className="text-xs text-violet-500 shrink-0 flex items-center gap-0.5 tabular-nums">
-                                    <Clock className="w-3 h-3" />
-                                    {formatElapsed(runningElapsed)}
-                                </span>
-                            )}
+                                {/* Output Summary */}
+                                {step.output_summary && step.status === 'completed' && (
+                                    <span className="text-xs text-neutral-400 truncate max-w-[150px]">
+                                        {step.output_summary}
+                                    </span>
+                                )}
+
+                                {/* Elapsed Time */}
+                                {step.status === 'completed' && step.elapsed_ms && (
+                                    <span className="text-xs text-green-600 shrink-0 flex items-center gap-0.5">
+                                        <Clock className="w-3 h-3" />
+                                        {formatElapsed(step.elapsed_ms)}
+                                    </span>
+                                )}
+                                {step.status === 'running' && runningElapsed > 0 && (
+                                    <span className="text-xs text-violet-500 shrink-0 flex items-center gap-0.5 tabular-nums">
+                                        <Clock className="w-3 h-3" />
+                                        {formatElapsed(runningElapsed)}
+                                    </span>
+                                )}
+                            </div>
+
+                            {/* Mini ResultCard — Metrics pills for completed steps */}
+                            {
+                                step.status === 'completed' && step.metrics && Object.keys(step.metrics).length > 0 && (
+                                    <div className="flex flex-wrap gap-1.5 pl-7 mt-1 mb-1">
+                                        {Object.entries(step.metrics).map(([key, value]) => {
+                                            if (value === null || value === undefined || value === '') return null;
+                                            const label = key.replace(/_/g, ' ');
+                                            return (
+                                                <span
+                                                    key={key}
+                                                    className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-violet-100 text-violet-700 border border-violet-200"
+                                                >
+                                                    {label}: {typeof value === 'object' ? JSON.stringify(value) : String(value)}
+                                                </span>
+                                            );
+                                        })}
+                                    </div>
+                                )
+                            }
                         </div>
                     ))}
                 </div>
@@ -350,7 +412,7 @@ export function LiveSteps({ isActive, requestPayload, abortSignal, onComplete, o
                     </p>
                     <div className="space-y-1">
                         {traces.slice(-3).map((trace, idx) => (
-                            <p key={idx} className="text-xs text-neutral-500 truncate">
+                            <p key={idx} className="text-xs text-neutral-500 whitespace-pre-wrap break-words leading-relaxed">
                                 {trace}
                             </p>
                         ))}

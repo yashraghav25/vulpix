@@ -8,6 +8,7 @@ import requests
 import pandas as pd
 import numpy as np
 from typing import Dict, Any, List, Optional
+from common.data_utils import load_dataframe_from_content
 
 import matplotlib
 matplotlib.use('Agg')  # Non-interactive backend
@@ -76,7 +77,7 @@ class VisualizationService:
         try:
             logger.info("Downloading dataset from GCS URL")
             response = self._request_with_retry("GET", dataset_url, timeout=120)
-            return pd.read_csv(io.BytesIO(response.content))
+            return load_dataframe_from_content(response.content, dataset_url)
         except Exception as e:
             raise ValueError(f"Failed to download dataset: {e}")
 
@@ -325,7 +326,7 @@ class VisualizationService:
                     filename = f"fallback_{fallback_chart}.{output_format}"
                     result = self._upload_artifact(viz_data, user_id, filename, output_format, thread_id)
                     
-                    summary = self._generate_summary(trace, f"Fallback {fallback_chart.title()} Chart")
+                    summary = self._generate_summary(trace, f"Fallback {fallback_chart.title()} Chart", columns_used)
                     
                     return {
                         "artifact_id": result["artifact_id"],
@@ -398,7 +399,7 @@ class VisualizationService:
         try:
             if self.llm:
                 col_str = ", ".join(columns[:5])
-                prompt = f"""You are a Data Visualization Virtuoso.
+                prompt = f"""You are Vulpix, an expert, precision-driven AI Data Scientist.
 Summarize this visualization.
 Explain how the {chart_type} chart illuminates relationships in the columns: {col_str}.
 Why does this visual unlock new understanding?

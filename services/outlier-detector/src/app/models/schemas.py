@@ -23,6 +23,9 @@ class OutlierResponse(BaseModel):
     total_rows: int
     outlier_percentage: float
     outliers_by_column: Dict[str, int]
+    Skewness_Reduction: Optional[float] = None
+    Density_Concentration_Gain: Optional[float] = None
+    Signal_Clarity_Index: Optional[float] = None
     action_taken: str  # What was done: flagged, removed, capped
     message: str
     summary: Optional[str] = None  # LLM-generated summary
